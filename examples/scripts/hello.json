@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Hello, Theatre",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "demo": "hello"
+}

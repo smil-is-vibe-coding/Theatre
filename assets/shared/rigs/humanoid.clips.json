@@ -1,0 +1,15 @@
+{
+  "idle": {
+    "duration": 3,
+    "loop": true
+  },
+  "walk": {
+    "duration": 0.9,
+    "loop": true,
+    "strideLength": 1.06
+  },
+  "wave": {
+    "duration": 2.1,
+    "loop": false
+  }
+}

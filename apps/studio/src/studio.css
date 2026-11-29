@@ -1,0 +1,144 @@
+:root {
+  color-scheme: dark;
+  --bg: #140e11;
+  --panel: #1f161a;
+  --line: #3a2a30;
+  --text: #f4ead2;
+  --muted: #b09c98;
+  --accent: #f0a92b;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100dvh;
+}
+
+header,
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 20px;
+  background: var(--panel);
+}
+
+header {
+  align-items: baseline;
+  border-bottom: 1px solid var(--line);
+}
+
+footer {
+  border-top: 1px solid var(--line);
+}
+
+h1 {
+  margin: 0;
+  font:
+    600 20px/1 Georgia,
+    serif;
+}
+
+header span,
+output {
+  color: var(--muted);
+}
+
+output {
+  min-width: 17ch;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Fits the largest frame of the script's shape into the space available. */
+.stage {
+  container-type: size;
+  display: grid;
+  place-items: center;
+  margin: 20px;
+}
+
+.frame {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  outline: none;
+  touch-action: none;
+}
+
+.notice {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  background: var(--bg);
+}
+
+button {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+}
+
+button:hover:enabled {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.play {
+  min-width: 76px;
+}
+
+.play,
+.views [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: #20140a;
+  background: var(--accent);
+}
+
+.views {
+  display: flex;
+  gap: 8px;
+}
+
+input[type="range"] {
+  flex: 1 1 200px;
+  accent-color: var(--accent);
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@theatre/renderer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@theatre/engine": "workspace:*",
+    "@theatre/schema": "workspace:*",
+    "esbuild": "^0.28.2",
+    "playwright": "1.61.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

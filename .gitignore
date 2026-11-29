@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+*.mp4
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
