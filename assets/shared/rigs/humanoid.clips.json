@@ -11,5 +11,33 @@
   "wave": {
     "duration": 2.1,
     "loop": false
+  },
+  "nod": {
+    "duration": 1.3,
+    "loop": false
+  },
+  "shake_head": {
+    "duration": 1.5,
+    "loop": false
+  },
+  "bow": {
+    "duration": 2.4,
+    "loop": false
+  },
+  "cheer": {
+    "duration": 2.4,
+    "loop": false
+  },
+  "clap": {
+    "duration": 0.5,
+    "loop": true
+  },
+  "jump": {
+    "duration": 1.4,
+    "loop": false
+  },
+  "dance": {
+    "duration": 4,
+    "loop": true
   }
 }

@@ -1,1 +1,1 @@
-export { renderScript, type RenderOptions, type RenderResult } from "./render";
+export { renderTimeline, type RenderOptions, type RenderResult } from "./render";

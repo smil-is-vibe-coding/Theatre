@@ -13,8 +13,17 @@ export default tseslint.config(
     },
   },
   {
+    rules: {
+      // `_` marks a value that is only there to be skipped.
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { varsIgnorePattern: "^_$", argsIgnorePattern: "^_$" },
+      ],
+    },
+  },
+  {
     // Anything the engine draws must be a function of script time, never of wall clock or chance.
-    files: ["packages/engine/src/**/*.ts"],
+    files: ["packages/engine/src/**/*.ts", "packages/director/src/**/*.ts"],
     rules: {
       "no-restricted-properties": [
         "error",

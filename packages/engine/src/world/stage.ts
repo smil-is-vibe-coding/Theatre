@@ -14,15 +14,22 @@ import { CreateGround } from "@babylonjs/core/Meshes/Builders/groundBuilder";
 import { CreateRibbon } from "@babylonjs/core/Meshes/Builders/ribbonBuilder";
 import type { Scene } from "@babylonjs/core/scene";
 
-const FLOOR = { width: 16, depth: 8, plankWidth: 0.25 };
-const CURTAIN = { z: -2.6, height: 6, foldWidth: 0.42, foldDepth: 0.13 };
+/** The floor's texture covers `tile` meters each way, and repeats. */
+const FLOOR = { width: 24, depth: 16, z: 5, tile: { width: 16, depth: 8 }, plankWidth: 0.25 };
+const CURTAIN = { z: -2.6, height: 7, foldWidth: 0.42, foldDepth: 0.13 };
+
+export interface Stage {
+  castShadow(mesh: AbstractMesh): void;
+  /** Tapes a cross on the floor at each position, replacing any that are already there. */
+  setMarks(marks: { x: number; z: number }[]): void;
+}
 
 /** A small theatre stage: plank floor, curtain, and stage lighting. */
-export function buildStage(scene: Scene, marks: number[]): { castShadow(m: AbstractMesh): void } {
+export function buildStage(scene: Scene): Stage {
   scene.clearColor = new Color4(0.035, 0.022, 0.03, 1);
 
   const floor = CreateGround("floor", { width: FLOOR.width, height: FLOOR.depth }, scene);
-  floor.position.z = 1;
+  floor.position.z = FLOOR.z;
   const wood = matte(scene, "wood", Color3.White());
   wood.diffuseTexture = plankTexture(scene);
   wood.specularColor = new Color3(0.06, 0.05, 0.04);
@@ -35,15 +42,7 @@ export function buildStage(scene: Scene, marks: number[]): { castShadow(m: Abstr
 
   // Crossed strips of tape, like the spike marks that show actors where to stand.
   const tape = matte(scene, "tape", Color3.FromHexString("#f4ead2"));
-  for (const x of marks) {
-    for (const angle of [Math.PI / 4, -Math.PI / 4]) {
-      const strip = CreateBox("mark", { width: 0.34, height: 0.004, depth: 0.045 }, scene);
-      strip.position.set(x, 0.002, 0);
-      strip.rotation.y = angle;
-      strip.material = tape;
-      strip.receiveShadows = true;
-    }
-  }
+  let strips: AbstractMesh[] = [];
 
   // StandardMaterial clamps its total light to 1 before applying colour. If the lights on the
   // floor add up to more than that even in shade, shadows disappear.
@@ -60,8 +59,8 @@ export function buildStage(scene: Scene, marks: number[]): { castShadow(m: Abstr
   // A fixed shadow volume: fitting it to the actor every frame makes shadow edges shimmer.
   key.autoUpdateExtends = false;
   key.autoCalcShadowZBounds = false;
-  key.orthoLeft = -5;
-  key.orthoRight = 5;
+  key.orthoLeft = -7;
+  key.orthoRight = 7;
   key.orthoTop = 5;
   key.orthoBottom = -5;
   key.shadowMinZ = 0.5;
@@ -71,7 +70,7 @@ export function buildStage(scene: Scene, marks: number[]): { castShadow(m: Abstr
     "wash",
     new Vector3(0, 5.5, 3.5),
     new Vector3(0, -0.55, -1).normalize(),
-    1.5,
+    2.6,
     3,
     scene,
   );
@@ -91,6 +90,19 @@ export function buildStage(scene: Scene, marks: number[]): { castShadow(m: Abstr
     castShadow(mesh) {
       shadows.addShadowCaster(mesh);
       mesh.receiveShadows = true;
+    },
+    setMarks(marks) {
+      for (const strip of strips) strip.dispose();
+      strips = marks.flatMap(({ x, z }) =>
+        [Math.PI / 4, -Math.PI / 4].map((angle) => {
+          const strip = CreateBox("mark", { width: 0.34, height: 0.004, depth: 0.045 }, scene);
+          strip.position.set(x, 0.002, z);
+          strip.rotation.y = angle;
+          strip.material = tape;
+          strip.receiveShadows = true;
+          return strip;
+        }),
+      );
     },
   };
 }
@@ -113,7 +125,7 @@ function hash(n: number): number {
 function plankTexture(scene: Scene): RawTexture {
   const width = 1024;
   const height = 1024;
-  const planks = FLOOR.depth / FLOOR.plankWidth;
+  const planks = FLOOR.tile.depth / FLOOR.plankWidth;
   const rows = height / planks;
   const board = 256; // pixels between end joints
   const data = new Uint8Array(width * height * 4);
@@ -144,12 +156,16 @@ function plankTexture(scene: Scene): RawTexture {
     false,
     Texture.TRILINEAR_SAMPLINGMODE,
   );
+  texture.wrapU = Texture.WRAP_ADDRESSMODE;
+  texture.wrapV = Texture.WRAP_ADDRESSMODE;
+  texture.uScale = FLOOR.width / FLOOR.tile.width;
+  texture.vScale = FLOOR.depth / FLOOR.tile.depth;
   texture.anisotropicFilteringLevel = 8;
   return texture;
 }
 
 function createCurtain(scene: Scene): AbstractMesh {
-  const columns = 480;
+  const columns = 720;
   const path = (y: number, flare: number) =>
     Array.from({ length: columns + 1 }, (_, i) => {
       const x = (i / columns - 0.5) * FLOOR.width;

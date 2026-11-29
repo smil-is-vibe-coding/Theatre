@@ -13,8 +13,17 @@
   },
   "dependencies": {
     "@babylonjs/core": "9.38.0",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@codemirror/view": "^6.44.2",
+    "@theatre/assets": "workspace:*",
+    "@theatre/director": "workspace:*",
     "@theatre/engine": "workspace:*",
     "@theatre/schema": "workspace:*",
+    "codemirror": "^6.0.2",
+    "jsonc-parser": "^3.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

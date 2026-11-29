@@ -9,7 +9,7 @@ export class FrameClock {
     readonly fps: number,
     readonly duration: number,
   ) {
-    this.frameCount = Math.round(duration * fps);
+    this.frameCount = Math.max(1, Math.round(duration * fps));
   }
 
   /** Script time of a frame, in seconds. */

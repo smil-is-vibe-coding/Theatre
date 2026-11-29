@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Dance Party",
+    "description": "One dancer starts, and the others can't resist.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "center_mark",
+      "relation": {
+        "type": "at",
+        "x": 0,
+        "z": 0.5
+      }
+    },
+    {
+      "id": "left_mark",
+      "relation": {
+        "type": "at",
+        "x": -1.5,
+        "z": 0
+      }
+    },
+    {
+      "id": "right_mark",
+      "relation": {
+        "type": "at",
+        "x": 1.5,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "ziggy",
+      "archetype": "character",
+      "look": {
+        "hair_color": "pink",
+        "skin_tone": 4,
+        "top_color": "purple",
+        "bottom_color": "black",
+        "shoe_color": "yellow"
+      },
+      "place": {
+        "type": "at_spot",
+        "spot": "center_mark"
+      },
+      "facing": 0
+    },
+    {
+      "id": "bo",
+      "archetype": "character",
+      "look": {
+        "hair_color": "blonde",
+        "skin_tone": 1,
+        "top_color": "green",
+        "bottom_color": "brown"
+      },
+      "place": {
+        "type": "at",
+        "x": -3.4,
+        "z": -0.6
+      },
+      "facing": "center_mark"
+    },
+    {
+      "id": "nia",
+      "archetype": "character",
+      "look": {
+        "hair_color": "black",
+        "skin_tone": 6,
+        "top_color": "orange",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 3.4,
+        "z": -0.6
+      },
+      "facing": "center_mark"
+    }
+  ],
+  "shots": [
+    {
+      "id": "warm_up",
+      "duration": 7,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "actor": "ziggy",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        },
+        {
+          "t": 1.2,
+          "actor": "bo",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "actor": "bo",
+          "do": "walk_to",
+          "target": "left_mark",
+          "speed": "brisk"
+        },
+        {
+          "actor": "bo",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "t": 1.8,
+          "actor": "nia",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "actor": "nia",
+          "do": "walk_to",
+          "target": "right_mark",
+          "speed": "brisk"
+        },
+        {
+          "actor": "nia",
+          "do": "face",
+          "angle": 0
+        }
+      ]
+    },
+    {
+      "id": "everybody",
+      "duration": 8,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "ziggy",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        },
+        {
+          "t": 0,
+          "actor": "bo",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        },
+        {
+          "t": 0,
+          "actor": "nia",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "duration": 3,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.1,
+          "actor": "ziggy",
+          "do": "play",
+          "clip": "jump"
+        },
+        {
+          "t": 0.25,
+          "actor": "bo",
+          "do": "play",
+          "clip": "jump"
+        },
+        {
+          "t": 0.4,
+          "actor": "nia",
+          "do": "play",
+          "clip": "jump"
+        }
+      ]
+    }
+  ]
+}

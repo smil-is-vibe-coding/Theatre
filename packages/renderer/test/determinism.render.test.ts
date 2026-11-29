@@ -1,17 +1,20 @@
+import { readdirSync } from "node:fs";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { DemoScript } from "@theatre/schema";
+import { compileText, type Timeline } from "@theatre/director";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { renderScript } from "../src/index";
+import { renderTimeline } from "../src/index";
 
-const script: DemoScript = {
-  version: 1,
-  meta: { title: "Smoke test", fps: 10, resolution: [320, 180] },
-  demo: "hello",
-};
+const scripts = new URL("../../../examples/scripts/", import.meta.url);
+
+/** Compiles an example script, shrunk so that it renders quickly. */
+async function load(file: string, fps: number): Promise<Timeline> {
+  const { timeline } = compileText(await readFile(new URL(file, scripts), "utf8"));
+  return { ...timeline!, fps, resolution: [320, 180] };
+}
 
 let dir: string;
 beforeAll(async () => {
@@ -21,8 +24,9 @@ afterAll(() => rm(dir, { recursive: true, force: true }));
 
 it("renders a playable video, with the same frames every time", async () => {
   const outFile = join(dir, "hello.mp4");
-  const first = await renderScript(script, { outFile });
-  const second = await renderScript(script);
+  const timeline = await load("hello.json", 10);
+  const first = await renderTimeline(timeline, { outFile });
+  const second = await renderTimeline(timeline);
 
   expect(first.frameHashes).toHaveLength(50);
   expect(second.frameHashes).toEqual(first.frameHashes);
@@ -48,6 +52,15 @@ it("reports an ffmpeg failure and leaves no file behind", async () => {
   // ffmpeg cannot open an output path that is a directory.
   const outFile = join(dir, "blocked.mp4");
   await mkdir(`${outFile}.partial`);
-  await expect(renderScript(script, { outFile })).rejects.toThrow(/ffmpeg failed/);
+  await expect(renderTimeline(await load("hello.json", 10), { outFile })).rejects.toThrow(
+    /ffmpeg failed/,
+  );
   expect(await readdir(dir)).not.toContain("blocked.mp4");
+});
+
+it.each(readdirSync(scripts))("renders %s", async (file) => {
+  const timeline = await load(file, 2);
+  const { frameHashes } = await renderTimeline(timeline);
+  expect(frameHashes).toHaveLength(Math.round(timeline.duration * 2));
+  expect(new Set(frameHashes).size).toBeGreaterThan(frameHashes.length / 2);
 });

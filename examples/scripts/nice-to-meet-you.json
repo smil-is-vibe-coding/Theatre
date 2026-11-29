@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Nice to Meet You",
+    "description": "Two strangers walk in, wave and hit it off.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "left",
+      "relation": {
+        "type": "at",
+        "x": -0.6,
+        "z": 0
+      }
+    },
+    {
+      "id": "right",
+      "relation": {
+        "type": "at",
+        "x": 0.6,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "maya",
+      "archetype": "character",
+      "look": {
+        "hair_color": "black",
+        "skin_tone": 5,
+        "top_color": "teal",
+        "bottom_color": "gray",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": -3.2,
+        "z": 0
+      },
+      "facing": 90
+    },
+    {
+      "id": "leo",
+      "archetype": "character",
+      "look": {
+        "hair_color": "auburn",
+        "skin_tone": 2,
+        "top_color": "red"
+      },
+      "place": {
+        "type": "at",
+        "x": 3.2,
+        "z": 0
+      },
+      "facing": -90
+    }
+  ],
+  "shots": [
+    {
+      "id": "arrive",
+      "duration": 6.5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "actor": "maya",
+          "do": "walk_to",
+          "target": "left"
+        },
+        {
+          "actor": "maya",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.9,
+          "actor": "leo",
+          "do": "walk_to",
+          "target": "right"
+        },
+        {
+          "actor": "leo",
+          "do": "wait",
+          "duration": 0.6
+        },
+        {
+          "actor": "leo",
+          "do": "play",
+          "clip": "wave"
+        }
+      ]
+    },
+    {
+      "id": "agree",
+      "duration": 5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "maya",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "actor": "maya",
+          "do": "face",
+          "angle": 20
+        },
+        {
+          "actor": "maya",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "t": 0.7,
+          "actor": "leo",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "actor": "leo",
+          "do": "face",
+          "angle": -20
+        },
+        {
+          "actor": "leo",
+          "do": "play",
+          "clip": "cheer"
+        }
+      ]
+    }
+  ]
+}

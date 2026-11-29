@@ -44,6 +44,68 @@ describe("walk clip", () => {
   });
 });
 
+describe("every clip", () => {
+  it.each(Object.entries(CLIPS))("%s keeps both feet above the floor", (_, clip) => {
+    for (let i = 0; i <= 60; i++) {
+      const pose = clip.pose((i / 60) * clip.duration);
+      for (const side of ["Left", "Right"]) {
+        const foot = poseTransform(pose, `${side}Foot`);
+        for (const point of [BALL, HEEL]) {
+          expect(add(foot.position, rotate(foot.rotation, point))[1]).toBeGreaterThan(-0.003);
+        }
+      }
+    }
+  });
+
+  it.each(Object.entries(CLIPS))("%s has no sudden jumps", (_, clip) => {
+    const step = 1 / 120;
+    for (let t = step; t <= clip.duration; t += step) {
+      for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot"]) {
+        const a = poseTransform(clip.pose(t - step), bone).position;
+        const b = poseTransform(clip.pose(t), bone).position;
+        expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeLessThan(0.08);
+      }
+    }
+  });
+
+  it.each(Object.entries(CLIPS).filter(([, c]) => !c.loop))(
+    "%s starts and ends standing",
+    (_, clip) => {
+      for (const t of [0, clip.duration]) {
+        for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot"]) {
+          const a = poseTransform(clip.pose(t), bone).position;
+          const b = poseTransform(CLIPS.idle!.pose(t), bone).position;
+          a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 3));
+        }
+      }
+    },
+  );
+});
+
+describe("clap", () => {
+  it("brings the wrists together without crossing them", () => {
+    const { pose, duration } = CLIPS.clap!;
+    const gap = (t: number) =>
+      poseTransform(pose(t), "LeftHand").position[0] -
+      poseTransform(pose(t), "RightHand").position[0];
+    expect(gap(0)).toBeCloseTo(0.13, 2);
+    expect(gap(duration / 2)).toBeCloseTo(0.33, 2);
+  });
+});
+
+describe("dance", () => {
+  it("keeps the balls of the feet in place while the hips sway", () => {
+    const ball = (t: number) => {
+      const foot = poseTransform(CLIPS.dance!.pose(t), "LeftFoot");
+      return add(foot.position, rotate(foot.rotation, BALL));
+    };
+    const start = ball(0);
+    for (let t = 0; t < 4; t += 0.05) {
+      ball(t).forEach((v, i) => expect(Math.abs(v - start[i]!)).toBeLessThan(0.004));
+    }
+  });
+});
+
 describe("looping clips", () => {
   it("end where they start", () => {
     for (const clip of Object.values(CLIPS).filter((c) => c.loop)) {

@@ -2,8 +2,67 @@
   "version": 1,
   "meta": {
     "title": "Hello, Theatre",
+    "description": "Walk to a mark, turn to the audience and wave.",
     "fps": 30,
     "resolution": [1920, 1080]
   },
-  "demo": "hello"
+  "spots": [
+    {
+      "id": "mark_a",
+      "relation": {
+        "type": "at",
+        "x": -1.9,
+        "z": 0
+      }
+    },
+    {
+      "id": "mark_b",
+      "relation": {
+        "type": "at",
+        "x": 1.07,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "kid",
+      "archetype": "character",
+      "place": {
+        "type": "at_spot",
+        "spot": "mark_a"
+      },
+      "facing": 90
+    }
+  ],
+  "shots": [
+    {
+      "id": "s1",
+      "duration": 5,
+      "camera": {
+        "type": "wide",
+        "subject": "kid",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "kid",
+          "do": "walk_to",
+          "target": "mark_b",
+          "speed": 1.45
+        },
+        {
+          "actor": "kid",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "kid",
+          "do": "play",
+          "clip": "wave"
+        }
+      ]
+    }
+  ]
 }

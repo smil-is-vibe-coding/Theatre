@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Curtain Call",
+    "description": "The cast walks on, takes a bow and waves goodbye.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "one",
+      "relation": {
+        "type": "at",
+        "x": -1.5,
+        "z": 0
+      }
+    },
+    {
+      "id": "two",
+      "relation": {
+        "type": "at",
+        "x": 0,
+        "z": 0.7
+      }
+    },
+    {
+      "id": "three",
+      "relation": {
+        "type": "at",
+        "x": 1.5,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "ivy",
+      "archetype": "character",
+      "look": {
+        "hair_color": "auburn",
+        "skin_tone": 1,
+        "top_color": "teal"
+      },
+      "place": {
+        "type": "at",
+        "x": -3,
+        "z": -1
+      },
+      "facing": 90
+    },
+    {
+      "id": "max",
+      "archetype": "character",
+      "look": {
+        "hair_color": "black",
+        "skin_tone": 5,
+        "top_color": "white",
+        "bottom_color": "black",
+        "shoe_color": "black"
+      },
+      "place": {
+        "type": "at",
+        "x": -3.8,
+        "z": 1.1
+      },
+      "facing": 90
+    },
+    {
+      "id": "joy",
+      "archetype": "character",
+      "look": {
+        "hair_color": "brown",
+        "skin_tone": 4,
+        "top_color": "pink",
+        "bottom_color": "purple",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 3.4,
+        "z": -1
+      },
+      "facing": -90
+    }
+  ],
+  "shots": [
+    {
+      "id": "enter",
+      "duration": 6,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "ivy",
+          "do": "walk_to",
+          "target": "one"
+        },
+        {
+          "actor": "ivy",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "t": 0.2,
+          "actor": "max",
+          "do": "walk_to",
+          "target": "two"
+        },
+        {
+          "actor": "max",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "t": 0.2,
+          "actor": "joy",
+          "do": "walk_to",
+          "target": "three"
+        },
+        {
+          "actor": "joy",
+          "do": "face",
+          "angle": 0
+        }
+      ]
+    },
+    {
+      "id": "bow",
+      "duration": 6.2,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.5,
+          "actor": "ivy",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "actor": "ivy",
+          "do": "wait",
+          "duration": 0.4
+        },
+        {
+          "actor": "ivy",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.5,
+          "actor": "max",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "actor": "max",
+          "do": "wait",
+          "duration": 0.4
+        },
+        {
+          "actor": "max",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.5,
+          "actor": "joy",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "actor": "joy",
+          "do": "wait",
+          "duration": 0.4
+        },
+        {
+          "actor": "joy",
+          "do": "play",
+          "clip": "wave"
+        }
+      ]
+    }
+  ]
+}

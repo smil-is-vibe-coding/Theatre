@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Jump Contest",
+    "description": "Two rivals take turns. The winner is up to you.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "red_corner",
+      "relation": {
+        "type": "at",
+        "x": -1.3,
+        "z": 0
+      }
+    },
+    {
+      "id": "blue_corner",
+      "relation": {
+        "type": "at",
+        "x": 1.3,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "rosa",
+      "archetype": "character",
+      "look": {
+        "hair_color": "black",
+        "skin_tone": 3,
+        "top_color": "red",
+        "bottom_color": "black"
+      },
+      "place": {
+        "type": "at_spot",
+        "spot": "red_corner"
+      },
+      "facing": 0
+    },
+    {
+      "id": "kai",
+      "archetype": "character",
+      "look": {
+        "hair_color": "blonde",
+        "skin_tone": 2,
+        "top_color": "blue",
+        "bottom_color": "gray",
+        "shoe_color": "navy"
+      },
+      "place": {
+        "type": "at_spot",
+        "spot": "blue_corner"
+      },
+      "facing": 0
+    }
+  ],
+  "shots": [
+    {
+      "id": "round_one",
+      "duration": 5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.4,
+          "actor": "rosa",
+          "do": "play",
+          "clip": "jump"
+        },
+        {
+          "actor": "rosa",
+          "do": "face",
+          "target": "kai"
+        },
+        {
+          "t": 0.2,
+          "actor": "kai",
+          "do": "face",
+          "target": "rosa"
+        },
+        {
+          "t": 2.4,
+          "actor": "kai",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "kai",
+          "do": "play",
+          "clip": "jump"
+        }
+      ]
+    },
+    {
+      "id": "round_two",
+      "duration": 6.5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.1,
+          "actor": "rosa",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "rosa",
+          "do": "play",
+          "clip": "jump",
+          "times": 3
+        },
+        {
+          "t": 0.2,
+          "actor": "kai",
+          "do": "face",
+          "target": "rosa"
+        },
+        {
+          "t": 4.6,
+          "actor": "kai",
+          "do": "play",
+          "clip": "shake_head"
+        }
+      ]
+    },
+    {
+      "id": "winner",
+      "duration": 4.5,
+      "camera": {
+        "type": "wide",
+        "subject": "rosa",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "rosa",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "actor": "rosa",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "t": 0.4,
+          "actor": "kai",
+          "do": "play",
+          "clip": "clap",
+          "loop": true
+        }
+      ]
+    }
+  ]
+}

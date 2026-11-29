@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Stage Fright",
+    "description": "A nervous performer needs some help from a friend.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "spotlight",
+      "relation": {
+        "type": "at",
+        "x": 0,
+        "z": 0.4
+      }
+    },
+    {
+      "id": "wings",
+      "relation": {
+        "type": "at",
+        "x": -3.4,
+        "z": -0.4
+      }
+    },
+    {
+      "id": "side",
+      "relation": {
+        "type": "at",
+        "x": 1.4,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "sam",
+      "archetype": "character",
+      "look": {
+        "hair_color": "brown",
+        "skin_tone": 3,
+        "top_color": "blue",
+        "bottom_color": "gray"
+      },
+      "place": {
+        "type": "at_spot",
+        "spot": "wings"
+      },
+      "facing": "spotlight"
+    },
+    {
+      "id": "ada",
+      "archetype": "character",
+      "look": {
+        "hair_color": "auburn",
+        "skin_tone": 4,
+        "top_color": "pink",
+        "bottom_color": "navy",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 3.6,
+        "z": 0
+      },
+      "facing": "spotlight"
+    }
+  ],
+  "shots": [
+    {
+      "id": "nerves",
+      "duration": 7.6,
+      "camera": {
+        "type": "wide",
+        "subject": "sam",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.4,
+          "actor": "sam",
+          "do": "walk_to",
+          "target": "spotlight",
+          "speed": "slow"
+        },
+        {
+          "actor": "sam",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "sam",
+          "do": "play",
+          "clip": "shake_head"
+        }
+      ]
+    },
+    {
+      "id": "support",
+      "duration": 6.6,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "sam",
+          "do": "walk_to",
+          "target": "wings",
+          "speed": "brisk"
+        },
+        {
+          "actor": "sam",
+          "do": "face",
+          "target": "ada"
+        },
+        {
+          "t": 0.8,
+          "actor": "ada",
+          "do": "walk_to",
+          "target": "side"
+        },
+        {
+          "actor": "ada",
+          "do": "face",
+          "target": "sam"
+        },
+        {
+          "actor": "ada",
+          "do": "play",
+          "clip": "clap",
+          "times": 4
+        }
+      ]
+    },
+    {
+      "id": "triumph",
+      "duration": 9.5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "sam",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "actor": "sam",
+          "do": "walk_to",
+          "target": "spotlight",
+          "speed": "brisk"
+        },
+        {
+          "actor": "sam",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "sam",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "t": 0.2,
+          "actor": "ada",
+          "do": "face",
+          "target": "spotlight"
+        },
+        {
+          "t": 5,
+          "actor": "ada",
+          "do": "play",
+          "clip": "clap",
+          "loop": true
+        }
+      ]
+    }
+  ]
+}

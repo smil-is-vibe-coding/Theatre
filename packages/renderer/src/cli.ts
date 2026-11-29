@@ -1,8 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { parseScript } from "@theatre/schema";
-import { renderScript } from "./render";
+import { compileText } from "@theatre/director";
+import { formatIssue } from "@theatre/schema";
+import { renderTimeline } from "./render";
 
 const USAGE = `Usage: pnpm render <script.json> [options]
 
@@ -25,13 +26,20 @@ async function main(): Promise<void> {
   const [scriptFile] = positionals;
   if (!scriptFile || positionals.length > 1) throw new Error(USAGE);
 
-  const script = parseScript(JSON.parse(await readFile(scriptFile, "utf8")));
+  const { input, timeline, issues } = compileText(await readFile(scriptFile, "utf8"));
+  for (const issue of issues) {
+    console.error(`${issue.severity}: ${formatIssue(input, issue)}`);
+  }
+  if (!timeline) throw new Error(`\n${scriptFile} has errors, so nothing was rendered.`);
+
   const outFile = resolve(values.out);
-  const [width, height] = script.meta.resolution;
-  console.log(`Rendering "${script.meta.title}" at ${width}x${height}, ${script.meta.fps} fps`);
+  const [width, height] = timeline.resolution;
+  console.log(
+    `Rendering ${scriptFile} (${timeline.duration}s) at ${width}x${height}, ${timeline.fps} fps`,
+  );
 
   const started = performance.now();
-  const first = await renderScript(script, {
+  const first = await renderTimeline(timeline, {
     outFile,
     gpu: values.gpu,
     onProgress: progress("Frames"),
@@ -42,7 +50,7 @@ async function main(): Promise<void> {
   console.log(`Frames digest: ${first.digest}`);
 
   if (values.verify) {
-    const second = await renderScript(script, {
+    const second = await renderTimeline(timeline, {
       gpu: values.gpu,
       onProgress: progress("Verifying"),
     });

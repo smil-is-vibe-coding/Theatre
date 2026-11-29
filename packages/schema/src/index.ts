@@ -1,30 +1,20 @@
-import { z } from "zod";
+import { ScriptSchema, type Script } from "./script";
+import type { Issue } from "./issues";
 
-// yuv420p video needs even dimensions.
-const dimension = z.int().min(16).max(4096).multipleOf(2);
+export * from "./issues";
+export * from "./script";
 
-export const MetaSchema = z.strictObject({
-  title: z.string().min(1),
-  fps: z.int().min(1).max(120),
-  /** [width, height] in pixels. */
-  resolution: z.tuple([dimension, dimension]),
-});
-
-/**
- * Phase 1 script: output settings plus the name of a hard-coded demo.
- * Phase 2 replaces `demo` with the world, spots, entities and shots from PLAN.md section 8.
- */
-export const DemoScriptSchema = z.strictObject({
-  version: z.literal(1),
-  meta: MetaSchema,
-  demo: z.enum(["hello"]),
-});
-
-export type DemoScript = z.infer<typeof DemoScriptSchema>;
-
-/** Validates a parsed script file. Throws an error that lists every problem. */
-export function parseScript(input: unknown): DemoScript {
-  const result = DemoScriptSchema.safeParse(input);
-  if (!result.success) throw new Error(`Invalid script:\n${z.prettifyError(result.error)}`);
-  return result.data;
+/** Checks that a script is well formed. The director checks whether it makes sense. */
+export function parseScript(
+  input: unknown,
+): { script: Script; issues: [] } | { script?: undefined; issues: Issue[] } {
+  const result = ScriptSchema.safeParse(input);
+  if (result.success) return { script: result.data, issues: [] };
+  return {
+    issues: result.error.issues.map(({ path, message }) => ({
+      severity: "error",
+      path: path.map((key) => (typeof key === "symbol" ? String(key) : key)),
+      message,
+    })),
+  };
 }

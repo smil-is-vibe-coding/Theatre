@@ -2,11 +2,11 @@
  * The page the headless renderer opens. It exposes two calls, and the renderer drives them
  * one frame at a time. See packages/renderer.
  */
-import type { DemoScript } from "@theatre/schema";
+import type { Timeline } from "@theatre/director";
 import { Theatre } from "./theatre";
 
 export interface RenderPageApi {
-  load(script: DemoScript): Promise<{ frameCount: number; gpu: string }>;
+  load(timeline: Timeline): Promise<{ frameCount: number; gpu: string }>;
   /** Draws a frame and sends its raw RGBA pixels, bottom row first. */
   capture(frame: number): Promise<void>;
 }
@@ -38,10 +38,10 @@ function send(ws: WebSocket, pixels: Uint8Array<ArrayBuffer>): Promise<void> {
 }
 
 window.theatre = {
-  async load(script) {
+  async load(timeline) {
     const canvas = document.querySelector("canvas")!;
-    [canvas.width, canvas.height] = script.meta.resolution;
-    theatre = await Theatre.load({ canvas, script, humanoidUrl: "/humanoid.glb" });
+    [canvas.width, canvas.height] = timeline.resolution;
+    theatre = await Theatre.load({ canvas, timeline, humanoidUrl: "/humanoid.glb" });
     socket = await connect();
     return {
       frameCount: theatre.clock.frameCount,

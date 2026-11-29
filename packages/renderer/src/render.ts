@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type {} from "@theatre/engine/renderPage"; // types window.theatre
-import type { DemoScript } from "@theatre/schema";
+import type { Timeline } from "@theatre/director";
 import { chromium } from "playwright";
 import { Mp4Encoder } from "./encoder";
 import { startPageServer } from "./pageServer";
@@ -33,11 +33,12 @@ export interface RenderResult {
   gpu: string;
 }
 
-export async function renderScript(
-  script: DemoScript,
+/** Renders a compiled script. It is plain data, so it can be handed to the browser as is. */
+export async function renderTimeline(
+  timeline: Timeline,
   { outFile, gpu = false, onProgress }: RenderOptions = {},
 ): Promise<RenderResult> {
-  const [width, height] = script.meta.resolution;
+  const [width, height] = timeline.resolution;
   const frameHashes: string[] = [];
   let encoder: Mp4Encoder | undefined;
   let frameError: unknown;
@@ -68,11 +69,11 @@ export async function renderScript(
       try {
         await page.goto(server.url);
         await page.waitForFunction(() => "theatre" in window);
-        const info = await page.evaluate((s) => window.theatre.load(s), script);
+        const info = await page.evaluate((s) => window.theatre.load(s), timeline);
 
         if (outFile) {
           await mkdir(dirname(outFile), { recursive: true });
-          encoder = new Mp4Encoder(outFile, { width, height, fps: script.meta.fps });
+          encoder = new Mp4Encoder(outFile, { width, height, fps: timeline.fps });
         }
         for (let frame = 0; frame < info.frameCount; frame++) {
           await page.evaluate((f) => window.theatre.capture(f), frame);

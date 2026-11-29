@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Blank Stage",
+    "description": "One character and an empty stage. Start your own story.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "spots": [
+    {
+      "id": "mark",
+      "relation": {
+        "type": "at",
+        "x": 1.5,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "hero",
+      "archetype": "character",
+      "look": {
+        "top_color": "teal"
+      },
+      "place": {
+        "type": "center"
+      },
+      "facing": 0
+    }
+  ],
+  "shots": [
+    {
+      "id": "s1",
+      "duration": 4,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.5,
+          "actor": "hero",
+          "do": "play",
+          "clip": "wave"
+        }
+      ]
+    }
+  ]
+}

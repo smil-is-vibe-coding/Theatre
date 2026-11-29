@@ -34,3 +34,33 @@ Choices that PLAN.md left open, and places where we departed from it.
   package `build` scripts only check types. The studio also builds a web bundle.
 - **Version limits:** Vitest 4, because 5 needs Node 22. TypeScript 5.9, as a conservative choice
   for typescript-eslint. Playwright is pinned because each version uses a specific Chromium build.
+
+## Phase 2
+
+These replace the Phase 1 notes about what `hello.json` contains, and about `director` and
+`assets` being empty.
+
+- **`t` is optional.** PLAN.md says that a character's actions are sequential, and also gives each
+  one a time. Leaving out `t` starts an action when the previous one ends. A `t` that overlaps the
+  previous action is an error.
+- **Unbuilt features are errors.** Camera types and moves, transitions and `emote` are warnings,
+  because the scene still plays properly without them.
+- **An action that gets cut off is a warning. One that never starts is an error.**
+- **Parallel actions can't control the same thing.** A character can turn during a gesture, but
+  can't turn while walking. Layering a gesture over a walk needs partial-body blending.
+- **Characters turn before they walk.** They head for where the target is when the action starts,
+  in a straight line. Paths around obstacles come in Phase 4. For now, collisions are a warning.
+- **There is one camera.** It faces the stage and fits everyone's movement in the shot, as far as
+  the set allows. `slow_push_in` is included because the hello demo uses it. The rest is Phase 5.
+- **Shots already play in sequence and keep everyone's positions.** PLAN.md puts this in Phase 5,
+  but the templates need it. Every change of shot is a cut.
+- **The script format has some additions:** `meta.description`, for the template picker, and
+  `look.top_color`, `bottom_color` and `shoe_color`. Section 7.1 asks for outfit colors, but
+  section 8 doesn't name the fields. Most other fields now have defaults.
+- **Seven clips were added:** `nod`, `shake_head`, `bow`, `cheer`, `clap`, `jump` and `dance`.
+  All but `bow` are in section 6.
+- **The studio has a JSON editor and template picker.** PLAN.md puts editing in Phase 11. The
+  editor doesn't have autocomplete or MP4 export yet.
+- **The compiled timeline is plain data.** The command line compiles the script once and sends the
+  result to the headless browser. The studio uses the same compiler.
+- **No LLM vocabulary.** Section 14 asks for it with every new action, but AI work hasn't started.
