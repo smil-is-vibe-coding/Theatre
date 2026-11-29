@@ -95,6 +95,51 @@ nav {
   background: var(--panel);
 }
 
+.ai {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ai textarea,
+.ai input,
+select {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.ai textarea {
+  min-height: 56px;
+  max-height: 160px;
+  resize: vertical;
+}
+
+.ai-message {
+  margin: 0;
+  color: var(--muted);
+}
+
+.ai-message:empty {
+  display: none;
+}
+
+.ai-message.error {
+  color: #ff9485;
+}
+
+.style {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .controls,
 .toolbar {
   display: flex;
@@ -253,6 +298,8 @@ button:disabled {
 
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
 summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -263,6 +310,7 @@ summary:focus-visible {
 }
 
 .play,
+.primary,
 .controls [aria-pressed="true"] {
   border-color: var(--accent);
   color: #20140a;
@@ -271,6 +319,7 @@ summary:focus-visible {
 
 .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -292,7 +341,7 @@ input[type="range"] {
   }
 
   .script {
-    height: 80dvh;
+    height: 110dvh;
     border-top: 1px solid var(--line);
     border-left: 0;
   }

@@ -1,29 +1,43 @@
 import blank from "../../../examples/scripts/blank.json?raw";
+import cherryBlossoms from "../../../examples/scripts/cherry-blossoms.json?raw";
+import cityNights from "../../../examples/scripts/city-nights.json?raw";
 import curtainCall from "../../../examples/scripts/curtain-call.json?raw";
 import danceParty from "../../../examples/scripts/dance-party.json?raw";
 import hello from "../../../examples/scripts/hello.json?raw";
 import jumpContest from "../../../examples/scripts/jump-contest.json?raw";
 import niceToMeetYou from "../../../examples/scripts/nice-to-meet-you.json?raw";
+import picnic from "../../../examples/scripts/picnic.json?raw";
 import stageFright from "../../../examples/scripts/stage-fright.json?raw";
+import treasureHunt from "../../../examples/scripts/treasure-hunt.json?raw";
+import winnersPodium from "../../../examples/scripts/winners-podium.json?raw";
 
+/** A scene to start from: one of the examples, or one that AI made. */
 export interface Template {
   id: string;
   title: string;
   description: string;
   text: string;
+  /** Made by AI, so it can be deleted. */
+  custom?: boolean;
 }
 
-function template(id: string, text: string): Template {
-  const { title, description } = (JSON.parse(text) as { meta: Omit<Template, "id" | "text"> }).meta;
-  return { id, title, description, text };
+/** Reads a scene's title and description from its script, which must be valid. */
+export function template(id: string, text: string, custom?: boolean): Template {
+  const { meta } = JSON.parse(text) as { meta: { title: string; description?: string } };
+  return { id, title: meta.title, description: meta.description ?? "", text, custom };
 }
 
 /** The example scripts, in the order the studio shows them. */
 export const TEMPLATES: readonly Template[] = [
   template("hello", hello),
-  template("nice-to-meet-you", niceToMeetYou),
+  template("picnic", picnic),
+  template("treasure-hunt", treasureHunt),
+  template("cherry-blossoms", cherryBlossoms),
+  template("city-nights", cityNights),
+  template("winners-podium", winnersPodium),
   template("dance-party", danceParty),
   template("stage-fright", stageFright),
+  template("nice-to-meet-you", niceToMeetYou),
   template("jump-contest", jumpContest),
   template("curtain-call", curtainCall),
   template("blank", blank),

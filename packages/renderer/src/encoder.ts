@@ -6,6 +6,8 @@ export interface VideoFormat {
   width: number;
   height: number;
   fps: number;
+  /** A WAV file to use as the soundtrack. */
+  audioFile: string;
 }
 
 /** Streams raw frames into ffmpeg. The output file only appears once encoding has succeeded. */
@@ -16,17 +18,19 @@ export class Mp4Encoder {
 
   constructor(
     private readonly outFile: string,
-    { width, height, fps }: VideoFormat,
+    { width, height, fps, audioFile }: VideoFormat,
   ) {
     this.partial = `${outFile}.partial`;
     // prettier-ignore
     this.ffmpeg = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
       "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-r", `${fps}`, "-i", "-",
+      "-i", audioFile, "-map", "0:v", "-map", "1:a",
       // WebGL rows start at the bottom. HD players expect BT.709 colour, so convert and tag it.
       "-vf", "vflip,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
       "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+      "-c:a", "aac", "-b:a", "192k",
       "-movflags", "+faststart", "-f", "mp4", this.partial,
     ], { stdio: ["pipe", "ignore", "pipe"] });
 

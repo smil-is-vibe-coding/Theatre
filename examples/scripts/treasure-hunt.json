@@ -1,0 +1,260 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Treasure Hunt",
+    "description": "Two explorers find a mysterious chest.",
+    "pack": "voxel",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "sand",
+    "sky": "day_clear"
+  },
+  "spots": [
+    {
+      "id": "left_of_chest",
+      "relation": {
+        "type": "at",
+        "x": -1.5,
+        "z": 0.4
+      }
+    },
+    {
+      "id": "right_of_chest",
+      "relation": {
+        "type": "at",
+        "x": 1.5,
+        "z": 0.4
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "rio",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "auburn",
+        "top_color": "orange",
+        "bottom_color": "brown",
+        "shoe_color": "yellow"
+      },
+      "place": {
+        "type": "at",
+        "x": -4.2,
+        "z": 0.4
+      },
+      "facing": 90
+    },
+    {
+      "id": "zoe",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "purple",
+        "top_color": "pink",
+        "bottom_color": "navy",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 4.4,
+        "z": 0.4
+      },
+      "facing": -90
+    },
+    {
+      "id": "chest",
+      "archetype": "block_chest",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -0.9
+      }
+    },
+    {
+      "id": "palm_1",
+      "archetype": "tree_palm",
+      "place": {
+        "type": "at",
+        "x": -6.2,
+        "z": -6.5
+      }
+    },
+    {
+      "id": "palm_2",
+      "archetype": "tree_palm",
+      "place": {
+        "type": "at",
+        "x": 6.4,
+        "z": -6.5
+      }
+    },
+    {
+      "id": "gold",
+      "archetype": "block_ore_gold",
+      "place": {
+        "type": "at",
+        "x": 2.6,
+        "z": -3
+      }
+    },
+    {
+      "id": "gem",
+      "archetype": "block_ore_gem",
+      "place": {
+        "type": "at",
+        "x": 3.7,
+        "z": -3.3
+      }
+    },
+    {
+      "id": "golem",
+      "archetype": "mob_golem_generic",
+      "place": {
+        "type": "at",
+        "x": -2.6,
+        "z": -5
+      },
+      "facing": 25
+    },
+    {
+      "id": "sea",
+      "archetype": "water_plane",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -10
+      }
+    },
+    {
+      "id": "cactus",
+      "archetype": "cactus",
+      "place": {
+        "type": "at",
+        "x": -5,
+        "z": -2.2
+      }
+    },
+    {
+      "id": "slime",
+      "archetype": "mob_slime",
+      "place": {
+        "type": "at",
+        "x": 4.6,
+        "z": -1.8
+      },
+      "facing": -35,
+      "variant": "green"
+    }
+  ],
+  "shots": [
+    {
+      "id": "search",
+      "duration": 5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "actor": "rio",
+          "do": "walk_to",
+          "target": "left_of_chest"
+        },
+        {
+          "actor": "rio",
+          "do": "face",
+          "target": "chest"
+        },
+        {
+          "t": 0.6,
+          "actor": "zoe",
+          "do": "walk_to",
+          "target": "right_of_chest"
+        },
+        {
+          "actor": "zoe",
+          "do": "face",
+          "target": "chest"
+        }
+      ]
+    },
+    {
+      "id": "open",
+      "duration": 5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "actor": "rio",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "t": 0.6,
+          "actor": "zoe",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "t": 2,
+          "do": "sfx",
+          "sound": "door_knock",
+          "volume": 0.7
+        },
+        {
+          "t": 3.1,
+          "do": "sfx",
+          "sound": "magic"
+        }
+      ]
+    },
+    {
+      "id": "treasure",
+      "duration": 4.5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.1,
+          "actor": "rio",
+          "do": "face",
+          "angle": 15
+        },
+        {
+          "actor": "rio",
+          "do": "play",
+          "clip": "jump"
+        },
+        {
+          "actor": "rio",
+          "do": "play",
+          "clip": "nod"
+        },
+        {
+          "t": 0.1,
+          "actor": "zoe",
+          "do": "face",
+          "angle": -15
+        },
+        {
+          "actor": "zoe",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "t": 0.4,
+          "do": "sfx",
+          "sound": "chime"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# Keeps secrets and local files out of the image.
+.env
+.env.*
+.git
+**/node_modules
+**/dist
+*.mp4
+apps/api/internal/compiler/compiler.js

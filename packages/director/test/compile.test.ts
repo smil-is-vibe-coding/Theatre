@@ -1,7 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { formatIssue } from "@theatre/schema";
 import { describe, expect, it } from "vitest";
-import { compileScript, compileText, sampleTimeline, type Timeline } from "../src/index";
+import {
+  compileScript,
+  compileText,
+  describeVocabulary,
+  sampleTimeline,
+  type Timeline,
+} from "../src/index";
 
 const at = (x: number, z = 0) => ({ type: "at", x, z });
 const character = (id: string, x: number, extra: object = {}) => ({
@@ -219,11 +225,10 @@ describe("checks", () => {
     ];
     const script = {
       ...scene([{ actor: "a", do: "say", text: "Hi" }], { entities }),
-      meta: { title: "Test", pack: "voxel" },
-      world: { environment: "village", sky: "sunset" },
+      world: { environment: "village", weather: "rain", time_of_day: "noon" },
     };
     const found = messages(script);
-    for (const place of ["pack", "environment", "sky", "body", "archetype", "do"]) {
+    for (const place of ["environment", "weather", "time_of_day", "body", "type", "do"]) {
       expect(found.some((m) => m.startsWith("error") && m.includes(`${place}: `))).toBe(true);
     }
   });
@@ -251,7 +256,7 @@ describe("checks", () => {
     });
     expect(messages(script)).toEqual([
       expect.stringMatching(/^warning: entity b: b bumps into a/),
-      expect.stringMatching(/^warning: entity c: c is off the stage/),
+      expect.stringMatching(/^warning: entity c: c is outside the set/),
     ]);
   });
 
@@ -279,5 +284,109 @@ describe("camera", () => {
   it("backs up to fit everyone into a vertical video", () => {
     const z = (resolution: number[]) => cameraAt(0, "none", resolution).position[2];
     expect(z([1080, 1920])).toBeGreaterThan(z([1920, 1080]));
+  });
+});
+
+describe("objects and worlds", () => {
+  const prop = (id: string, archetype: string, x: number, z: number, extra: object = {}) => ({
+    id,
+    archetype,
+    place: at(x, z),
+    ...extra,
+  });
+  const outdoor = (entities: object[], actions: object[] = [], extra: object = {}) =>
+    scene(actions, { world: { environment: "outdoor" }, entities, ...extra });
+
+  it("defaults to the stage, and gives the outdoors a ground and sky", () => {
+    expect(compile(scene([])).world).toEqual({ environment: "stage", ground: "wood" });
+    const world = { environment: "outdoor", ground: "snow", sky: "night" };
+    expect(compile(scene([], { world })).world).toEqual(world);
+    expect(messages(scene([], { world: { sky: "night" } }))[0]).toMatch(/stage has no sky/);
+    expect(messages(scene([], { world: { ...world, sky: "storm" } }))[0]).toMatch(/Use day_clear/);
+  });
+
+  it("stops at the edge of an object, whichever way it is turned", () => {
+    const stop = (facing: number) => {
+      const entities = [character("a", -4), prop("sofa", "sofa", 0, 0, { facing })];
+      const walk = [{ actor: "a", do: "walk_to", target: "sofa" }];
+      return actor(compile(outdoor(entities, walk)), "a", 9).x;
+    };
+    expect(stop(0)).toBeCloseTo(-1.35, 1); // half of its 2 m width, plus some space
+    expect(stop(90)).toBeCloseTo(-0.8, 1); // half of its depth
+  });
+
+  it("warns about walking through, overlapping, and hiding things", () => {
+    const through = outdoor(
+      [character("a", -3), prop("box", "crate", 0, 0)],
+      [{ actor: "a", do: "walk_to", target: "far" }],
+      { spots: [{ id: "far", relation: at(3) }] },
+    );
+    expect(messages(through)[0]).toMatch(/^warning: entity a: a walks into box/);
+
+    const close = outdoor([prop("one", "crate", 0, -2), prop("two", "crate", 0.5, -2)]);
+    expect(messages(close)).toEqual(["warning: entity two: two overlaps one."]);
+
+    const hidden = outdoor([character("a", 0), prop("wall", "wardrobe", 0, 2)]);
+    expect(messages(hidden)[0]).toMatch(/wall hides a from the camera/);
+
+    // Flat things and things behind everyone are fine.
+    compile(
+      outdoor([
+        character("a", 0),
+        prop("home", "house_small", 0, -8),
+        prop("lake", "water_plane", 0, 0),
+      ]),
+    );
+  });
+
+  it("only lets characters act", () => {
+    const script = outdoor(
+      [prop("rex", "dog", 0, 0)],
+      [{ actor: "rex", do: "play", clip: "jump" }],
+    );
+    expect(messages(script)[0]).toMatch(/"rex" can't do anything yet/);
+  });
+
+  it("checks names, variants and settings that objects don't have", () => {
+    const only = (entity: object) => messages(outdoor([entity]))[0];
+    expect(only(prop("x", "tree_oka", 0, 0))).toMatch(/Did you mean "tree_oak"/);
+    expect(only(prop("x", "constructor", 0, 0))).toMatch(/There is no "constructor"/);
+    expect(only(prop("x", "chair", 0, 0, { variant: "huge" }))).toMatch(/no "huge" variant/);
+    expect(only(prop("x", "chair", 0, 0, { look: {} }))).toMatch(/Only characters have this/);
+    const { props } = compile(outdoor([prop("x", "dog", 0, 0, { variant: "small" })]));
+    expect(props[0]!.bounds.max[1]).toBeLessThan(0.6);
+  });
+
+  it("substitutes objects that a style doesn't have, and says so", () => {
+    const meta = (pack: string) => ({ meta: { title: "Test", pack } });
+    const cherry = [prop("tree", "cherry_blossom_tree", 0, -3)];
+    compile(outdoor(cherry, [], meta("anime")));
+    expect(messages(outdoor(cherry, [], meta("voxel")))).toEqual([
+      'warning: entity tree, archetype: The voxel style has no "cherry_blossom_tree", ' +
+        'so this uses "tree_oak".',
+    ]);
+  });
+
+  it("schedules sounds without keeping anyone busy", () => {
+    const timeline = compile(
+      scene([
+        { t: 1, do: "sfx", sound: "chime" },
+        { t: 0, actor: "a", do: "sfx", sound: "thud", volume: 0.5 },
+        { actor: "a", do: "play", clip: "wave" },
+      ]),
+    );
+    expect(timeline.sfx.map(({ time, sound }) => [time, sound])).toEqual([
+      [0, "thud"],
+      [1, "chime"],
+    ]);
+    expect(timeline.actors[0]!.clips[0]!.start).toBe(0);
+    expect(messages(scene([{ t: 99, do: "sfx", sound: "chime" }]))[0]).toMatch(/shot ends at 10s/);
+  });
+
+  it("describes everything that can be used", () => {
+    const text = describeVocabulary();
+    for (const word of ["walk_to", "dance", "applause", "house_small", "night", "teal"]) {
+      expect(text).toContain(word);
+    }
   });
 });

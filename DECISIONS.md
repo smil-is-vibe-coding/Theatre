@@ -64,3 +64,63 @@ These replace the Phase 1 notes about what `hello.json` contains, and about `dir
 - **The compiled timeline is plain data.** The command line compiles the script once and sends the
   result to the headless browser. The studio uses the same compiler.
 - **No LLM vocabulary.** Section 14 asks for it with every new action, but AI work hasn't started.
+
+## Phase 3, sound and AI
+
+These replace earlier notes that say there are no AI packages, that `api` is empty, that
+`meta.pack` is left out, and that the LLM vocabulary is missing.
+
+### Assets and styles
+
+- **Placeholders are lists of simple parts.** They are plain data, so their bounds always match
+  their shape, and the Go server can use them to find collisions. The engine builds the meshes.
+- **The manifest is built in code.** `assets/manifest.json` is a copy for other tools. `asset-check`
+  fails if it is out of date. Nothing loads GLB objects yet, because there aren't any.
+- **No pack means the default look,** which can use every object. Packs replace a missing object
+  with a similar one or a plain box, and show a warning.
+- **The humanoid has a round body and a boxy one** on the same skeleton. The boxy one is for the
+  voxel style, and works with every animation.
+- **Voxel has its own look.** It uses plain characters and neat two-tone tiles instead of speckled
+  pixel textures, to stay clear of existing games (PLAN.md section 2).
+- **We draw outlines ourselves.** Babylon's are missing from early frames, because its ready check
+  doesn't wait for their shader. They also hide small details, such as eyes.
+- **The renderer stops at the first browser error.** A shader that failed to compile used to make
+  it wait forever.
+- **Outdoor scenes were added,** because most objects don't belong on a stage. Terrain is flat,
+  and there is no weather. `time_of_day` isn't used, because `sky` covers it.
+- **Realism is a starting point.** It has PBR materials and ACES tone mapping, but no HDRI
+  lighting, depth of field or detailed models.
+- **Scripts can be up to 5 minutes long,** because sound is mixed in memory.
+
+### Sound (part of Phase 10)
+
+- **Sounds are made in code** instead of using recordings. They are the same every time, and need
+  no licenses. They were checked with tests and level measurements, but not by ear.
+- **Clips say when they make sounds,** and tests compare those times with the motion.
+- **The soundtrack is added while the video is encoded.** PLAN.md suggests a second ffmpeg pass,
+  but one pass is simpler.
+- **`sfx` is an action,** and `audio` sets the volumes. Section 8.4 asks for sound events, but
+  doesn't define them. There is no music or speech yet.
+
+### AI and the Go server (part of Phase 8)
+
+- **The server is in Go,** not Node as in PLAN.md. It has two direct dependencies: goja, which runs
+  JavaScript, and godotenv. AI code is in `apps/api`, so there is no `packages/llm`.
+- **Go runs the TypeScript checker** using goja. Rewriting the rules in Go would create a second
+  copy that could drift. `compiler.js` is generated, so it isn't in Git.
+- **It uses Gemini's Interactions API,** which Google recommends for new projects. It considers
+  `generateContent` to be legacy. Only Gemini is supported, so there is no Anthropic adapter.
+- **Models are tried in order:** `gemini-4-hydrogen`, then `gemini-3.5-flash-lite`. In our tests,
+  Hydrogen was always busy (503 errors), and Gemini 3.6 and 3.8 Flash timed out. **Only Flash-Lite
+  has been tested writing scenes.** A model that fails is skipped for two minutes.
+- **Each correction is a complete request.** Resuming a conversation means returning the model's
+  thought signatures, which might not work with a different model.
+- **One request writes the whole script.** PLAN.md has separate story, shot list and script
+  stages, but these short scenes don't need them. There is no `runs/<id>/` log, because prompts
+  are private. There is no `pnpm story` command, because the studio covers it.
+- **The AI chooses coordinates.** PLAN.md prefers relations, such as "next to the house", but
+  those need the Phase 4 layout solver. Until then, the checker reports collisions and objects
+  that hide characters, and the AI fixes them.
+- **An access code and an hourly limit protect the API key.** The hourly limit covers everyone
+  together, because limits for each address are easy to get around. Other websites can't use the
+  API through a visitor's browser.

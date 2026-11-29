@@ -6,3 +6,4 @@ out/
 .env
 .env.*
 !.env.example
+apps/api/internal/compiler/compiler.js

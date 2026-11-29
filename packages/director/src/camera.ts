@@ -1,12 +1,19 @@
 import type { Camera } from "@theatre/schema";
-import { positionAt, type ActorTrack, type CameraPose, type ShotPlan } from "./timeline";
+import {
+  positionAt,
+  type ActorTrack,
+  type CameraPose,
+  type PropPlan,
+  type ShotPlan,
+  type World,
+} from "./timeline";
 
 /** Vertical field of view, in degrees. The engine's camera must use the same value. */
 export const CAMERA_FOV = 32;
 
 const MIN_DISTANCE = 5.2;
-/** Any farther back and the edges of the stage would show. */
-const MAX_DISTANCE = 10;
+/** Any farther back and the edges of the set would show. */
+const MAX_DISTANCE = { stage: 10, outdoor: 18 };
 const CLOSE_DISTANCE = 3.9;
 /** Space to leave at each side, enough for outstretched arms. */
 const MARGIN = 1;
@@ -19,6 +26,8 @@ export function planCamera(
   camera: Camera,
   shot: { start: number; end: number },
   actors: ActorTrack[],
+  props: PropPlan[],
+  { environment }: World,
   [width, height]: [number, number],
 ): ShotPlan["camera"] {
   const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360) * (width / height);
@@ -29,7 +38,7 @@ export function planCamera(
     const right = Math.max(...xs);
     const distance = ((right - left) / 2 + MARGIN) / tanHalf;
     const front = Math.max(...points.map((p) => p.z));
-    const z = Math.min(MAX_DISTANCE, front + Math.max(nearest, distance));
+    const z = Math.min(MAX_DISTANCE[environment], front + Math.max(nearest, distance));
     return { x: (left + right) / 2, z, front };
   };
 
@@ -44,9 +53,10 @@ export function planCamera(
   if (camera.move !== "slow_push_in") return { from, to: from };
 
   const subject = "subject" in camera ? camera.subject : undefined;
+  const prop = props.find(({ id }) => id === subject);
   const focus = subject ? actors.filter((actor) => actor.id === subject) : actors;
   const close = fit(
-    focus.map((actor) => positionAt(actor, shot.end)),
+    prop ? [prop] : focus.map((actor) => positionAt(actor, shot.end)),
     CLOSE_DISTANCE,
   );
   // "Push in" must never move backward, even when the group ends up spread out.

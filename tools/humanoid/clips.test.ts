@@ -117,3 +117,54 @@ describe("looping clips", () => {
     }
   });
 });
+
+describe("sound cues", () => {
+  const cues = (clip: string, sound: string) =>
+    CLIPS[clip]!.cues!.filter((cue) => cue.sound === sound).map((cue) => cue.at);
+  const lowest = (clip: string, at: number, side: string) => {
+    const foot = poseTransform(CLIPS[clip]!.pose(at * CLIPS[clip]!.duration), `${side}Foot`);
+    const heights = [BALL, HEEL].map((p) => add(foot.position, rotate(foot.rotation, p))[1]);
+    return Math.min(...heights);
+  };
+
+  it("play footsteps as each heel touches down", () => {
+    const [left, right] = cues("walk", "footstep");
+    for (const [side, at] of [
+      ["Left", left!],
+      ["Right", right!],
+    ] as const) {
+      expect(lowest("walk", at, side)).toBeCloseTo(0, 2);
+      expect(lowest("walk", (at + 0.9) % 1, side)).toBeGreaterThan(0.01); // still in the air
+    }
+  });
+
+  it("play claps when the hands are closest", () => {
+    const gap = (at: number) => {
+      const pose = CLIPS.clap!.pose(at * CLIPS.clap!.duration);
+      const [a, b] = ["LeftHand", "RightHand"].map((hand) => poseTransform(pose, hand).position);
+      return a![0] - b![0];
+    };
+    const closest = Math.min(...Array.from({ length: 50 }, (_, i) => gap(i / 50)));
+    for (const at of cues("clap", "clap")) expect(gap(at)).toBeCloseTo(closest, 5);
+  });
+
+  it("play jumps at takeoff and landing", () => {
+    const [takeoff] = cues("jump", "jump");
+    const [landing] = cues("jump", "land");
+    for (const at of [takeoff!, landing!]) expect(lowest("jump", at, "Left")).toBeCloseTo(0, 3);
+    expect(lowest("jump", takeoff! + 0.03, "Left")).toBeGreaterThan(0.02);
+    expect(lowest("jump", landing! - 0.03, "Left")).toBeGreaterThan(0.02);
+  });
+
+  it("play dance steps when a lifted heel is back on the floor", () => {
+    const heel = (at: number, side: string) => {
+      const { position, rotation } = poseTransform(CLIPS.dance!.pose(at * 4), `${side}Foot`);
+      return add(position, rotate(rotation, HEEL))[1];
+    };
+    for (const at of cues("dance", "footstep")) {
+      const before = (at + 0.97) % 1;
+      expect(Math.max(heel(at, "Left"), heel(at, "Right"))).toBeCloseTo(0, 2);
+      expect(Math.max(heel(before, "Left"), heel(before, "Right"))).toBeGreaterThan(0.005);
+    }
+  });
+});

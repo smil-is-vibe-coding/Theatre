@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Cherry Blossoms",
+    "description": "Old friends meet again under the blossoms.",
+    "pack": "anime",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "stone",
+    "sky": "sunset"
+  },
+  "spots": [
+    {
+      "id": "meet_left",
+      "relation": {
+        "type": "at",
+        "x": -0.6,
+        "z": 0.5
+      }
+    },
+    {
+      "id": "meet_right",
+      "relation": {
+        "type": "at",
+        "x": 0.6,
+        "z": 0.5
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "yuki",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 1,
+        "hair_color": "black",
+        "top_color": "navy",
+        "bottom_color": "gray",
+        "shoe_color": "black"
+      },
+      "place": {
+        "type": "at",
+        "x": -0.6,
+        "z": 0.5
+      },
+      "facing": 180
+    },
+    {
+      "id": "hana",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "auburn",
+        "top_color": "pink",
+        "bottom_color": "white",
+        "shoe_color": "red"
+      },
+      "place": {
+        "type": "at",
+        "x": 4.4,
+        "z": 0.5
+      },
+      "facing": -90
+    },
+    {
+      "id": "gate",
+      "archetype": "shrine_gate",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -5
+      }
+    },
+    {
+      "id": "shrine",
+      "archetype": "shrine_small",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -11
+      }
+    },
+    {
+      "id": "tree_1",
+      "archetype": "cherry_blossom_tree",
+      "place": {
+        "type": "at",
+        "x": -4.2,
+        "z": -3.6
+      }
+    },
+    {
+      "id": "tree_2",
+      "archetype": "cherry_blossom_tree",
+      "place": {
+        "type": "at",
+        "x": 4.4,
+        "z": -4
+      }
+    },
+    {
+      "id": "tree_3",
+      "archetype": "cherry_blossom_tree",
+      "place": {
+        "type": "at",
+        "x": -7,
+        "z": -8
+      }
+    },
+    {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
+        "type": "at",
+        "x": -3,
+        "z": -0.9
+      }
+    },
+    {
+      "id": "lantern",
+      "archetype": "lantern",
+      "place": {
+        "type": "at",
+        "x": 2.6,
+        "z": -1.4
+      }
+    },
+    {
+      "id": "bike",
+      "archetype": "bicycle_city",
+      "place": {
+        "type": "at",
+        "x": 3.4,
+        "z": -2
+      },
+      "facing": 80
+    },
+    {
+      "id": "cat",
+      "archetype": "cat",
+      "place": {
+        "type": "at",
+        "x": -2.1,
+        "z": 1.1
+      },
+      "facing": 40
+    }
+  ],
+  "shots": [
+    {
+      "id": "waiting",
+      "duration": 4,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in",
+        "subject": "yuki"
+      },
+      "actions": [
+        {
+          "t": 1.2,
+          "actor": "yuki",
+          "do": "play",
+          "clip": "shake_head"
+        }
+      ]
+    },
+    {
+      "id": "reunion",
+      "duration": 7.5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "hana",
+          "do": "walk_to",
+          "target": "meet_right"
+        },
+        {
+          "actor": "hana",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "t": 2.4,
+          "actor": "yuki",
+          "do": "face",
+          "target": "hana"
+        },
+        {
+          "actor": "yuki",
+          "do": "wait",
+          "duration": 1
+        },
+        {
+          "actor": "yuki",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "t": 3.6,
+          "do": "sfx",
+          "sound": "chime",
+          "volume": 0.6
+        }
+      ]
+    },
+    {
+      "id": "joy",
+      "duration": 4.5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "hana",
+          "do": "face",
+          "angle": -15
+        },
+        {
+          "actor": "hana",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.2,
+          "actor": "yuki",
+          "do": "face",
+          "angle": 15
+        },
+        {
+          "actor": "yuki",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.6,
+          "do": "sfx",
+          "sound": "magic",
+          "volume": 0.5
+        }
+      ]
+    }
+  ]
+}

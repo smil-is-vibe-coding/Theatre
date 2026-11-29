@@ -181,6 +181,11 @@
           "actor": "joy",
           "do": "play",
           "clip": "wave"
+        },
+        {
+          "t": 1.2,
+          "do": "sfx",
+          "sound": "applause"
         }
       ]
     }

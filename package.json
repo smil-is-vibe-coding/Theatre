@@ -8,7 +8,7 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "dev": "pnpm --filter @theatre/studio dev",
+    "dev": "pnpm build:compiler && pnpm run \"/^dev:/\"",
     "render": "tsx packages/renderer/src/cli.ts",
     "gen:humanoid": "tsx tools/humanoid/generate.ts",
     "build": "pnpm -r build",
@@ -16,12 +16,22 @@
     "lint": "eslint .",
     "format": "prettier --write . --ignore-path .gitignore --ignore-path .prettierignore",
     "test": "vitest run --project unit",
-    "test:render": "vitest run --project render"
+    "test:render": "vitest run --project render",
+    "gen:manifest": "tsx tools/asset-check/check.ts --write",
+    "asset-check": "tsx tools/asset-check/check.ts",
+    "build:compiler": "tsx tools/compiler/build.ts",
+    "dev:studio": "pnpm --filter @theatre/studio dev",
+    "dev:api": "go run -C apps/api .",
+    "test:api": "pnpm build:compiler && go test -C apps/api ./..."
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@gltf-transform/core": "^4.5.1",
+    "@theatre/assets": "workspace:*",
+    "@theatre/director": "workspace:*",
+    "@theatre/schema": "workspace:*",
     "@types/node": "^20.19.43",
+    "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "prettier": "^3.10.1",
     "tsx": "^4.23.15",

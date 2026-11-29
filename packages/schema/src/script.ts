@@ -23,7 +23,9 @@ const unknownKind = (noun: string, key: string, options: () => readonly string[]
 
 // --- Meta and world -----------------------------------------------------------------------
 
+/** Visual styles. A script without one uses the plain default look. */
 export const PACKS = ["voxel", "brick", "urban", "realism", "anime"] as const;
+export type Pack = (typeof PACKS)[number];
 
 // yuv420p video needs even dimensions.
 const dimension = z.int().min(16).max(4096).multipleOf(2);
@@ -45,6 +47,15 @@ export const WorldSchema = z.strictObject({
   sky: z.enum(["day_clear", "day_cloudy", "sunset", "night", "rain", "storm", "snow"]).optional(),
   weather: z.enum(["none", "rain", "snow", "fog", "leaves"]).optional(),
   time_of_day: z.string().optional(),
+});
+
+/** How loud each kind of sound is, from 0 (off) to 1. */
+const volume = z.number().min(0).max(1).default(1);
+export const AudioSchema = z.strictObject({
+  /** Footsteps, claps and other sounds that people make, and the `sfx` action. */
+  effects: volume,
+  /** Background sound, such as wind or crickets. */
+  ambience: volume,
 });
 
 // --- Placement ----------------------------------------------------------------------------
@@ -202,6 +213,18 @@ const travel = {
 const hand = z.enum(["left", "right", "both"]).optional();
 const gridPosition = z.tuple([z.int(), z.int(), z.int()]);
 
+/** Sounds that a script can play at any time. */
+export const SFX = [
+  "applause",
+  "drum_roll",
+  "cymbal",
+  "chime",
+  "whoosh",
+  "thud",
+  "door_knock",
+  "magic",
+] as const;
+
 const ACTIONS = [
   act("walk_to", travel),
   act("run_to", travel),
@@ -242,6 +265,7 @@ const ACTIONS = [
   event("break_block", { pos: gridPosition }),
   event("spawn", { entity: id, effect: z.string().optional() }),
   event("despawn", { entity: id, effect: z.string().optional() }),
+  event("sfx", { sound: z.enum(SFX), volume: z.number().min(0).max(1).optional() }),
   event("effect", {
     type: z.enum(["smoke", "sparkle", "explosion_cartoon", "rain", "speed_lines"]),
     target: id.optional(),
@@ -311,13 +335,22 @@ export const ShotSchema = z.strictObject({
   actions: z.array(ActionSchema).default([]),
 });
 
+/** Sound is mixed in memory, and long videos take a long time to render. */
+export const MAX_DURATION = 300;
+
 export const ScriptSchema = z.strictObject({
   version: z.literal(1),
   meta: MetaSchema,
   world: WorldSchema.default({ environment: "stage" }),
+  audio: AudioSchema.default({ effects: 1, ambience: 1 }),
   spots: z.array(SpotSchema).default([]),
   entities: z.array(EntitySchema).max(50).default([]),
-  shots: z.array(ShotSchema).min(1),
+  shots: z
+    .array(ShotSchema)
+    .min(1)
+    .refine((shots) => shots.reduce((sum, shot) => sum + shot.duration, 0) <= MAX_DURATION, {
+      error: `A video can be up to ${MAX_DURATION} seconds long in total`,
+    }),
 });
 
 export type Script = z.infer<typeof ScriptSchema>;

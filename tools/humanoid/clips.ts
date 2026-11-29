@@ -18,12 +18,22 @@ import {
 import type { Quat, Vec3 } from "./math";
 import { ANKLE_HEIGHT, BONES, SHIN, THIGH, type Pose } from "./skeleton";
 
+/** A moment that makes a sound. Keep these in step with the motion; the tests check them. */
+export interface Cue {
+  /** How far through the clip it happens, from 0 to 1. */
+  at: number;
+  sound: "footstep" | "clap" | "jump" | "land" | "swish";
+  /** Loudness, from 0 to 1. */
+  volume: number;
+}
+
 export interface Clip {
   duration: number;
   loop: boolean;
   /** Ground covered by one loop, in meters. Locomotion clips only. */
   strideLength?: number;
   pose: (t: number) => Pose;
+  cues?: Cue[];
 }
 
 type Side = "Left" | "Right";
@@ -374,13 +384,62 @@ export const CLIPS: Record<string, Clip> = {
     loop: true,
     strideLength: WALK.strideLength,
     pose: walkPose,
+    // Each foot's heel strike.
+    cues: [
+      { at: 0, sound: "footstep", volume: 0.8 },
+      { at: 0.5, sound: "footstep", volume: 0.8 },
+    ],
   },
-  wave: { duration: WAVE_DURATION, loop: false, pose: wavePose },
+  wave: {
+    duration: WAVE_DURATION,
+    loop: false,
+    pose: wavePose,
+    cues: [{ at: 0.1, sound: "swish", volume: 0.6 }],
+  },
   nod: { duration: NOD_DURATION, loop: false, pose: nodPose },
   shake_head: { duration: SHAKE_DURATION, loop: false, pose: shakeHeadPose },
-  bow: { duration: BOW_DURATION, loop: false, pose: bowPose },
-  cheer: { duration: CHEER_DURATION, loop: false, pose: cheerPose },
-  clap: { duration: CLAP_DURATION, loop: true, pose: clapPose },
-  jump: { duration: JUMP.duration, loop: false, pose: jumpPose },
-  dance: { duration: DANCE_DURATION, loop: true, pose: dancePose },
+  bow: {
+    duration: BOW_DURATION,
+    loop: false,
+    pose: bowPose,
+    cues: [
+      { at: 0.12, sound: "swish", volume: 0.7 },
+      { at: 0.72, sound: "swish", volume: 0.5 },
+    ],
+  },
+  cheer: {
+    duration: CHEER_DURATION,
+    loop: false,
+    pose: cheerPose,
+    cues: [
+      { at: 0.06, sound: "swish", volume: 1 },
+      { at: 0.86, sound: "swish", volume: 0.6 },
+    ],
+  },
+  clap: {
+    duration: CLAP_DURATION,
+    loop: true,
+    pose: clapPose,
+    cues: [{ at: 0, sound: "clap", volume: 0.9 }],
+  },
+  jump: {
+    duration: JUMP.duration,
+    loop: false,
+    pose: jumpPose,
+    cues: [
+      { at: JUMP.takeoff / JUMP.duration, sound: "jump", volume: 0.8 },
+      { at: JUMP.landing / JUMP.duration, sound: "land", volume: 1 },
+    ],
+  },
+  dance: {
+    duration: DANCE_DURATION,
+    loop: true,
+    pose: dancePose,
+    // A heel comes down every half second.
+    cues: Array.from({ length: DANCE_DURATION * 2 }, (_, i) => ({
+      at: i / (DANCE_DURATION * 2),
+      sound: "footstep" as const,
+      volume: 0.5,
+    })),
+  },
 };

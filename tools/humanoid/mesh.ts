@@ -11,8 +11,10 @@ export class MeshBuilder {
   readonly indices: number[] = [];
   readonly joints: number[] = [];
   readonly weights: number[] = [];
+  /** Texture coordinates, in meters. Only the boxy body has these. */
+  readonly uvs: number[] = [];
 
-  private vertex(p: Vec3, weights: Weights): number {
+  protected vertex(p: Vec3, weights: Weights): number {
     this.positions.push(...p);
     for (let i = 0; i < 4; i++) {
       const [name, weight] = weights[i] ?? ["Hips", 0];
@@ -113,6 +115,75 @@ export class MeshBuilder {
   }
 }
 
+/** Builds the same shapes out of flat-sided boxes, for the voxel style. */
+class BoxyMeshBuilder extends MeshBuilder {
+  override loft(
+    axis: "x" | "y" | "z",
+    rings: { c: Vec3; r: [number, number] }[],
+    weightFn: WeightFn,
+  ): this {
+    const k = axis === "x" ? 0 : axis === "y" ? 1 : 2;
+    const u = (k + 1) % 3;
+    const v = (k + 2) % 3;
+    const forward = rings[rings.length - 1]!.c[k]! > rings[0]!.c[k]!;
+    // Straight sides: every ring is as wide as the widest, a little slimmer than a round shape.
+    const ru = Math.max(...rings.map((ring) => ring.r[0])) * 0.92;
+    const rv = Math.max(...rings.map((ring) => ring.r[1])) * 0.92;
+    const corner = (c: Vec3, i: number): Vec3 => {
+      const p: Vec3 = [...c];
+      p[u]! += (i === 0 || i === 3 ? 1 : -1) * ru;
+      p[v]! += (i < 2 ? 1 : -1) * rv;
+      return p;
+    };
+    const point = (p: Vec3, weights: Weights, s: number, t: number) => {
+      this.uvs.push(s, t);
+      return this.vertex(p, weights);
+    };
+    const quad = (a: number, b: number, c: number, d: number) => {
+      if (forward) this.indices.push(a, b, c, a, c, d);
+      else this.indices.push(a, c, b, a, d, c);
+    };
+
+    // Each side has its own corners, so its edges stay sharp. Weights come from the middle of
+    // each ring, so all four corners of a limb move together.
+    for (let side = 0; side < 4; side++) {
+      const width = side % 2 === 0 ? ru * 2 : rv * 2;
+      let previous: [number, number] | undefined;
+      for (const { c } of rings) {
+        const weights = weightFn(c);
+        const pair: [number, number] = [
+          point(corner(c, side), weights, 0, c[k]!),
+          point(corner(c, (side + 1) % 4), weights, width, c[k]!),
+        ];
+        if (previous) quad(previous[0], previous[1], pair[1], pair[0]);
+        previous = pair;
+      }
+    }
+    for (const [ring, order] of [
+      [rings[0]!, [3, 2, 1, 0]],
+      [rings[rings.length - 1]!, [0, 1, 2, 3]],
+    ] as const) {
+      const weights = weightFn(ring.c);
+      const [a, b, c, d] = order.map((i) =>
+        point(corner(ring.c, i), weights, i === 0 || i === 3 ? ru * 2 : 0, i < 2 ? rv * 2 : 0),
+      );
+      quad(a!, b!, c!, d!);
+    }
+    return this;
+  }
+
+  override ellipsoid(bone: string, offset: Vec3, r: Vec3): this {
+    const o = restPosition(bone);
+    const c: Vec3 = [o[0] + offset[0], o[1] + offset[1], o[2] + offset[2]];
+    const half = r[1] * 0.92;
+    return this.loft(
+      "y",
+      [-half, half].map((y) => ({ c: [c[0], c[1] + y, c[2]] as Vec3, r: [r[2], r[0]] })),
+      () => [[bone, 1]],
+    );
+  }
+}
+
 /** Blends along a bone chain; `stops` gives the coordinate of each joint and the blend width. */
 function chain(
   axis: 0 | 1,
@@ -167,17 +238,22 @@ export interface Part {
   mesh: MeshBuilder;
 }
 
-export function buildParts(): Part[] {
-  const skin = new MeshBuilder();
-  const hair = new MeshBuilder();
-  const hoodie = new MeshBuilder();
-  const trim = new MeshBuilder();
-  const trousers = new MeshBuilder();
-  const shoes = new MeshBuilder();
-  const soles = new MeshBuilder();
-  const dark = new MeshBuilder();
-  const glint = new MeshBuilder();
-  const blush = new MeshBuilder();
+/** Builds the body as separately coloured parts. The boxy version fits the same skeleton. */
+export function buildParts(boxy = false): Part[] {
+  const builder = () => (boxy ? new BoxyMeshBuilder() : new MeshBuilder());
+  // A flat face sits farther forward than a round one, so details must too.
+  const flat = (round: number, boxed: number) => (boxy ? boxed : round);
+  const skin = builder();
+  const hair = builder();
+  const hoodie = builder();
+  const trim = builder();
+  const trousers = builder();
+  const shoes = builder();
+  const soles = builder();
+  const dark = builder();
+  const glint = builder();
+  const blush = builder();
+  const brows = builder();
 
   // Head. Offsets are from the Head bone, at the top of the neck.
   skin.ellipsoid("Head", [0, 0.135, 0.005], [0.15, 0.168, 0.152], 18, 28);
@@ -187,15 +263,15 @@ export function buildParts(): Part[] {
     skin.ellipsoid("Head", [s * 0.15, 0.125, 0], [0.02, 0.036, 0.027]);
     dark.ellipsoid("Head", [s * 0.056, 0.148, 0.14], [0.017, 0.025, 0.014]);
     glint.ellipsoid("Head", [s * 0.056 + 0.006, 0.158, 0.152], [0.0055, 0.0065, 0.004]);
-    hair.ellipsoid("Head", [s * 0.056, 0.196, 0.142], [0.026, 0.006, 0.01]);
-    blush.ellipsoid("Head", [s * 0.088, 0.097, 0.121], [0.02, 0.012, 0.01]);
+    brows.ellipsoid("Head", [s * 0.056, 0.196, 0.142], [0.026, 0.006, 0.01]);
+    blush.ellipsoid("Head", [s * 0.088, 0.097, flat(0.121, 0.139)], [0.02, 0.012, 0.01]);
   }
   // A smile, as a row of beads on the face.
   for (let i = -6; i <= 6; i++) {
     const u = i / 6;
     dark.ellipsoid(
       "Head",
-      [u * 0.036, 0.062 + 0.016 * u * u, 0.1395 - 0.005 * u * u],
+      [u * 0.036, 0.062 + 0.016 * u * u, flat(0.1395 - 0.005 * u * u, 0.1445)],
       [0.0065, 0.0048, 0.006],
       6,
       8,
@@ -203,9 +279,15 @@ export function buildParts(): Part[] {
   }
 
   // Hair: a cap set back from the face, and a swept fringe.
-  hair.ellipsoid("Head", [0, 0.172, -0.026], [0.163, 0.158, 0.153], 18, 28);
-  hair.ellipsoid("Head", [0.05, 0.262, 0.078], [0.095, 0.04, 0.07]);
-  hair.ellipsoid("Head", [-0.062, 0.256, 0.072], [0.075, 0.038, 0.065]);
+  hair.ellipsoid(
+    "Head",
+    [0, 0.172, flat(-0.026, -0.062)],
+    [0.163, 0.158, flat(0.153, 0.108)],
+    18,
+    28,
+  );
+  hair.ellipsoid("Head", [0.05, 0.262, flat(0.078, 0.096)], [0.095, 0.04, 0.07]);
+  hair.ellipsoid("Head", [-0.062, 0.256, flat(0.072, 0.094)], [0.075, 0.038, 0.065]);
   hair.ellipsoid("Head", [0.01, 0.322, -0.01], [0.09, 0.035, 0.09]);
 
   // Torso.
@@ -340,5 +422,6 @@ export function buildParts(): Part[] {
     { name: "dark", color: "#1d1412", roughness: 0.35, mesh: dark },
     { name: "glint", color: "#ffffff", roughness: 0.3, mesh: glint },
     { name: "blush", color: "#d9825f", roughness: 0.9, mesh: blush },
+    { name: "brows", color: "#3a2318", roughness: 0.8, mesh: brows },
   ];
 }

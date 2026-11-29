@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Picnic Surprise",
+    "description": "A lonely picnic turns into a birthday party.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "sky": "day_clear"
+  },
+  "spots": [
+    {
+      "id": "by_gift",
+      "relation": {
+        "type": "at",
+        "x": 0.5,
+        "z": 0.2
+      }
+    },
+    {
+      "id": "friend_spot",
+      "relation": {
+        "type": "at",
+        "x": 1.7,
+        "z": 0.3
+      }
+    },
+    {
+      "id": "lookout",
+      "relation": {
+        "type": "at",
+        "x": -1.4,
+        "z": 0.3
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "mia",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "yellow",
+        "bottom_color": "teal",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": -1.4,
+        "z": 0.3
+      },
+      "facing": 20
+    },
+    {
+      "id": "ben",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "auburn",
+        "top_color": "blue",
+        "bottom_color": "gray"
+      },
+      "place": {
+        "type": "at",
+        "x": 4.2,
+        "z": 0.3
+      },
+      "facing": -90
+    },
+    {
+      "id": "table",
+      "archetype": "table",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -1.4
+      }
+    },
+    {
+      "id": "gift",
+      "archetype": "gift_box",
+      "place": {
+        "type": "at",
+        "x": 0.3,
+        "z": 1.2
+      }
+    },
+    {
+      "id": "oak",
+      "archetype": "tree_oak",
+      "place": {
+        "type": "at",
+        "x": -4.6,
+        "z": -4
+      }
+    },
+    {
+      "id": "birch",
+      "archetype": "tree_birch",
+      "place": {
+        "type": "at",
+        "x": 4.8,
+        "z": -5
+      }
+    },
+    {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
+        "type": "at",
+        "x": -3,
+        "z": -1.6
+      }
+    },
+    {
+      "id": "cottage",
+      "archetype": "house_small",
+      "place": {
+        "type": "at",
+        "x": 0.5,
+        "z": -10
+      },
+      "variant": "teal"
+    },
+    {
+      "id": "bush",
+      "archetype": "bush",
+      "place": {
+        "type": "at",
+        "x": 2.6,
+        "z": -3
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flower_patch",
+      "place": {
+        "type": "at",
+        "x": -2.4,
+        "z": 1.4
+      }
+    },
+    {
+      "id": "puppy",
+      "archetype": "dog",
+      "place": {
+        "type": "at",
+        "x": -0.4,
+        "z": 0.9
+      },
+      "facing": "mia",
+      "variant": "small"
+    }
+  ],
+  "shots": [
+    {
+      "id": "alone",
+      "duration": 5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in",
+        "subject": "mia"
+      },
+      "actions": [
+        {
+          "t": 0.6,
+          "actor": "mia",
+          "do": "play",
+          "clip": "shake_head"
+        },
+        {
+          "actor": "mia",
+          "do": "face",
+          "target": "puppy"
+        },
+        {
+          "actor": "mia",
+          "do": "play",
+          "clip": "nod"
+        }
+      ]
+    },
+    {
+      "id": "surprise",
+      "duration": 7,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "ben",
+          "do": "walk_to",
+          "target": "friend_spot",
+          "speed": "brisk"
+        },
+        {
+          "actor": "ben",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 1.6,
+          "actor": "mia",
+          "do": "face",
+          "target": "ben"
+        },
+        {
+          "actor": "mia",
+          "do": "play",
+          "clip": "jump"
+        },
+        {
+          "actor": "mia",
+          "do": "walk_to",
+          "target": "by_gift"
+        },
+        {
+          "t": 1.5,
+          "do": "sfx",
+          "sound": "chime",
+          "volume": 0.6
+        }
+      ]
+    },
+    {
+      "id": "party",
+      "duration": 6,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "mia",
+          "do": "face",
+          "angle": 10
+        },
+        {
+          "actor": "mia",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "t": 0.2,
+          "actor": "ben",
+          "do": "face",
+          "angle": -10
+        },
+        {
+          "actor": "ben",
+          "do": "play",
+          "clip": "clap",
+          "times": 6
+        },
+        {
+          "t": 0.5,
+          "do": "sfx",
+          "sound": "magic",
+          "volume": 0.6
+        }
+      ]
+    }
+  ]
+}

@@ -19,6 +19,7 @@
     "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.44.2",
     "@theatre/assets": "workspace:*",
+    "@theatre/audio": "workspace:*",
     "@theatre/director": "workspace:*",
     "@theatre/engine": "workspace:*",
     "@theatre/schema": "workspace:*",

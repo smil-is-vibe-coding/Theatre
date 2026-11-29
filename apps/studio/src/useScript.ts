@@ -1,17 +1,19 @@
 import { compileText, type Compiled, type Timeline } from "@theatre/director";
 import { useEffect, useState } from "react";
-import { TEMPLATES, type Template } from "./templates";
+import { template as makeTemplate, TEMPLATES, type Template } from "./templates";
 
-const STORAGE_KEY = "theatre:drafts";
+const DRAFTS_KEY = "theatre:drafts";
+const SCENES_KEY = "theatre:scenes";
 /** Long enough to finish typing a number, short enough to feel live. */
 const TYPING_PAUSE = 250;
 
-type Drafts = Record<string, string>;
+/** Text by id. Used for edits to scenes, and for the scenes that AI made. */
+type Texts = Record<string, string>;
 
-/** Edits survive a page reload. If the browser blocks storage, they just won't be kept. */
-function loadDrafts(): Drafts {
+/** These survive a page reload. If the browser blocks storage, they just won't be kept. */
+function load(key: string): Texts {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
     if (typeof saved !== "object" || saved === null) return {};
     return Object.fromEntries(
       Object.entries(saved).filter((entry): entry is [string, string] => {
@@ -23,11 +25,31 @@ function loadDrafts(): Drafts {
   }
 }
 
-function saveDrafts(drafts: Drafts): void {
+function save(key: string, texts: Texts): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(drafts));
+    localStorage.setItem(key, JSON.stringify(texts));
   } catch {
     // Storage is full or blocked.
+  }
+}
+
+/** Skips saved scenes that no longer work, such as after the script format changes. */
+function loadScenes(): Template[] {
+  return Object.entries(load(SCENES_KEY))
+    .filter(([, text]) => compileText(text).timeline)
+    .map(([id, text]) => makeTemplate(id, text, true));
+}
+
+function without(texts: Texts, id: string): Texts {
+  return Object.fromEntries(Object.entries(texts).filter(([key]) => key !== id));
+}
+
+/** Whether two scripts differ only in their spacing. */
+function sameContent(a: string, b: string): boolean {
+  try {
+    return JSON.stringify(JSON.parse(a)) === JSON.stringify(JSON.parse(b));
+  } catch {
+    return false;
   }
 }
 
@@ -46,18 +68,27 @@ function check(template: Template, text: string, previous?: Checked): Checked {
     result.timeline ??
     (previous?.templateId === template.id
       ? previous.timeline
-      : compileText(template.text).timeline!); // tests make sure every template compiles
+      : // Tests check the examples, and the server checks AI scenes, so these always compile.
+        compileText(template.text).timeline!);
   return { templateId: template.id, text, result, timeline };
 }
 
-/** The chosen template, the user's edits to it, and the latest check of those edits. */
+/** The scenes, the chosen one, the user's edits to it, and the latest check of those edits. */
 export function useScript() {
-  const [drafts, setDrafts] = useState(loadDrafts);
+  const [drafts, setDrafts] = useState(() => load(DRAFTS_KEY));
+  const [scenes, setScenes] = useState(loadScenes);
   const [template, setTemplate] = useState(TEMPLATES[0]!);
   const text = drafts[template.id] ?? template.text;
   const [checked, setChecked] = useState(() => check(template, text));
+  /** Changes when the text is replaced from outside the editor, which must then reload. */
+  const [revision, setRevision] = useState(0);
+  /** What an AI change replaced, and what it replaced it with. */
+  const [undo, setUndo] = useState<{ id: string; before: string; after: string }>();
 
-  useEffect(() => saveDrafts(drafts), [drafts]);
+  useEffect(() => save(DRAFTS_KEY, drafts), [drafts]);
+  useEffect(() => {
+    save(SCENES_KEY, Object.fromEntries(scenes.map((scene) => [scene.id, scene.text])));
+  }, [scenes]);
 
   useEffect(() => {
     const timer = setTimeout(
@@ -68,25 +99,63 @@ export function useScript() {
   }, [template, text]);
 
   const edit = (next: string) => {
-    setDrafts(({ [template.id]: _, ...others }) =>
-      next === template.text ? others : { ...others, [template.id]: next },
+    setDrafts((all) =>
+      next === template.text ? without(all, template.id) : { ...all, [template.id]: next },
     );
   };
 
+  /** Replaces all of the text at once, without waiting for a pause in typing. Returns it. */
+  const replace = (replacement: string) => {
+    // Changing something and then changing it back can leave different spacing behind.
+    const next = sameContent(replacement, template.text) ? template.text : replacement;
+    edit(next);
+    setChecked((previous) => check(template, next, previous));
+    setRevision((n) => n + 1);
+    return next;
+  };
+
+  const choose = (next: Template) => {
+    setTemplate(next);
+    setChecked(check(next, drafts[next.id] ?? next.text));
+  };
+
   return {
+    templates: [...scenes, ...TEMPLATES],
     template,
     text,
     checked,
+    revision,
     edit,
-    reset() {
-      edit(template.text);
-      setChecked(check(template, template.text));
-    },
-    choose(next: Template) {
-      setTemplate(next);
-      // There's no typing to wait for, so switch right away.
-      setChecked(check(next, drafts[next.id] ?? next.text));
-    },
+    replace,
+    choose,
+    reset: () => replace(template.text),
     isEdited: (id: string) => id in drafts,
+
+    /** Adds a scene that AI made, and opens it. */
+    addScene(sceneText: string) {
+      const scene = makeTemplate(`scene-${Date.now()}`, sceneText, true);
+      setScenes((all) => [scene, ...all]);
+      choose(scene);
+    },
+
+    deleteScene() {
+      setScenes((all) => all.filter((scene) => scene.id !== template.id));
+      setDrafts((all) => without(all, template.id));
+      choose(TEMPLATES[0]!);
+    },
+
+    /** Replaces the text with an AI change that can be undone. */
+    applyChange(next: string) {
+      setUndo({ id: template.id, before: text, after: replace(next) });
+    },
+
+    /** Not available once the scene has been edited again, so that newer work isn't lost. */
+    undoChange:
+      undo?.id === template.id && undo.after === text
+        ? () => {
+            replace(undo.before);
+            setUndo(undefined);
+          }
+        : undefined,
   };
 }

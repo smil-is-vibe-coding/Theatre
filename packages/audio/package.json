@@ -1,5 +1,5 @@
 {
-  "name": "@theatre/api",
+  "name": "@theatre/audio",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,5 +9,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@theatre/assets": "workspace:*",
+    "@theatre/director": "workspace:*",
+    "@theatre/schema": "workspace:*"
+  }
 }

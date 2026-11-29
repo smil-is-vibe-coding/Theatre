@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FrameClock } from "../src/timeline/clock";
+import { FrameClock } from "../src/clock";
 
 describe("FrameClock", () => {
   it("derives time from the frame number", () => {

@@ -1,4 +1,5 @@
-import { HUMANOID_CLIPS } from "@theatre/assets";
+import { HUMANOID_CLIPS, type Bounds, type Part } from "@theatre/assets";
+import type { Pack, SFX } from "@theatre/schema";
 import { lerp, smoothstep, walkedBy } from "./easing";
 
 /*
@@ -72,10 +73,44 @@ export interface ShotPlan extends Segment {
   camera: { from: CameraPose; to: CameraPose };
 }
 
+/** Something that stays where it is put. */
+export interface PropPlan extends Position {
+  id: string;
+  yaw: number;
+  parts: Part[];
+  bounds: Bounds;
+  /** Whether walking through it would look wrong. */
+  obstacle: boolean;
+}
+
+export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
+export type Sky = "day_clear" | "day_cloudy" | "sunset" | "night";
+
+/** The stage is always wood, lit by its own lights. Outdoors has open ground and a sky. */
+export type World =
+  | { environment: "stage"; ground: "wood" }
+  | { environment: "outdoor"; ground: Exclude<Ground, "wood">; sky: Sky };
+
+/** A sound that the script asks for, rather than one made by an animation. */
+export interface SfxPlan {
+  time: number;
+  sound: (typeof SFX)[number];
+  volume: number;
+  /** Who it comes from. Without this, it comes from the middle. */
+  actor?: string;
+}
+
 export interface Timeline {
   fps: number;
   duration: number;
   resolution: [number, number];
+  seed: number;
+  /** The visual style. Left out, it is the plain default look. */
+  pack?: Pack;
+  world: World;
+  audio: { effects: number; ambience: number };
+  props: PropPlan[];
+  sfx: SfxPlan[];
   /** Places to mark on the stage floor. */
   marks: Position[];
   actors: ActorTrack[];
@@ -139,6 +174,21 @@ function walked(move: MoveSegment, t: number): number {
   return walkedBy(Math.min(t, move.end) - move.start, move.distance, move.speed);
 }
 
+/** How far a walk has got, in loops of its clip. Other clips are driven by time alone. */
+export function loopsAt(segment: ClipSegment, t: number): number {
+  const info = HUMANOID_CLIPS[segment.clip]!;
+  // Driving a walk by distance keeps the feet matched to the ground at any speed.
+  return segment.move && info.strideLength
+    ? walked(segment.move, t) / info.strideLength
+    : (t - segment.start) / info.duration;
+}
+
+/** How much of the pose a clip controls, as it fades in and out. */
+export function weightAt({ start, end }: ClipSegment, t: number): number {
+  const fade = Math.min(CROSSFADE, (end - start) / 2);
+  return smoothstep(start, start + fade, t) * (1 - smoothstep(end - fade, end, t));
+}
+
 function clipsAt(track: ActorTrack, t: number): ActorState["clips"] {
   const idle = HUMANOID_CLIPS.idle!;
   const idleLayer = { name: "idle", time: (t + track.idleOffset) % idle.duration };
@@ -146,15 +196,8 @@ function clipsAt(track: ActorTrack, t: number): ActorState["clips"] {
   if (!segment || t >= segment.end) return [{ ...idleLayer, weight: 1 }];
 
   const info = HUMANOID_CLIPS[segment.clip]!;
-  const fade = Math.min(CROSSFADE, (segment.end - segment.start) / 2);
-  const weight =
-    smoothstep(segment.start, segment.start + fade, t) *
-    (1 - smoothstep(segment.end - fade, segment.end, t));
-  // Driving a walk by distance keeps the feet matched to the ground at any speed.
-  const loops =
-    segment.move && info.strideLength
-      ? walked(segment.move, t) / info.strideLength
-      : (t - segment.start) / info.duration;
+  const weight = weightAt(segment, t);
+  const loops = loopsAt(segment, t);
 
   return [
     { ...idleLayer, weight: 1 - weight },

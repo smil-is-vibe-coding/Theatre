@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { compileText, type Timeline } from "@theatre/director";
+import { PACKS } from "@theatre/schema";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { renderTimeline } from "../src/index";
 
@@ -30,15 +31,19 @@ it("renders a playable video, with the same frames every time", async () => {
 
   expect(first.frameHashes).toHaveLength(50);
   expect(second.frameHashes).toEqual(first.frameHashes);
+  expect(second.digest).toBe(first.digest); // this also covers the sound
   // The character is always moving, so a repeated frame means the scene is frozen or blank.
   expect(new Set(first.frameHashes).size).toBe(50);
 
   // prettier-ignore
   const { stdout } = await promisify(execFile)("ffprobe", [
-    "-v", "error", "-select_streams", "v", "-of", "json",
-    "-show_entries", "stream=codec_name,width,height,nb_frames,duration", outFile,
+    "-v", "error", "-of", "json",
+    "-show_entries", "stream=codec_name,width,height,nb_frames,duration,channels", outFile,
   ]);
-  expect(JSON.parse(stdout).streams[0]).toMatchObject({
+  const [video, audio] = JSON.parse(stdout).streams;
+  expect(audio).toMatchObject({ codec_name: "aac", channels: 2 });
+  expect(Number(audio.duration)).toBeCloseTo(5, 1);
+  expect(video).toMatchObject({
     codec_name: "h264",
     width: 320,
     height: 180,
@@ -63,4 +68,17 @@ it.each(readdirSync(scripts))("renders %s", async (file) => {
   const { frameHashes } = await renderTimeline(timeline);
   expect(frameHashes).toHaveLength(Math.round(timeline.duration * 2));
   expect(new Set(frameHashes).size).toBeGreaterThan(frameHashes.length / 2);
+});
+
+it("draws every style differently, and the same way each time", async () => {
+  const timeline = await load("picnic.json", 1);
+  timeline.duration = 2;
+  const digests = new Set<string>();
+  for (const pack of [undefined, ...PACKS]) {
+    const first = await renderTimeline({ ...timeline, pack });
+    const second = await renderTimeline({ ...timeline, pack });
+    expect(second.frameHashes).toEqual(first.frameHashes);
+    digests.add(first.digest);
+  }
+  expect(digests.size).toBe(PACKS.length + 1);
 });

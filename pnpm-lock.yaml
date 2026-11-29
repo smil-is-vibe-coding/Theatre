@@ -14,9 +14,21 @@ importers:
       '@gltf-transform/core':
         specifier: ^4.5.1
         version: 4.5.1
+      '@theatre/assets':
+        specifier: workspace:*
+        version: link:packages/assets
+      '@theatre/director':
+        specifier: workspace:*
+        version: link:packages/director
+      '@theatre/schema':
+        specifier: workspace:*
+        version: link:packages/schema
       '@types/node':
         specifier: ^20.19.43
         version: 20.19.43
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -35,8 +47,6 @@ importers:
       vitest:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@20.19.43)(vite@8.4.0(@types/node@20.19.43)(esbuild@0.28.2)(tsx@4.23.15))
-
-  apps/api: {}
 
   apps/studio:
     dependencies:
@@ -61,6 +71,9 @@ importers:
       '@theatre/assets':
         specifier: workspace:*
         version: link:../../packages/assets
+      '@theatre/audio':
+        specifier: workspace:*
+        version: link:../../packages/audio
       '@theatre/director':
         specifier: workspace:*
         version: link:../../packages/director
@@ -96,7 +109,26 @@ importers:
         specifier: ^8.4.0
         version: 8.4.0(@types/node@20.19.43)(esbuild@0.28.2)(tsx@4.23.15)
 
-  packages/assets: {}
+  packages/assets:
+    dependencies:
+      '@theatre/schema':
+        specifier: workspace:*
+        version: link:../schema
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/audio:
+    dependencies:
+      '@theatre/assets':
+        specifier: workspace:*
+        version: link:../assets
+      '@theatre/director':
+        specifier: workspace:*
+        version: link:../director
+      '@theatre/schema':
+        specifier: workspace:*
+        version: link:../schema
 
   packages/director:
     dependencies:
@@ -115,6 +147,9 @@ importers:
       '@babylonjs/loaders':
         specifier: 9.38.0
         version: 9.38.0(@babylonjs/core@9.38.0)(babylonjs-gltf2interface@9.38.0)
+      '@theatre/assets':
+        specifier: workspace:*
+        version: link:../assets
       '@theatre/director':
         specifier: workspace:*
         version: link:../director
@@ -124,6 +159,9 @@ importers:
 
   packages/renderer:
     dependencies:
+      '@theatre/audio':
+        specifier: workspace:*
+        version: link:../audio
       '@theatre/director':
         specifier: workspace:*
         version: link:../director

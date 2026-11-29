@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/node_modules/**", "out/**"] },
+  { ignores: ["**/dist/**", "**/node_modules/**", "out/**", "apps/api/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -23,7 +23,11 @@ export default tseslint.config(
   },
   {
     // Anything the engine draws must be a function of script time, never of wall clock or chance.
-    files: ["packages/engine/src/**/*.ts", "packages/director/src/**/*.ts"],
+    files: [
+      "packages/engine/src/**/*.ts",
+      "packages/director/src/**/*.ts",
+      "packages/audio/src/**/*.ts",
+    ],
     rules: {
       "no-restricted-properties": [
         "error",

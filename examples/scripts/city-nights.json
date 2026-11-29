@@ -1,0 +1,244 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "City Nights",
+    "description": "A street dancer wins over a passer-by.",
+    "pack": "urban",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "road_asphalt",
+    "sky": "night"
+  },
+  "spots": [
+    {
+      "id": "watch",
+      "relation": {
+        "type": "at",
+        "x": 1.5,
+        "z": 0.5
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "dee",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 6,
+        "hair_color": "black",
+        "top_color": "white",
+        "bottom_color": "gray",
+        "shoe_color": "red"
+      },
+      "place": {
+        "type": "at",
+        "x": -0.6,
+        "z": 0.6
+      },
+      "facing": 0
+    },
+    {
+      "id": "sol",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "brown",
+        "top_color": "teal",
+        "bottom_color": "black",
+        "shoe_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 4.8,
+        "z": 0.5
+      },
+      "facing": -90
+    },
+    {
+      "id": "diner",
+      "archetype": "diner",
+      "place": {
+        "type": "at",
+        "x": -2,
+        "z": -9
+      }
+    },
+    {
+      "id": "bank",
+      "archetype": "office_building",
+      "place": {
+        "type": "at",
+        "x": 10.5,
+        "z": -14
+      }
+    },
+    {
+      "id": "neon",
+      "archetype": "neon_sign",
+      "place": {
+        "type": "at",
+        "x": 2.9,
+        "z": -3.4
+      }
+    },
+    {
+      "id": "taxi",
+      "archetype": "car_taxi",
+      "place": {
+        "type": "at",
+        "x": -4.6,
+        "z": -4.2
+      },
+      "facing": 70
+    },
+    {
+      "id": "lights",
+      "archetype": "traffic_light",
+      "place": {
+        "type": "at",
+        "x": 4.9,
+        "z": -2.6
+      }
+    },
+    {
+      "id": "hydrant",
+      "archetype": "fire_hydrant",
+      "place": {
+        "type": "at",
+        "x": -3,
+        "z": -1
+      }
+    },
+    {
+      "id": "lamp",
+      "archetype": "street_lamp",
+      "place": {
+        "type": "at",
+        "x": -5.6,
+        "z": -1.8
+      }
+    },
+    {
+      "id": "vending",
+      "archetype": "vending_machine",
+      "place": {
+        "type": "at",
+        "x": 1.3,
+        "z": -5.2
+      }
+    },
+    {
+      "id": "cone_1",
+      "archetype": "cone",
+      "place": {
+        "type": "at",
+        "x": -2.2,
+        "z": -0.3
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "dance_alone",
+      "duration": 5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in",
+        "subject": "dee"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "actor": "dee",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        }
+      ]
+    },
+    {
+      "id": "passer_by",
+      "duration": 6.5,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "dee",
+          "do": "play",
+          "clip": "dance",
+          "loop": true
+        },
+        {
+          "t": 0.2,
+          "actor": "sol",
+          "do": "walk_to",
+          "target": "watch"
+        },
+        {
+          "actor": "sol",
+          "do": "face",
+          "target": "dee"
+        },
+        {
+          "actor": "sol",
+          "do": "play",
+          "clip": "nod"
+        }
+      ]
+    },
+    {
+      "id": "together",
+      "duration": 7.5,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.1,
+          "actor": "dee",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "t": 0.1,
+          "actor": "sol",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "dee",
+          "do": "play",
+          "clip": "dance"
+        },
+        {
+          "actor": "sol",
+          "do": "play",
+          "clip": "dance"
+        },
+        {
+          "actor": "dee",
+          "do": "play",
+          "clip": "bow"
+        },
+        {
+          "actor": "sol",
+          "do": "play",
+          "clip": "clap",
+          "times": 4
+        },
+        {
+          "t": 4.4,
+          "do": "sfx",
+          "sound": "applause",
+          "volume": 0.5
+        }
+      ]
+    }
+  ]
+}

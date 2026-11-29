@@ -47,7 +47,7 @@ async function main(): Promise<void> {
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   console.log(`Wrote ${outFile} (${first.frameHashes.length} frames in ${seconds}s)`);
   console.log(`Driver: ${first.gpu}`);
-  console.log(`Frames digest: ${first.digest}`);
+  console.log(`Digest: ${first.digest}`);
 
   if (values.verify) {
     const second = await renderTimeline(timeline, {
@@ -56,7 +56,10 @@ async function main(): Promise<void> {
     });
     const changed = first.frameHashes.filter((hash, i) => hash !== second.frameHashes[i]).length;
     if (changed > 0) throw new Error(`Not deterministic: ${changed} frames differ between runs`);
-    console.log("Verified: both renders produced identical frames");
+    if (first.audioHash !== second.audioHash) {
+      throw new Error("Not deterministic: the sound differs between runs");
+    }
+    console.log("Verified: both renders produced identical frames and sound");
   }
 }
 

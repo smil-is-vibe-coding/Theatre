@@ -3,7 +3,7 @@
  * Run with `pnpm gen:humanoid`. The output is deterministic, so it only changes if this code does.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { Document, NodeIO, type Accessor, type Node } from "@gltf-transform/core";
+import { Document, NodeIO, type Accessor, type Material, type Node } from "@gltf-transform/core";
 import { CLIPS } from "./clips";
 import { IDENTITY } from "./math";
 import { buildParts } from "./mesh";
@@ -24,7 +24,7 @@ function linear(hex: string): [number, number, number, number] {
 const doc = new Document();
 const buffer = doc.createBuffer();
 const accessor = (
-  type: "SCALAR" | "VEC3" | "VEC4" | "MAT4",
+  type: "SCALAR" | "VEC2" | "VEC3" | "VEC4" | "MAT4",
   array: Float32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
 ) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
 
@@ -51,29 +51,43 @@ skin.setInverseBindMatrices(
   ),
 );
 
-const mesh = doc.createMesh("humanoid");
 let triangles = 0;
-for (const { name, color, roughness, mesh: part } of buildParts()) {
-  triangles += part.indices.length / 3;
-  const material = doc
-    .createMaterial(name)
-    .setBaseColorFactor(linear(color))
-    .setMetallicFactor(0)
-    .setRoughnessFactor(roughness);
-  mesh.addPrimitive(
-    doc
+const materials = new Map<string, Material>();
+
+/** Adds one version of the body. Every version shares the skeleton, and so the animations. */
+function addBody(name: string, boxy: boolean): Node {
+  const mesh = doc.createMesh(name);
+  for (const { name: part, color, roughness, mesh: builder } of buildParts(boxy)) {
+    triangles += builder.indices.length / 3;
+    const material =
+      materials.get(part) ??
+      doc
+        .createMaterial(part)
+        .setBaseColorFactor(linear(color))
+        .setMetallicFactor(0)
+        .setRoughnessFactor(roughness);
+    materials.set(part, material);
+    const primitive = doc
       .createPrimitive()
       .setMaterial(material)
-      .setIndices(accessor("SCALAR", new Uint16Array(part.indices)))
-      .setAttribute("POSITION", accessor("VEC3", new Float32Array(part.positions)))
-      .setAttribute("NORMAL", accessor("VEC3", new Float32Array(part.normals())))
-      .setAttribute("JOINTS_0", accessor("VEC4", new Uint16Array(part.joints)))
-      .setAttribute("WEIGHTS_0", accessor("VEC4", new Float32Array(part.weights))),
-  );
+      .setIndices(accessor("SCALAR", new Uint16Array(builder.indices)))
+      .setAttribute("POSITION", accessor("VEC3", new Float32Array(builder.positions)))
+      .setAttribute("NORMAL", accessor("VEC3", new Float32Array(builder.normals())))
+      .setAttribute("JOINTS_0", accessor("VEC4", new Uint16Array(builder.joints)))
+      .setAttribute("WEIGHTS_0", accessor("VEC4", new Float32Array(builder.weights)));
+    if (builder.uvs.length > 0) {
+      primitive.setAttribute("TEXCOORD_0", accessor("VEC2", new Float32Array(builder.uvs)));
+    }
+    mesh.addPrimitive(primitive);
+  }
+  return doc.createNode(name).setMesh(mesh).setSkin(skin);
 }
 
-const body = doc.createNode("body").setMesh(mesh).setSkin(skin);
-const scene = doc.createScene("humanoid").addChild(hips).addChild(body);
+const scene = doc
+  .createScene("humanoid")
+  .addChild(hips)
+  .addChild(addBody("body_round", false))
+  .addChild(addBody("body_boxy", true));
 doc.getRoot().setDefaultScene(scene);
 
 for (const [name, clip] of Object.entries(CLIPS)) {
@@ -102,9 +116,9 @@ for (const [name, clip] of Object.entries(CLIPS)) {
 }
 
 const info = Object.fromEntries(
-  Object.entries(CLIPS).map(([name, { duration, loop, strideLength }]) => [
+  Object.entries(CLIPS).map(([name, { duration, loop, strideLength, cues }]) => [
     name,
-    { duration, loop, strideLength },
+    { duration, loop, strideLength, cues },
   ]),
 );
 

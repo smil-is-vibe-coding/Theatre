@@ -9,5 +9,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@theatre/schema": "workspace:*",
+    "zod": "^4.6.7"
+  }
 }

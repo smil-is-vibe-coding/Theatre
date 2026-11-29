@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { encodeWav, mixTimeline } from "@theatre/audio";
 import type {} from "@theatre/engine/renderPage"; // types window.theatre
 import type { Timeline } from "@theatre/director";
 import { chromium } from "playwright";
@@ -27,7 +29,9 @@ export interface RenderOptions {
 export interface RenderResult {
   /** SHA-256 of each frame's raw pixels, before video compression. */
   frameHashes: string[];
-  /** One hash covering every frame in order. */
+  /** SHA-256 of the soundtrack, before compression. */
+  audioHash: string;
+  /** One hash covering every frame in order, and the soundtrack. */
   digest: string;
   /** The graphics driver Chromium used. */
   gpu: string;
@@ -42,6 +46,9 @@ export async function renderTimeline(
   const frameHashes: string[] = [];
   let encoder: Mp4Encoder | undefined;
   let frameError: unknown;
+  const wav = encodeWav(mixTimeline(timeline));
+  const audioHash = createHash("sha256").update(wav).digest("hex");
+  let temporary: string | undefined;
 
   const server = await startPageServer(async (pixels) => {
     try {
@@ -61,30 +68,47 @@ export async function renderTimeline(
     try {
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       const pageErrors: string[] = [];
-      page.on("pageerror", (error) => pageErrors.push(error.message));
-      page.on("console", (message) => {
-        if (message.type() === "error") pageErrors.push(message.text());
+      // A shader that fails to compile only logs an error. The page would then wait for it
+      // forever, or leave out its mesh, so any error stops the render.
+      const failure = new Promise<never>((_, reject) => {
+        const fail = (message: string) => {
+          pageErrors.push(message);
+          // Babylon logs the details just after the first error, so give them time to arrive.
+          setTimeout(() => reject(new Error("The page reported an error")), 250);
+        };
+        page.on("pageerror", (error) => fail(error.message));
+        page.on("console", (message) => {
+          if (message.type() === "error") fail(message.text());
+        });
       });
+      failure.catch(() => {}); // an error after the last frame has nothing waiting for it
 
       try {
         await page.goto(server.url);
         await page.waitForFunction(() => "theatre" in window);
-        const info = await page.evaluate((s) => window.theatre.load(s), timeline);
+        const info = await Promise.race([
+          page.evaluate((t) => window.theatre.load(t), timeline),
+          failure,
+        ]);
 
         if (outFile) {
           await mkdir(dirname(outFile), { recursive: true });
-          encoder = new Mp4Encoder(outFile, { width, height, fps: timeline.fps });
+          temporary = await mkdtemp(join(tmpdir(), "theatre-audio-"));
+          const audioFile = join(temporary, "audio.wav");
+          await writeFile(audioFile, wav);
+          encoder = new Mp4Encoder(outFile, { width, height, fps: timeline.fps, audioFile });
         }
         for (let frame = 0; frame < info.frameCount; frame++) {
-          await page.evaluate((f) => window.theatre.capture(f), frame);
+          await Promise.race([page.evaluate((f) => window.theatre.capture(f), frame), failure]);
           onProgress?.(frame + 1, info.frameCount);
         }
-        // A shader that fails to compile only logs an error, and its mesh goes missing.
         if (pageErrors.length > 0) throw new Error("The page reported errors");
         await encoder?.finish();
 
-        const digest = createHash("sha256").update(frameHashes.join("\n")).digest("hex");
-        return { frameHashes, digest, gpu: info.gpu };
+        const digest = createHash("sha256")
+          .update([...frameHashes, audioHash].join("\n"))
+          .digest("hex");
+        return { frameHashes, audioHash, digest, gpu: info.gpu };
       } catch (error) {
         await encoder?.abort();
         if (frameError) throw frameError;
@@ -98,5 +122,6 @@ export async function renderTimeline(
     }
   } finally {
     await server.close();
+    if (temporary) await rm(temporary, { recursive: true, force: true });
   }
 }

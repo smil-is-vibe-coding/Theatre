@@ -10,6 +10,7 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@theatre/audio": "workspace:*",
     "@theatre/director": "workspace:*",
     "@theatre/engine": "workspace:*",
     "@theatre/schema": "workspace:*",

@@ -6,11 +6,30 @@
   "walk": {
     "duration": 0.9,
     "loop": true,
-    "strideLength": 1.06
+    "strideLength": 1.06,
+    "cues": [
+      {
+        "at": 0,
+        "sound": "footstep",
+        "volume": 0.8
+      },
+      {
+        "at": 0.5,
+        "sound": "footstep",
+        "volume": 0.8
+      }
+    ]
   },
   "wave": {
     "duration": 2.1,
-    "loop": false
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.1,
+        "sound": "swish",
+        "volume": 0.6
+      }
+    ]
   },
   "nod": {
     "duration": 1.3,
@@ -22,22 +41,107 @@
   },
   "bow": {
     "duration": 2.4,
-    "loop": false
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.12,
+        "sound": "swish",
+        "volume": 0.7
+      },
+      {
+        "at": 0.72,
+        "sound": "swish",
+        "volume": 0.5
+      }
+    ]
   },
   "cheer": {
     "duration": 2.4,
-    "loop": false
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.06,
+        "sound": "swish",
+        "volume": 1
+      },
+      {
+        "at": 0.86,
+        "sound": "swish",
+        "volume": 0.6
+      }
+    ]
   },
   "clap": {
     "duration": 0.5,
-    "loop": true
+    "loop": true,
+    "cues": [
+      {
+        "at": 0,
+        "sound": "clap",
+        "volume": 0.9
+      }
+    ]
   },
   "jump": {
     "duration": 1.4,
-    "loop": false
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.32142857142857145,
+        "sound": "jump",
+        "volume": 0.8
+      },
+      {
+        "at": 0.6428571428571429,
+        "sound": "land",
+        "volume": 1
+      }
+    ]
   },
   "dance": {
     "duration": 4,
-    "loop": true
+    "loop": true,
+    "cues": [
+      {
+        "at": 0,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.125,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.25,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.375,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.5,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.625,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.75,
+        "sound": "footstep",
+        "volume": 0.5
+      },
+      {
+        "at": 0.875,
+        "sound": "footstep",
+        "volume": 0.5
+      }
+    ]
   }
 }

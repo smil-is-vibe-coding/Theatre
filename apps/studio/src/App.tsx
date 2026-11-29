@@ -1,9 +1,10 @@
-import { HUMANOID_CLIPS } from "@theatre/assets";
-import { shotAt, SUPPORTED_ACTIONS } from "@theatre/director";
-import { COLORS, formatIssue, type Issue } from "@theatre/schema";
+import { CATALOG, HUMANOID_CLIPS } from "@theatre/assets";
+import { GROUNDS, shotAt, SKIES, SUPPORTED_ACTIONS } from "@theatre/director";
+import { COLORS, formatIssue, PACKS, SFX, type Issue } from "@theatre/schema";
+import { applyEdits, modify } from "jsonc-parser";
 import { useRef, useState } from "react";
+import { AiPanel } from "./AiPanel";
 import { ScriptEditor, type ScriptEditorHandle } from "./ScriptEditor";
-import { TEMPLATES } from "./templates";
 import { usePreview, type View } from "./usePreview";
 import { useScript } from "./useScript";
 
@@ -21,10 +22,28 @@ const CHEAT_SHEET: [name: string, values: string[]][] = [
   ["speed", ["slow", "walk", "brisk", "0.3 to 2 (meters per second)"]],
   ["top_color, bottom_color, shoe_color, hair_color", [...Object.keys(COLORS), '"#2a9d8f"']],
   ["skin_tone", ["1 (lightest) to 6 (darkest)"]],
+  ["sound", [...SFX]],
+  ["audio", ['{ "effects": 0 to 1, "ambience": 0 to 1 }']],
   ["camera move", ["none", "slow_push_in"]],
-  ["x", ["-5 to 5"]],
-  ["z", ["-2 (back) to 3 (front)"]],
+  ["world", ['{ "environment": "outdoor", "ground": …, "sky": … }']],
+  ["ground", [...GROUNDS]],
+  ["sky", [...SKIES]],
+  ["x on stage", ["-5 to 5"]],
+  ["z on stage", ["-2 (back) to 3 (front)"]],
+  ["archetype", ["character", ...CATALOG.keys()]],
 ];
+
+const STYLES = ["", ...PACKS];
+
+/** Changes the style in the script's text, and keeps the rest exactly as it is. */
+function withPack(text: string, pack: string): string {
+  return applyEdits(
+    text,
+    modify(text, ["meta", "pack"], pack || undefined, {
+      formattingOptions: { insertSpaces: true, tabSize: 2 },
+    }),
+  );
+}
 
 export function App() {
   const script = useScript();
@@ -33,10 +52,10 @@ export function App() {
   const preview = usePreview(timeline);
   const editor = useRef<ScriptEditorHandle>(null);
   const [view, setView] = useState<View>("script");
-  const [resets, setResets] = useState(0);
 
   const { status, frame, frameCount, playing } = preview;
   const ready = status === "ready";
+  const broken = result.issues.some((issue) => issue.severity === "error");
   const seconds = frame / timeline.fps;
   const [width, height] = timeline.resolution;
 
@@ -45,7 +64,7 @@ export function App() {
       <header>
         <h1>Theatre</h1>
         <nav aria-label="Templates">
-          {TEMPLATES.map((option) => (
+          {script.templates.map((option) => (
             <button
               key={option.id}
               className="card"
@@ -95,6 +114,13 @@ export function App() {
             {seconds.toFixed(2)}s · frame {frame + 1}/{frameCount} · shot{" "}
             {shotAt(timeline, seconds).id}
           </output>
+          <button
+            aria-pressed={!preview.muted}
+            disabled={!ready}
+            onClick={() => preview.setMuted(!preview.muted)}
+          >
+            Sound
+          </button>
           <div className="buttons" role="group" aria-label="Camera">
             {VIEWS.map(({ id, label }) => (
               <button
@@ -114,18 +140,50 @@ export function App() {
       </section>
 
       <section className="script" aria-label="Script">
+        <AiPanel
+          sceneId={template.id}
+          pack={timeline.pack ?? ""}
+          script={script.text}
+          onCreate={(text) => {
+            script.addScene(text);
+            preview.restart();
+          }}
+          onChange={script.applyChange}
+          onUndo={script.undoChange}
+        />
+
         <div className="toolbar">
           <Status issues={result.issues} />
           <div className="buttons">
-            <button
-              disabled={!script.isEdited(template.id)}
-              onClick={() => {
-                script.reset();
-                setResets(resets + 1);
-              }}
-            >
+            <label className="style">
+              Style
+              <select
+                value={timeline.pack ?? ""}
+                // A script with errors may not have a place to put the style.
+                disabled={broken}
+                onChange={(event) => script.replace(withPack(script.text, event.target.value))}
+              >
+                {STYLES.map((pack) => (
+                  <option key={pack} value={pack}>
+                    {pack || "default"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button disabled={!script.isEdited(template.id)} onClick={script.reset}>
               Reset
             </button>
+            {template.custom && (
+              <button
+                onClick={() => {
+                  if (!confirm(`Delete "${template.title}"? This can't be undone.`)) return;
+                  script.deleteScene();
+                  preview.restart();
+                }}
+              >
+                Delete
+              </button>
+            )}
             <button onClick={() => download(`${template.id}.json`, script.text)}>
               Download JSON
             </button>
@@ -133,7 +191,7 @@ export function App() {
         </div>
 
         <ScriptEditor
-          key={`${template.id} ${resets}`}
+          key={`${template.id} ${script.revision}`}
           ref={editor}
           initialText={script.text}
           checkedText={checked.text}

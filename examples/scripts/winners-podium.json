@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Winner's Podium",
+    "description": "A tense result at the toy block games.",
+    "pack": "brick",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "sky": "day_clear"
+  },
+  "spots": [
+    {
+      "id": "front",
+      "relation": {
+        "type": "at",
+        "x": 0,
+        "z": 0.6
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "ace",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "blonde",
+        "top_color": "red",
+        "bottom_color": "white",
+        "shoe_color": "blue"
+      },
+      "place": {
+        "type": "at",
+        "x": -1.6,
+        "z": 0.6
+      },
+      "facing": 0
+    },
+    {
+      "id": "kit",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "green",
+        "bottom_color": "yellow",
+        "shoe_color": "red"
+      },
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": 0.6
+      },
+      "facing": 0
+    },
+    {
+      "id": "lou",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "pink",
+        "top_color": "purple",
+        "bottom_color": "blue",
+        "shoe_color": "yellow"
+      },
+      "place": {
+        "type": "at",
+        "x": 1.6,
+        "z": 0.6
+      },
+      "facing": 0
+    },
+    {
+      "id": "podium",
+      "archetype": "podium",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -1.4
+      }
+    },
+    {
+      "id": "trophy",
+      "archetype": "trophy",
+      "place": {
+        "type": "at",
+        "x": -2.8,
+        "z": -0.6
+      }
+    },
+    {
+      "id": "tower_1",
+      "archetype": "brick_2x4",
+      "place": {
+        "type": "at",
+        "x": -4,
+        "z": -3
+      }
+    },
+    {
+      "id": "tower_2",
+      "archetype": "brick_2x2",
+      "place": {
+        "type": "at",
+        "x": 4,
+        "z": -3
+      }
+    },
+    {
+      "id": "start",
+      "archetype": "checkpoint_pad",
+      "place": {
+        "type": "at",
+        "x": -5.4,
+        "z": -1.5
+      }
+    },
+    {
+      "id": "boost",
+      "archetype": "jump_pad",
+      "place": {
+        "type": "at",
+        "x": 5.2,
+        "z": -1.2
+      }
+    },
+    {
+      "id": "kart",
+      "archetype": "kart",
+      "place": {
+        "type": "at",
+        "x": 4.6,
+        "z": -5.2
+      },
+      "facing": -50
+    },
+    {
+      "id": "pine",
+      "archetype": "tree_pine",
+      "place": {
+        "type": "at",
+        "x": -6.5,
+        "z": -6
+      }
+    },
+    {
+      "id": "castle",
+      "archetype": "castle",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -14
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "wait",
+      "duration": 4,
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "do": "sfx",
+          "sound": "drum_roll"
+        }
+      ]
+    },
+    {
+      "id": "winner",
+      "duration": 6,
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in",
+        "subject": "kit"
+      },
+      "actions": [
+        {
+          "t": 0.1,
+          "do": "sfx",
+          "sound": "cymbal",
+          "volume": 0.8
+        },
+        {
+          "t": 0.6,
+          "do": "sfx",
+          "sound": "applause"
+        },
+        {
+          "t": 0.2,
+          "actor": "kit",
+          "do": "play",
+          "clip": "jump",
+          "times": 2
+        },
+        {
+          "actor": "kit",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "t": 0.5,
+          "actor": "ace",
+          "do": "face",
+          "target": "kit"
+        },
+        {
+          "actor": "ace",
+          "do": "play",
+          "clip": "clap",
+          "times": 8
+        },
+        {
+          "t": 0.5,
+          "actor": "lou",
+          "do": "face",
+          "target": "kit"
+        },
+        {
+          "actor": "lou",
+          "do": "play",
+          "clip": "clap",
+          "times": 8
+        }
+      ]
+    }
+  ]
+}

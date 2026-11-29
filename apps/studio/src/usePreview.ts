@@ -1,8 +1,9 @@
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { Timeline } from "@theatre/director";
-import { FrameClock, Theatre } from "@theatre/engine";
+import { FrameClock, type Timeline } from "@theatre/director";
+import { Theatre } from "@theatre/engine";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Soundtrack } from "./soundtrack";
 import humanoidUrl from "../../../assets/shared/rigs/humanoid.glb?url";
 
 export type View = "script" | "orbit";
@@ -17,6 +18,8 @@ export interface Preview {
   seek(frame: number): void;
   restart(): void;
   setView(view: View): void;
+  muted: boolean;
+  setMuted(muted: boolean): void;
 }
 
 /**
@@ -27,12 +30,14 @@ export function usePreview(timeline: Timeline): Preview {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const theatreRef = useRef<{ theatre: Theatre; orbit: ArcRotateCamera }>(null);
   const latest = useRef(timeline);
+  const soundRef = useRef<Soundtrack>(null);
   /** Read by the draw loop, which runs outside React. */
   const playback = useRef({ playing: true, seconds: 0 });
 
   const [status, setStatus] = useState<Preview["status"]>("loading");
   const [frame, setFrame] = useState(0);
   const [playing, setPlayingState] = useState(true);
+  const [muted, setMutedState] = useState(false);
   const { frameCount } = useMemo(() => new FrameClock(timeline.fps, timeline.duration), [timeline]);
 
   useEffect(() => {
@@ -44,6 +49,21 @@ export function usePreview(timeline: Timeline): Preview {
     );
     theatreRef.current?.theatre.setTimeline(timeline);
   }, [timeline, frameCount]);
+
+  useEffect(() => {
+    const sound = new Soundtrack();
+    soundRef.current = sound;
+    const unlock = () => sound.unlock();
+    for (const type of ["pointerdown", "keydown"]) window.addEventListener(type, unlock);
+    return () => {
+      for (const type of ["pointerdown", "keydown"]) window.removeEventListener(type, unlock);
+      soundRef.current = null;
+      sound.dispose();
+    };
+  }, []);
+
+  // The draw loop starts the new soundtrack at the right place.
+  useEffect(() => soundRef.current?.load(timeline), [timeline]);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -77,9 +97,16 @@ export function usePreview(timeline: Timeline): Preview {
       engine.runRenderLoop(() => {
         const state = playback.current;
         const { clock } = theatre;
-        if (state.playing) {
+        const sound = soundRef.current;
+        if (!state.playing) {
+          sound?.stop();
+        } else if (sound?.playing) {
+          state.seconds = sound.position;
+        } else {
           state.seconds += engine.getDeltaTime() / 1000;
           state.seconds %= clock.frameCount / clock.fps;
+          // This starts the sound as soon as the browser allows it.
+          sound?.play(state.seconds);
         }
         const current = clock.frameAt(state.seconds);
         setFrame(current);
@@ -122,8 +149,14 @@ export function usePreview(timeline: Timeline): Preview {
       setFrame(next);
     },
     restart() {
+      soundRef.current?.stop();
       playback.current.seconds = 0;
       setPlaying(true);
+    },
+    muted,
+    setMuted(next) {
+      if (soundRef.current) soundRef.current.muted = next;
+      setMutedState(next);
     },
     setView(view) {
       if (!theatreRef.current) return;

@@ -1,5 +1,25 @@
 import clips from "../../../assets/shared/rigs/humanoid.clips.json";
 
+export { CATALOG, type Archetype, type Category } from "./catalog";
+export {
+  buildManifest,
+  ManifestSchema,
+  resolveModel,
+  variantsOf,
+  type Asset,
+  type ResolvedModel,
+} from "./manifest";
+export { boundsOf, type Bounds, type Part, type Vec3 } from "./parts";
+
+/** A moment in a clip that makes a sound. */
+export interface ClipCue {
+  /** How far through the clip it happens, from 0 to 1. */
+  at: number;
+  sound: "footstep" | "clap" | "jump" | "land" | "swish";
+  /** Loudness, from 0 to 1. */
+  volume: number;
+}
+
 export interface ClipInfo {
   /** Seconds. */
   duration: number;
@@ -7,9 +27,8 @@ export interface ClipInfo {
   loop: boolean;
   /** Ground covered by one loop, in meters. Locomotion clips only. */
   strideLength?: number;
+  cues?: ClipCue[];
 }
 
 /** Every animation the shared humanoid rig can play. */
-export const HUMANOID_CLIPS: Readonly<Record<string, ClipInfo>> = clips;
-
-// The asset manifest, archetype registry and skin packs arrive in Phase 3.
+export const HUMANOID_CLIPS = clips as Readonly<Record<string, ClipInfo>>;
