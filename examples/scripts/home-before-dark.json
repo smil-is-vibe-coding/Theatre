@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Home Before Dark",
+    "description": "Two friends race the sunset to build a house out of blocks.",
+    "pack": "voxel",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "biome": "forest",
+    "sky": "sunset"
+  },
+  "subtitles": {
+    "style": "box",
+    "highlight": "orange"
+  },
+  "spots": [
+    {
+      "id": "doorway",
+      "relation": {
+        "type": "at",
+        "x": 0,
+        "z": -3.6
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "bo",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "brown",
+        "top_color": "orange",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "at",
+        "x": -1,
+        "z": 1.2
+      },
+      "facing": "ivy"
+    },
+    {
+      "id": "ivy",
+      "archetype": "character",
+      "voice": "female_warm",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "purple",
+        "bottom_color": "gray"
+      },
+      "place": {
+        "type": "at",
+        "x": 1.4,
+        "z": 1.8
+      },
+      "facing": "bo"
+    },
+    {
+      "id": "chest",
+      "archetype": "block_chest",
+      "place": {
+        "type": "at",
+        "x": 6,
+        "z": -1.4
+      }
+    },
+    {
+      "id": "sheep",
+      "archetype": "sheep",
+      "place": {
+        "type": "at",
+        "x": -7,
+        "z": -2.4
+      },
+      "facing": 60
+    }
+  ],
+  "shots": [
+    {
+      "id": "idea",
+      "camera": {
+        "type": "auto"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "ivy",
+          "do": "emote",
+          "face": "worried"
+        },
+        {
+          "t": 0.2,
+          "actor": "ivy",
+          "do": "say",
+          "text": "The sun is nearly down, and we have no house!",
+          "style": "nervous"
+        },
+        {
+          "t": 2.4,
+          "actor": "bo",
+          "do": "emote",
+          "face": "smirk"
+        },
+        {
+          "actor": "bo",
+          "do": "say",
+          "text": "Just watch me.",
+          "style": "confident"
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "ivy",
+          "do": "look_at",
+          "target": "bo"
+        },
+        {
+          "t": 0,
+          "actor": "bo",
+          "do": "build",
+          "structure": "house",
+          "pos": [0, 0, -2],
+          "size": [7, 3, 5],
+          "block": "planks",
+          "trim": "wood_log",
+          "duration": 8
+        },
+        {
+          "t": 5,
+          "actor": "ivy",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "t": 1,
+          "do": "show_text",
+          "text": "READY \u00b7 SET \u00b7 BUILD",
+          "duration": 3
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "camera": {
+        "type": "auto"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "ivy",
+          "do": "place_block",
+          "pos": [3, 0, 0],
+          "block": "ore_gold"
+        },
+        {
+          "actor": "ivy",
+          "do": "say",
+          "text": "A little gold, for good luck.",
+          "style": "warm"
+        }
+      ]
+    },
+    {
+      "id": "home",
+      "fade_out": true,
+      "camera": {
+        "type": "wide",
+        "move": "pull_out"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "bo",
+          "do": "walk_to",
+          "target": "doorway"
+        },
+        {
+          "t": 0,
+          "actor": "ivy",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "ivy",
+          "do": "play",
+          "clip": "cheer"
+        },
+        {
+          "t": 3,
+          "do": "effect",
+          "type": "sparkle",
+          "target": "doorway"
+        }
+      ]
+    }
+  ]
+}

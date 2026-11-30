@@ -10,11 +10,13 @@ import {
   type PartGoals,
   type PartName,
 } from "@theatre/rig";
+import { vehicleAt, type DriveSegment, type Pose } from "./drive";
 import { lerp, smoothstep, walkedBy } from "./easing";
-import type { Position } from "./footprint";
+import { toWorld, type Position } from "./footprint";
 import { headingAlong, pathLength, pointAlong, turnBetween } from "./nav";
 import { hashText } from "./random";
 import { mouthAt, type Word } from "./speech";
+import type { Biome, BlockChange } from "./voxels";
 
 export type { Position } from "./footprint";
 
@@ -80,6 +82,24 @@ export interface SeatSegment extends Segment {
   height: number;
 }
 
+/** A time when someone is in or on a vehicle, including getting in and out. */
+export interface RideSegment extends Segment {
+  vehicle: string;
+  /** Where their hips are, relative to the vehicle. */
+  seat: Vec3;
+  /** How far their feet are above the ground. */
+  y: number;
+  /** Where the vehicle was when they got in, and everywhere that it has gone since. */
+  base: Pose;
+  drives: DriveSegment[];
+  /** Where they get in from, and out to. */
+  from: Pose;
+  to?: Pose;
+}
+
+/** How long it takes to get into or out of a vehicle, in seconds. The sitting clips match it. */
+export const HOP = 1.3;
+
 /** A line of speech. Without an actor, the narrator says it. */
 export interface SpeechLine extends Segment {
   actor?: string;
@@ -114,6 +134,7 @@ export interface ActorTrack {
   sips: Segment[];
   /** When they're on the ground, from the start of the fall until they're back on their feet. */
   falls: Segment[];
+  rides: RideSegment[];
   /** Offsets the idle loop, so that a group doesn't breathe in unison. */
   idleOffset: number;
 }
@@ -171,7 +192,9 @@ export interface PropPlan {
   /** How far above its base it's held, in meters. */
   gripHeight: number;
   /** Where it is, or who has it. This is in time order, and starts with a stay at 0. */
-  history: (PropStay | PropFlight | PropHold)[];
+  history: (PropStay | PropFlight | PropHold | DriveSegment)[];
+  /** How tightly it can turn, in meters, if it can be driven. */
+  turning?: number;
   /** When its door or lid moves, in time order. It starts closed. */
   swings: Swing[];
 }
@@ -183,6 +206,9 @@ export function firstStay({ history }: PropPlan): PropStay {
 
 export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
 export type Sky = "day_clear" | "day_cloudy" | "sunrise" | "sunset" | "night";
+export type Street = "none" | "straight" | "crossroads";
+/** How many cars or people pass by in the background. */
+export type Amount = "none" | "light" | "busy";
 export type Weather = "none" | "rain" | "snow";
 export type Backdrop = "none" | "hills" | "mountains" | "forest" | "city" | "sea";
 export type Room =
@@ -201,6 +227,11 @@ export type World =
       sky: Sky;
       backdrop: Backdrop;
       weather: Weather;
+      street: Street;
+      traffic: Amount;
+      crowd: Amount;
+      /** If it's made of blocks, what kind of place it is. */
+      biome: Biome | "none";
     };
 
 /** A sound that the script asks for, rather than one made by an animation. */
@@ -267,9 +298,13 @@ export interface Timeline {
   props: PropPlan[];
   sfx: SfxPlan[];
   effects: EffectPlan[];
+  /** Blocks that are placed and removed, in time order. */
+  blocks: BlockChange[];
   /** Places to mark on the stage floor. */
   marks: Position[];
   actors: ActorTrack[];
+  /** Passing cars and people. They aren't part of the story, so cameras and sounds ignore them. */
+  extras: { props: PropPlan[]; actors: ActorTrack[] };
   shots: ShotPlan[];
 }
 
@@ -282,6 +317,8 @@ export interface WeightedClip {
 
 export interface ActorState extends Position {
   id: string;
+  /** How far their feet are above the ground. */
+  y: number;
   yaw: number;
   /** Clips to blend for the whole body. Their weights sum to 1. */
   clips: WeightedClip[];
@@ -295,7 +332,15 @@ export interface ActorState extends Position {
 
 /** `open` is how far its door or lid has opened. It is 0 when closed, and 1 or -1 when open. */
 export type PropState = { id: string; open: number } & (
-  | { held: false; x: number; y: number; z: number; yaw: number; rotation?: Rotation }
+  | {
+      held: false;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      rotation?: Rotation;
+      rolled?: number;
+    }
   | { held: true; actor: string; hands: Hands }
 );
 
@@ -311,6 +356,8 @@ export interface FrameState {
 
 const CROSSFADE = 0.2;
 const FACE_CHANGE = 0.25;
+/** How far behind the feet the hips are when sitting. */
+const SEAT_BACK = 0.4;
 /** The seat height that the sitting clips were made for. */
 const CLIP_SEAT_HEIGHT = 0.45;
 
@@ -320,9 +367,10 @@ export function sampleTimeline(timeline: Timeline, t: number): FrameState {
   return {
     shot: shot.id,
     time: t,
-    actors: timeline.actors.map((track) => ({
+    actors: [...timeline.actors, ...timeline.extras.actors].map((track) => ({
       id: track.id,
       ...positionAt(track, t),
+      y: heightAt(track, t),
       yaw: yawAt(track, t),
       clips: clipsAt(track, t),
       gestures: gesturesAt(track, t),
@@ -330,7 +378,10 @@ export function sampleTimeline(timeline: Timeline, t: number): FrameState {
       parts: partsAt(track, t),
       face: faceAt(track, t),
     })),
-    props: timeline.props.map((prop) => ({ id: prop.id, ...propAt(prop, t) })),
+    props: [...timeline.props, ...timeline.extras.props].map((prop) => ({
+      id: prop.id,
+      ...propAt(prop, t),
+    })),
     camera: cameraAt(shot, t),
     fade: fadeAt(shot, t),
   };
@@ -364,12 +415,49 @@ export function captionAt({ captions }: Timeline, t: number): Caption | undefine
 // --- Position -----------------------------------------------------------------------------
 
 export function positionAt(track: ActorTrack, t: number): Position {
+  const ride = currentRide(track, t);
+  if (ride) {
+    const { x, z } = rideAt(ride, t);
+    return { x, z };
+  }
   const move = latest(track.moves, t);
   if (!move) return { x: track.start.x, z: track.start.z };
   return pointAlong(move.path, travelled(move, t));
 }
 
+/** How far someone's feet are above the ground. */
+export function heightAt(track: ActorTrack, t: number): number {
+  const ride = currentRide(track, t);
+  return ride ? rideAt(ride, t).y : 0;
+}
+
+/** The ride that decides where someone is. Once they walk or turn after it, it no longer does. */
+function currentRide({ rides, moves, turns }: ActorTrack, t: number): RideSegment | undefined {
+  const ride = latest(rides, t);
+  if (!ride || t < ride.end) return ride;
+  const moved = Math.max(latest(moves, t)?.start ?? 0, latest(turns, t)?.start ?? 0);
+  return moved >= ride.end - 1e-6 ? undefined : ride;
+}
+
+/** Hops from the ground to the seat, moves with the vehicle, and then hops out. */
+function rideAt({ start, end, seat, y, base, drives, from, to }: RideSegment, t: number) {
+  const vehicle = vehicleAt(base, drives, t);
+  const spot = toWorld(vehicle, { x: seat[0], z: seat[2] + SEAT_BACK });
+  const blend = (a: Pose, b: Pose, u: number): Pose => ({
+    x: lerp(a.x, b.x, u),
+    z: lerp(a.z, b.z, u),
+    yaw: a.yaw + turnBetween(a.yaw, b.yaw) * u,
+  });
+  const into = smoothstep(start, start + HOP, t);
+  const out = to ? smoothstep(end - HOP, end, t) : 0;
+  const riding = blend(from, { ...spot, yaw: vehicle.yaw }, into);
+  const hop = 0.5 * (Math.sin(Math.PI * into) + Math.sin(Math.PI * out));
+  return { ...(to ? blend(riding, to, out) : riding), y: y * into * (1 - out) + hop };
+}
+
 export function yawAt(track: ActorTrack, t: number): number {
+  const ride = currentRide(track, t);
+  if (ride) return rideAt(ride, t).yaw;
   const turn = latest(track.turns, t);
   const move = latest(track.moves, t);
   if (move && (!turn || move.start >= turn.start)) {
@@ -564,13 +652,22 @@ export function propAt(
   const open = opennessAt(swings, t);
   if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands, open };
   if ("motion" in entry) return { held: false, ...flightAt(entry, t), open };
+  if ("path" in entry) return { held: false, y: 0, ...drivenTo(history, t), open };
   const { x, y, z, yaw, rotation } = entry;
   return { held: false, x, y, z, yaw, ...(rotation && { rotation }), open };
+}
+
+/** Where a vehicle is, after every trip that it has started by now. */
+function drivenTo(history: PropPlan["history"], t: number): Pose & { rolled: number } {
+  const drives = history.filter((entry) => "path" in entry);
+  const base = history.findLast((entry) => "yaw" in entry) ?? { x: 0, z: 0, yaw: 0 };
+  return vehicleAt(base, drives, t);
 }
 
 /** When something stops moving by itself, or 0 if it isn't moving. */
 export function restsAt({ history }: Pick<PropPlan, "history">, t: number): number {
   const entry = latest(history, t);
+  if (entry && "path" in entry) return entry.end;
   if (!entry || !("motion" in entry)) return 0;
   return entry.start + (entry.motion.length / 7 - 1) * MOTION_STEP;
 }

@@ -8,6 +8,7 @@ import type { Sky, World } from "@theatre/director";
 import type { Style } from "../materials/style";
 import { hash, paintTexture } from "../materials/textures";
 import { buildBackdrop } from "./backdrop";
+import { buildStreet } from "./street";
 import { createLighting, matte, type Lighting, type SetDesign } from "./set";
 
 type Outdoors = Extract<World, { environment: "outdoor" }>;
@@ -79,7 +80,7 @@ const FIRELIT_NIGHT: (typeof SKIES)[Sky] = {
 /** Open ground under a sky. */
 export function buildOutdoors(
   scene: Scene,
-  { ground, sky, backdrop, weather }: Outdoors,
+  { ground, sky, backdrop, weather, street, biome }: Outdoors,
   style: Style,
   /** Whether a fire lights the scene. At night, everything else is then darker. */
   hasFire: boolean,
@@ -125,6 +126,8 @@ export function buildOutdoors(
   texture.uScale = GROUND_SIZE / TILE;
   texture.vScale = GROUND_SIZE / TILE;
   earth.diffuseTexture = texture;
+  // Block worlds have their own ground. This one is under it, to hide the edge of the world.
+  if (biome !== "none") plane.position.y = -6.5;
   plane.material = earth;
   plane.receiveShadows = true;
 
@@ -150,12 +153,13 @@ export function buildOutdoors(
 
   const distance = buildBackdrop(scene, backdrop, sky, haze);
   const lighting = createLighting(scene, { ...light, reach: [13, 11] });
+  const roads = buildStreet(scene, street, sky, lighting.castShadow);
 
   return {
     castShadow: lighting.castShadow,
     setMarks() {}, // tape belongs on a stage
     dispose() {
-      for (const item of [plane, dome, earth, air, texture, gradient, distance, lighting]) {
+      for (const item of [plane, dome, earth, air, texture, gradient, distance, roads, lighting]) {
         item.dispose();
       }
     },

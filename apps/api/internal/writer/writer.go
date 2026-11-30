@@ -155,7 +155,7 @@ const ideaCount = 5
 func (w *Writer) ideas() []string {
 	var labels []string
 	for id, place := range w.places {
-		if id != "stage" && id != "campsite" {
+		if id != "stage" && id != "campsite" && !strings.HasPrefix(id, "blocks_") {
 			labels = append(labels, strings.ToLower(place.Label))
 		}
 	}

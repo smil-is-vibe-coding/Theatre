@@ -2,11 +2,12 @@ import type { Vec3 } from "@theatre/assets";
 import type { Camera } from "@theatre/schema";
 import { covers, toLocal, toWorld, type Footprint, type Position } from "./footprint";
 import { turnBetween } from "./nav";
-import { ROOM } from "./places";
+import { ROOM, streetPosts } from "./places";
 import { hashText } from "./random";
 import {
   fallAmount,
   firstStay,
+  heightAt,
   positionAt,
   propAt,
   seatAmount,
@@ -19,6 +20,7 @@ import {
   type SpeechLine,
   type World,
 } from "./timeline";
+import { columnsAt, type BlockChange } from "./voxels";
 
 /*
  * Plans where the camera goes. Every view is built the same way: pick what has to be in the
@@ -64,6 +66,7 @@ export interface CameraContext {
   props: readonly PropPlan[];
   speech: readonly SpeechLine[];
   effects: readonly EffectPlan[];
+  blocks: readonly BlockChange[];
   world: World;
   resolution: [number, number];
 }
@@ -77,6 +80,8 @@ interface View {
   /** The people to show. If it's empty, `points` is used instead. */
   people: readonly ActorTrack[];
   points?: readonly Vec3[];
+  /** All of this has to be in the picture too, wherever it goes. */
+  vehicle?: PropPlan;
   framing: Framing;
   /** Degrees around from the front, toward +X. */
   angle: number;
@@ -104,7 +109,8 @@ export function headAt(actor: ActorTrack, t: number): Vec3 {
   // Someone who has fallen over is lying on their back, with their feet where they stood.
   const fallen = fallAmount(actor, t);
   const behind = back + (1.2 - back) * fallen;
-  return [x - Math.sin(yaw) * behind, y + (0.3 - y) * fallen, z - Math.cos(yaw) * behind];
+  const up = heightAt(actor, t) + y + (0.3 - y) * fallen;
+  return [x - Math.sin(yaw) * behind, up, z - Math.cos(yaw) * behind];
 }
 
 /** The direction someone's face points, including where they are looking. */
@@ -134,9 +140,23 @@ function facingAt(actor: ActorTrack, t: number, context: CameraContext): number 
 // --- Framing ----------------------------------------------------------------------------------
 
 /** Everything that has to fit in the picture at some moments. */
-function pointsToShow({ people, points = [], framing }: View, times: readonly number[]): Vec3[] {
+function pointsToShow(
+  { people, points = [], vehicle, framing }: View,
+  times: readonly number[],
+): Vec3[] {
   const { above, below, side } = BODY[framing];
   const all: Vec3[] = [...points];
+  for (const t of vehicle ? times : []) {
+    const state = propAt(vehicle!, t);
+    if (state.held) continue;
+    const { min, max } = vehicle!.bounds;
+    for (const x of [min[0], max[0]]) {
+      for (const z of [min[2], max[2]]) {
+        const corner = toWorld(state, { x, z });
+        all.push([corner.x, state.y, corner.z], [corner.x, state.y + max[1], corner.z]);
+      }
+    }
+  }
   for (const actor of people) {
     for (const t of times) {
       const [x, y, z] = headAt(actor, t);
@@ -277,31 +297,73 @@ function passesThrough(shape: Footprint & { base: number }, from: Vec3, to: Vec3
   return leave > enter;
 }
 
-/** How bad a view is. 0 is clear, and higher numbers hide more faces. */
-function blockage(
-  { position }: Placement,
-  people: readonly ActorTrack[],
-  t: number,
-  { actors, props, resolution }: CameraContext,
-): number {
-  let bad = 0;
-  const shapes = props.flatMap((prop) => {
+type Shape = Footprint & { base: number };
+
+/** Everything that can get in the way at one moment, wherever the camera is. */
+interface Scenery {
+  shapes: Shape[];
+  posts: Shape[];
+  heads: Map<ActorTrack, Vec3>;
+}
+
+/** This takes a while, and the camera tries dozens of directions for each moment. */
+const scenery = new WeakMap<CameraContext, Map<number, Scenery>>();
+
+function sceneryAt(t: number, context: CameraContext): Scenery {
+  let saved = scenery.get(context);
+  if (!saved) scenery.set(context, (saved = new Map()));
+  let found = saved.get(t);
+  if (!found) saved.set(t, (found = findScenery(t, context)));
+  return found;
+}
+
+function findScenery(t: number, { actors, props, blocks, world }: CameraContext): Scenery {
+  const heads = new Map(actors.map((actor) => [actor, headAt(actor, t)]));
+  const columns = columnsAt(blocks, t).map(({ x, z, base, top }) => ({
+    ...{ x, z, base, yaw: 0 },
+    bounds: { min: [-0.5, 0, -0.5] as Vec3, max: [0.5, top - base, 0.5] as Vec3 },
+  }));
+  const solids = props.flatMap((prop) => {
     const state = propAt(prop, t);
     if (state.held) return [];
     const shape = { x: state.x, z: state.z, yaw: state.yaw, base: state.y, bounds: prop.bounds };
     // Someone can be inside a building or room, so then each wall counts by itself.
-    const around = actors.some((actor) => {
-      const [x, y, z] = headAt(actor, t);
+    const around = [...heads.values()].some(([x, y, z]) => {
       return covers(shape, { x, z }, 0) && y < shape.base + shape.bounds.max[1];
     });
-    if (!around || prop.bounds.max[1] < 2) return [shape];
-    return prop.parts.map(({ size: [w, h, d], at: [x, y, z] }) => ({
+    // The same goes for a car, which people can be seen through the windows of.
+    const inside = prop.bounds.max[1] >= 2 || prop.turning !== undefined;
+    if (!around || !inside) return [shape];
+    const solid = prop.parts.filter(({ alpha = 1 }) => alpha > 0.5);
+    return solid.map(({ size: [w, h, d], at: [x, y, z] }) => ({
       ...toWorld(shape, { x, z }),
       yaw: shape.yaw,
       base: shape.base + y - h / 2,
       bounds: { min: [-w / 2, 0, -d / 2] as Vec3, max: [w / 2, h, d / 2] as Vec3 },
     }));
   });
+  const street = world.environment === "outdoor" ? world.street : "none";
+  const posts = streetPosts(street).map(({ x, z, height }) => ({
+    ...{ x, z, base: 0, yaw: 0 },
+    bounds: { min: [-0.2, 0, -0.2] as Vec3, max: [0.2, height, 0.2] as Vec3 },
+  }));
+  return { shapes: [...columns, ...solids, ...posts], posts, heads };
+}
+
+/** How bad a view is. 0 is clear, and higher numbers hide more faces. */
+function blockage(
+  { position }: Placement,
+  people: readonly ActorTrack[],
+  t: number,
+  context: CameraContext,
+): number {
+  const { actors, resolution } = context;
+  const { shapes, posts, heads } = sceneryAt(t, context);
+  let bad = 0;
+  for (const { x, z } of posts) {
+    // Even off to one side, something this close would fill the picture.
+    if (Math.hypot(x - position[0], z - position[2]) < 1.5) bad += 2;
+  }
   for (const shape of shapes) {
     const inside =
       covers(shape, { x: position[0], z: position[2] }, 0.25) &&
@@ -313,10 +375,10 @@ function blockage(
   if (subject && people.length === 1) {
     const toward = (p: Vec3) => Math.atan2(p[0] - position[0], p[2] - position[2]);
     const away = (p: Vec3) => Math.hypot(p[0] - position[0], p[2] - position[2]);
-    const face = headAt(subject, t);
+    const face = heads.get(subject)!;
     const tanX = Math.tan(rad(CAMERA_FOV / 2)) * (resolution[0] / resolution[1]);
     for (const other of actors) {
-      const point = headAt(other, t);
+      const point = heads.get(other)!;
       const distance = away(point);
       if (other === subject || distance > away(face) * 0.95) continue;
       // Their shoulders reach about this far to each side.
@@ -327,13 +389,13 @@ function blockage(
     }
   }
   for (const person of people) {
-    const head = headAt(person, t);
+    const head = heads.get(person)!;
     // Stops just short of the head, so that a chair back or a hat doesn't count.
     const face: Vec3 = [0, 1, 2].map((i) => head[i]! + (position[i]! - head[i]!) * 0.06) as Vec3;
     if (shapes.some((shape) => passesThrough(shape, position, face))) bad += 3;
     for (const other of actors) {
       if (other === person) continue;
-      const [x, y, z] = headAt(other, t);
+      const [x, y, z] = heads.get(other)!;
       const body = {
         x,
         z,
@@ -347,8 +409,16 @@ function blockage(
   return bad;
 }
 
+/** Whether two spans overlap by more than a moment. */
+function isDuring(a: Span, b: Span): boolean {
+  return Math.min(a.end, b.end) - Math.max(a.start, b.start) > 0.05;
+}
+
 /** Whether anyone moves far enough for the camera to follow them. */
-function travels(people: readonly ActorTrack[], { start, end }: Span): boolean {
+function travels({ people, vehicle }: View, { start, end }: Span): boolean {
+  if (vehicle?.history.some((entry) => "path" in entry && isDuring(entry, { start, end }))) {
+    return true;
+  }
   // Checks the whole time, because someone can walk away and come back.
   const count = Math.max(2, Math.ceil((end - start) / 0.5));
   return people.some((actor) => {
@@ -366,7 +436,7 @@ function findClearAngle(view: View, span: Span, context: CameraContext): View {
   // Only a shot that starts out overhead can go above the ceiling.
   const indoors = context.world.environment === "indoor";
   const highest = indoors && view.height <= OVERHEAD ? OVERHEAD : 70;
-  const moves = view.track && travels(view.people, span);
+  const moves = view.track && travels(view, span);
   const count = moves ? 8 : 2;
   const times = Array.from(
     { length: count + 1 },
@@ -392,6 +462,10 @@ function findClearAngle(view: View, span: Span, context: CameraContext): View {
     for (const turn of [0, 12, -12, 24, -24, 38, -38, 55, -55, 80, -80, 100, -100]) {
       const angle = clamp(view.angle + turn, -limit, limit);
       const height = clamp(view.height + raise, -12, highest);
+      // Anything in the way can only make it worse, so if this is already too much, the slow
+      // part can be skipped.
+      const least = hiddenFace(angle) + Math.abs(angle - view.angle) + raise * 1.5;
+      if (least >= bestCost) continue;
       const results = framings.map((framing) => {
         const wanted = frame(framing.points, angle, height, view.space ?? 1, context);
         const placement = keepInside(wanted, context, height > OVERHEAD);
@@ -404,12 +478,7 @@ function findClearAngle(view: View, span: Span, context: CameraContext): View {
       // Even one bad moment is easy to notice, so the worst one counts as much as the average.
       const blocked = (mean(all) + Math.max(...all)) / 2;
       const squeeze = Math.max(...results.map((result) => result.squeeze));
-      const cost =
-        blocked * 100 +
-        squeeze * 150 +
-        hiddenFace(angle) +
-        Math.abs(angle - view.angle) +
-        raise * 1.5;
+      const cost = blocked * 100 + squeeze * 150 + least;
       if (cost < bestCost) {
         bestCost = cost;
         best = { ...view, angle, height };
@@ -494,7 +563,7 @@ function film(view: View, move: Move, span: Span, context: CameraContext): Camer
     space,
     context,
   );
-  const follows = clear.track && travels(clear.people, span);
+  const follows = clear.track && travels(clear, span);
   const placementAt = (t: number): Placement => {
     if (!follows) return whole;
     // Averaging where they are over a second makes the camera glide instead of jerking.
@@ -526,8 +595,9 @@ const ACTION_TIME = 1.9;
 const ACTION_REACH = 4.5;
 
 /** When things are flying through the air, or someone is falling over. */
-function actionTimes({ actors, props, effects }: CameraContext): Span[] {
+function actionTimes({ actors, props, effects, blocks }: CameraContext): Span[] {
   return [
+    ...blocks.map(({ time }) => ({ start: time - 0.5, end: time + 0.6 })),
     ...props.flatMap(({ history }) =>
       history.flatMap((entry) =>
         "motion" in entry ? [{ start: entry.start - 0.6, end: entry.start + ACTION_TIME }] : [],
@@ -541,7 +611,7 @@ function actionTimes({ actors, props, effects }: CameraContext): Span[] {
 /** Where things fly and effects happen, so that the picture can include them. */
 function actionPoints(
   { start, end }: Span,
-  { actors, props, effects, resolution: [width, height] }: CameraContext,
+  { actors, props, effects, blocks, resolution: [width, height] }: CameraContext,
 ): Vec3[] {
   const people = actors.map((actor) => positionAt(actor, (start + end) / 2));
   const near = ({ x, z }: Position) =>
@@ -567,6 +637,13 @@ function actionPoints(
       }
     }
   }
+  // Whatever is being built, including the parts that are already there.
+  const building = blocks.filter(({ time }) => time > start - 0.5 && time < end);
+  if (building.length > 0) {
+    for (const { x, z, top } of columnsAt(blocks, end)) {
+      if (near({ x, z })) points.push([x - 0.5, 0, z + 0.5], [x + 0.5, top, z + 0.5]);
+    }
+  }
   for (const { start: time, type, at } of effects) {
     if (time > end || time + ACTION_TIME < start || !near({ x: at[0], z: at[2] })) continue;
     const size = type === "explosion_cartoon" ? 1.3 : 0.7;
@@ -581,6 +658,19 @@ function actionPoints(
 function groupView(span: Span, context: CameraContext): View {
   const { start, end } = span;
   const { actors, props } = context;
+  // While something is being driven, it's what matters. Showing the whole route would be too wide.
+  const middle = (start + end) / 2;
+  const vehicle = props.find(({ history }) =>
+    history.some((entry) => "path" in entry && entry.start <= middle && entry.end >= middle),
+  );
+  if (vehicle) {
+    const people = actors.filter(({ rides }) =>
+      rides.some((ride) => {
+        return ride.vehicle === vehicle.id && ride.start <= middle && ride.end >= middle;
+      }),
+    );
+    return { people, vehicle, framing: "close", angle: 0, height: 9, space: 1.3, track: true };
+  }
   const places = actors.map((actor) => positionAt(actor, (start + end) / 2));
   const x = mean(places.map((p) => p.x));
   const z = mean(places.map((p) => p.z));
@@ -597,6 +687,29 @@ function groupView(span: Span, context: CameraContext): View {
   });
   points.push(...actionPoints(span, context));
   return { people: actors, points, framing: "full", angle: 0, height: 4, space: 1.02 };
+}
+
+/** Films the group, with a new cut whenever someone starts or stops driving. */
+function filmGroup(
+  span: Span,
+  move: Move,
+  context: CameraContext,
+  adjust: (view: View) => View = (view) => view,
+): CameraCut[] {
+  const times = context.props
+    .flatMap(({ history }) =>
+      history.flatMap((entry) => ("path" in entry ? [entry.start, entry.end] : [])),
+    )
+    .sort((a, b) => a - b);
+  const edges = [span.start];
+  for (const t of times) {
+    const enough = t - edges[edges.length - 1]! >= SHORTEST_CUT * 0.8;
+    if (enough && span.end - t >= SHORTEST_CUT * 0.8) edges.push(t);
+  }
+  return edges.map((start, i) => {
+    const cut = { start, end: edges[i + 1] ?? span.end };
+    return film(adjust(groupView(cut, context)), move, cut, context);
+  });
 }
 
 // --- Shot types -----------------------------------------------------------------------------------
@@ -620,6 +733,10 @@ export function planCamera(camera: Camera, span: Span, context: CameraContext): 
   }
   if (camera.type === "medium" || camera.type === "close_up") {
     return followConversation(camera, span, context);
+  }
+  if (camera.type === "wide") return filmGroup(span, camera.move, context);
+  if (camera.type === "establishing") {
+    return filmGroup(span, camera.move, context, (view) => ({ ...view, height: 15, space: 1.65 }));
   }
   return [film(viewFor(camera, span, context), camera.move, span, context)];
 }
@@ -731,6 +848,10 @@ function viewFor(
   const prop = props.find(({ id }) => id === subject);
   const group = groupView(span, context);
   if (prop && camera.type !== "wide" && camera.type !== "establishing") {
+    if (prop.turning !== undefined) {
+      const riders = { people: [], framing: "close", angle: 24 } as const;
+      return { ...riders, vehicle: prop, height: 9, space: 1.12, track: true };
+    }
     const { x, y, z } = firstStay(prop);
     const { min, max } = prop.bounds;
     const points = [min[0], max[0]].flatMap((dx): Vec3[] => [
@@ -903,17 +1024,12 @@ function planAuto(
     beats[beats.length - 1]!.end = span.end;
   }
 
-  return mergeBeats(beats).map((beat) => {
+  return mergeBeats(beats).flatMap((beat) => {
     const cut = { start: beat.start, end: beat.end };
     if (!beat.actor) {
       // A script can choose how the group shots move. Otherwise, they drift in slowly.
       const move = camera.move === "none" ? "slow_push_in" : camera.move;
-      return film(
-        groupView(cut, context),
-        isBusy(cut.start, cut.end) ? "none" : move,
-        cut,
-        context,
-      );
+      return filmGroup(cut, isBusy(cut.start, cut.end) ? "none" : move, context);
     }
     const framing = beat.view === "medium" ? "medium" : "close";
     const angle = flatteringAngle(beat.actor, cut, context);

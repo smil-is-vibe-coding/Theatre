@@ -1,11 +1,15 @@
 import { blocks, covers, overlap, type Footprint, type Position } from "./footprint";
 import type { Area } from "./layout";
+import { columnsAt } from "./voxels";
 import { firstStay, positionAt, propAt, sampleTimeline, type Timeline } from "./timeline";
 
 /** Things shorter than this don't hide anyone's face. */
 const BLOCKING_HEIGHT = 1.1;
 /** Closer than this, two people would overlap. A hug is a little farther apart. */
 const BUMP = 0.34;
+
+/** How far vehicles can go outdoors. */
+const ROADS: Area = { minX: -60, maxX: 60, minZ: -60, maxZ: 16 };
 
 const secs = (t: number) => `${Number(t.toFixed(2))}s`;
 
@@ -54,17 +58,33 @@ export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Opti
 
   for (let t = 0; t <= duration; t += 0.1) {
     const positions = actors.map((actor) => positionAt(actor, t));
+    const columns = timeline.blocks.length > 0 ? columnsAt(timeline.blocks, t) : [];
     actors.forEach(({ id }, i) => {
       const a = positions[i]!;
-      checkArea(id, a, areas.people, ` at ${secs(t)}`);
+      // Vehicles can go much farther than people can walk, and even out of sight.
+      const riding = actors[i]!.rides.some((ride) => t >= ride.start && t <= ride.end);
+      const area = !riding
+        ? areas.people
+        : timeline.world.environment === "outdoor"
+          ? ROADS
+          : areas.props;
+      checkArea(id, a, area, ` at ${secs(t)}`);
       for (const prop of obstacles) {
         if (contacts.has(`${id} ${prop.id}`) || !covers(prop, a, 0.1)) continue;
         // People can walk through an open door.
         if (Math.abs(propAt(prop.plan, t).open) > 0.5) continue;
         once(`${id} ${prop.id}`, id, `${id} walks into ${prop.id} at ${secs(t)}.`);
       }
+      const block = columns.find(({ x, z, base, top }) => {
+        return base < 1.5 && top > 0 && Math.hypot(a.x - x, a.z - z) < 0.45;
+      });
+      if (block) once(`${id} blocks`, id, `${id} walks into a block at ${secs(t)}.`);
       for (let j = i + 1; j < actors.length; j++) {
         const b = positions[j]!;
+        const shared = actors[i]!.rides.some((ride) => {
+          return actors[j]!.rides.some(({ vehicle }) => vehicle === ride.vehicle);
+        });
+        if (shared && riding) continue;
         if (Math.hypot(a.x - b.x, a.z - b.z) > BUMP) continue;
         const other = actors[j]!.id;
         once(`${id} ${other}`, other, `${other} bumps into ${id} at ${secs(t)}.`);

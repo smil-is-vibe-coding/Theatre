@@ -311,3 +311,43 @@ layered, faces don't change, there is no speech, and shots need a duration.
   the 3 quiet ones did. The checker warns if an explosion can't reach any of the loose things.
 - **Not done yet:** speed lines, fog, falling leaves, and `lie_on`, `fight`, `spawn` and `despawn`.
   Vehicles and blocks are part of Phase 7.
+
+## Phase 7, vehicles and worlds made of blocks
+
+### Vehicles and streets
+
+- **Vehicles follow Dubins paths,** which are the shortest routes for something that can't turn on the
+  spot. Each one is tested with 300 random pairs of positions. If every normal route is blocked,
+  vehicles try a tighter turn, so that they can turn around in a narrow street.
+- **They drive on the left,** because the driver's seat is on the right.
+- **Each ride has its own copy of the vehicle's trips,** so a person's position still only depends on
+  the time. People hop in and out, because the doors don't open.
+- **Cars have real cabins now.** The old ones were solid, and shorter than a person.
+- **The street's size and posts are each set in one place,** for drawing, driving, walking and cameras.
+  At first, cameras didn't know about the traffic lights, and one filled a shot.
+- **Background traffic and people use the same data as the story,** and the same random numbers every
+  time. A car that would hit someone or something in the story is left out. Background cars are
+  empty, so their windows are dark. They ignore the traffic lights, which never change.
+- **Boats, planes, helicopters and trains can't be driven yet,** but people can sit in them.
+
+### Worlds made of blocks
+
+- **The look is our own:** 8 by 8 large pixels, in our own colors. Nothing is copied from any game.
+- **The middle is always flat,** and hills start outside it. People can't climb blocks yet.
+- **Greedy meshing joins matching faces into bigger ones.** Tests compare it with a simple method that
+  can't miss any. In a forest, it needs less than half as many. Only chunks that change are rebuilt.
+- **Tests didn't notice that faces pointed the wrong way.** We only saw it in a render.
+- **`build` makes a whole building,** because one can need more than 80 blocks, which is too many
+  separate actions for the AI to get right. Builders work from the front corners, so that they can
+  be seen.
+- **Caves aren't included.** The plan says that they're optional.
+
+### Checking speed
+
+- **Some of the AI's driving scenes took more than 10 seconds to check, and were stopped.** Cameras did
+  the same work again for every direction that they tried, and matching a scene's length planned
+  its cameras three times. They now reuse that work, skip directions that can't win, and only plan
+  cameras once. A harder scene than most went from over 10 seconds to 3.6, and is now a test. Of 33
+  scenes, 32 stayed exactly the same, and one moved by about 1 mm.
+- **None of the AI's examples use vehicles or blocks.** In our small test with
+  `gemini-3.5-flash-lite`, all 4 requests for them used them, and none of the 3 quiet stories did.

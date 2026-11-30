@@ -13,6 +13,7 @@ import {
   type Subtitles,
   type VoiceName,
 } from "@theatre/schema";
+import { planCity } from "./city";
 import { planCamera } from "./camera";
 import { hashText } from "./random";
 import { PERSON_BOUNDS, solveLayout, type Area, type LayoutItem } from "./layout";
@@ -21,11 +22,13 @@ import {
   isCarryable,
   scheduleShot,
   startHolding,
+  startRiding,
   startSeated,
   type Context,
 } from "./schedule";
 import { Scene } from "./scene";
-import { BACKDROPS, ROOM_NAMES, ROOMS } from "./places";
+import { CLEARING } from "./voxels";
+import { BACKDROPS, ROOM_NAMES, ROOMS, streetSpots } from "./places";
 import { splitCaptions, timeWords, type SpeechLibrary, type SpeechRequest } from "./speech";
 import { checkStaging } from "./staging";
 import type {
@@ -44,6 +47,14 @@ export interface Compiled {
   /** Present when there are no errors. Warnings don't prevent it. */
   timeline?: Timeline;
   issues: Issue[];
+}
+
+export interface CompileOptions {
+  /**
+   * Only works out when everything happens, which is much faster. The timeline has no cameras, so
+   * it can't be played.
+   */
+  timingOnly?: boolean;
 }
 
 const SKIN_TONES = ["#f6d3b8", "#e8b48c", "#d99a6c", "#b47647", "#8a5532", "#5c3822"];
@@ -79,12 +90,31 @@ export const AREAS: Record<World["environment"], { people: Area; props: Area }> 
   },
 };
 
-/** Beside the sea, everything has to stay on the beach. */
+/** What the ground in each biome sounds like. */
+const BIOME_GROUND = {
+  plains: "grass",
+  forest: "grass",
+  desert: "sand",
+  snow: "snow",
+  ocean: "sand",
+} as const;
+
+/** Beside the sea, everything has to stay on the beach. Streets have a pavement on the far side. */
 function areasFor(world: World): (typeof AREAS)[World["environment"]] {
-  const areas = AREAS[world.environment];
-  return world.environment === "outdoor" && world.backdrop === "sea"
-    ? { ...areas, props: { ...areas.props, minZ: -14 } }
-    : areas;
+  const { people, props } = AREAS[world.environment];
+  if (world.environment !== "outdoor") return { people, props };
+  if (world.biome !== "none") {
+    // Beyond this, there are hills made of blocks.
+    const { halfWidth, back } = CLEARING;
+    return {
+      people,
+      props: { minX: 1 - halfWidth, maxX: halfWidth - 1, minZ: back + 1, maxZ: 4 },
+    };
+  }
+  return {
+    people: world.street === "none" ? people : { ...people, minZ: -13 },
+    props: world.backdrop === "sea" ? { ...props, minZ: -14 } : props,
+  };
 }
 
 /** Parts of the script format that can be used so far. */
@@ -100,15 +130,20 @@ const SHOT_PAUSE = 0.5;
  * Checks a script and turns it into a timeline. Accepts any parsed JSON. Lines that are in
  * `library` use their real timing, and the rest are estimated.
  */
-export function compileScript(input: unknown, library: SpeechLibrary = {}): Compiled {
+export function compileScript(
+  input: unknown,
+  library: SpeechLibrary = {},
+  options: CompileOptions = {},
+): Compiled {
   const { script, issues } = parseScript(input);
-  return script ? new Compiler(script, library).run() : { issues };
+  return script ? new Compiler(script, library, options).run() : { issues };
 }
 
 /** Like `compileScript`, but for JSON text. Also returns the parsed value, if it is JSON. */
 export function compileText(
   text: string,
   library: SpeechLibrary = {},
+  options: CompileOptions = {},
 ): Compiled & { input?: unknown } {
   let input: unknown;
   try {
@@ -117,7 +152,7 @@ export function compileText(
     const message = `This isn't valid JSON: ${(error as Error).message}`;
     return { issues: [{ severity: "error", path: [], message }] };
   }
-  return { input, ...compileScript(input, library) };
+  return { input, ...compileScript(input, library, options) };
 }
 
 /** The lines in a timeline that still need to be recorded. Each is listed once. */
@@ -153,6 +188,7 @@ class Compiler {
   constructor(
     private readonly script: Script,
     private readonly library: SpeechLibrary,
+    private readonly options: CompileOptions,
   ) {
     this.members = script.entities.flatMap((entity, i) => expand(entity, ["entities", i]));
     this.ids = {
@@ -164,6 +200,10 @@ class Compiler {
   run(): Compiled {
     const { meta, audio, narrator, shots } = this.script;
     this.checkIds();
+    // Streets have their own places. A script can use the same names for something else.
+    for (const id of Object.keys(streetSpots(this.script.world.street ?? "none"))) {
+      if (!this.ids.entities.has(id)) this.ids.spots.add(id);
+    }
     const world = this.resolveWorld();
     this.placeEverything(world);
 
@@ -171,6 +211,7 @@ class Compiler {
       scene: this.scene,
       library: this.library,
       world,
+      seed: meta.seed,
       narrator,
       pace: audio.pace,
       checkId: (id, kind, path) => this.checkId(id, kind, path),
@@ -209,13 +250,14 @@ class Compiler {
       props: [...this.scene.props.values()],
       speech,
       effects: this.scene.effects,
+      blocks: this.scene.blocks,
       world,
       resolution: meta.resolution,
     };
     const plans = spans.map(({ shot, ...span }): ShotPlan => ({
       id: shot.id,
       ...span,
-      cuts: planCamera(shot.camera, span, filming),
+      cuts: this.options.timingOnly ? [] : planCamera(shot.camera, span, filming),
       fadeIn: shot.transition !== "cut",
       fadeOut: shot.fade_out,
     }));
@@ -231,6 +273,7 @@ class Compiler {
       subtitles,
       captions: planCaptions(speech, subtitles, meta.resolution),
       effects: this.scene.effects.sort((a, b) => a.start - b.start),
+      blocks: this.scene.blocks,
       titles: this.scene.titles.sort((a, b) => a.start - b.start),
       speech,
       props: [...this.scene.props.values()].map(
@@ -244,6 +287,7 @@ class Compiler {
           gripHeight,
           history,
           swings,
+          turning,
         }): PropPlan => ({
           id,
           parts,
@@ -254,14 +298,25 @@ class Compiler {
           gripHeight,
           history,
           swings,
+          turning,
         }),
       ),
       sfx: this.scene.sfx.sort((a, b) => a.time - b.time),
       // Tape belongs on a stage, not on grass.
       marks: world.environment === "stage" ? [...this.scene.spots.values()] : [],
       actors: [...this.scene.actors.values()],
+      extras: planCity({
+        world,
+        seed: meta.seed,
+        pack: meta.pack,
+        duration: start,
+        actors,
+        props: [...this.scene.props.values()],
+        skinTones: SKIN_TONES,
+      }),
       shots: plans,
     };
+    if (this.options.timingOnly) return { timeline, issues: this.issues };
     checkStaging(timeline, {
       areas: areasFor(world),
       contacts: this.scene.contacts,
@@ -363,6 +418,7 @@ class Compiler {
   private resolveWorld(): World {
     const { environment, ground, backdrop, room, terrain, sky, weather, time_of_day } =
       this.script.world;
+    const { street, traffic, crowd, biome } = this.script.world;
     if (terrain !== undefined && terrain !== "flat") {
       this.error(["world", "terrain"], 'Only "flat" terrain is supported for now.');
     }
@@ -371,7 +427,10 @@ class Compiler {
     }
 
     if (environment === "stage") {
-      for (const [key, value] of Object.entries({ ground, sky, backdrop, room, weather })) {
+      for (const [key, value] of Object.entries({
+        ...{ ground, sky, backdrop, room, weather },
+        ...{ street, traffic, crowd, biome },
+      })) {
         if (value === undefined) continue;
         const better = key === "room" ? "indoor" : "outdoor";
         this.error(["world", key], `The stage has no ${key}. Set "environment" to "${better}".`);
@@ -379,9 +438,13 @@ class Compiler {
       return { environment: "stage", ground: "wood" };
     }
     if (environment === "indoor") {
-      for (const [key, value] of Object.entries({ ground, backdrop, weather })) {
+      for (const [key, value] of Object.entries({
+        ...{ ground, backdrop, weather },
+        ...{ street, traffic, crowd, biome },
+      })) {
         if (value === undefined) continue;
-        const problem = key === "weather" ? "have no" : "choose their own";
+        const own = key === "ground" || key === "backdrop";
+        const problem = own ? "choose their own" : "have no";
         this.error(["world", key], `Rooms ${problem} ${key}. Leave this out.`);
       }
       if (room === undefined) {
@@ -405,8 +468,30 @@ class Compiler {
         `"${environment}" isn't supported yet.${hint || ' Use "stage", "indoor" or "outdoor".'}`,
       );
     }
+    for (const [key, value] of Object.entries({ traffic, crowd })) {
+      if (value === undefined || value === "none" || (street ?? "none") !== "none") continue;
+      this.error(["world", key], `This needs a "street", such as "straight" or "crossroads".`);
+    }
+    if (biome !== undefined && biome !== "none") {
+      for (const [key, value] of Object.entries({ ground, backdrop, street })) {
+        if (value === undefined || value === "none") continue;
+        this.error(["world", key], `Block worlds have their own ${key}. Leave this out.`);
+      }
+      return {
+        environment: "outdoor",
+        biome,
+        ground: BIOME_GROUND[biome],
+        sky: this.chooseWorld<Sky>("sky", sky, SKIES),
+        weather: this.chooseWorld("weather", weather, WEATHER),
+        ...({ backdrop: "none", street: "none", traffic: "none", crowd: "none" } as const),
+      };
+    }
     return {
       environment: "outdoor",
+      biome: "none",
+      street: street ?? "none",
+      traffic: traffic ?? "none",
+      crowd: crowd ?? "none",
       ground: this.chooseWorld("ground", ground, GROUNDS),
       sky: this.chooseWorld<Sky>("sky", sky, SKIES),
       backdrop: this.chooseWorld("backdrop", backdrop, BACKDROPS),
@@ -481,15 +566,24 @@ class Compiler {
       seed: meta.seed,
       environment,
       areas: areasFor(world),
+      street: world.environment === "outdoor" ? world.street : "none",
+      fenced: world.environment === "outdoor" && world.biome !== "none",
       report: (severity, path, message) => this.report(severity, path, message),
     });
+    if (world.environment === "outdoor") {
+      for (const [id, place] of Object.entries(streetSpots(world.street))) {
+        this.scene.spots.set(id, place);
+      }
+    }
     for (const { id } of spots) {
       const spot = placed.get(id);
       if (spot) this.scene.spots.set(id, { x: spot.x, z: spot.z });
     }
+    // Vehicles might be listed after the people in them, so this happens at the end.
+    const riders: { id: string; prop: string; seat: string }[] = [];
     for (const { entity } of this.members) {
       const { id, archetype, look, voice } = entity;
-      const { x, y, z, yaw, seat } = placed.get(id)!;
+      const { x, y, z, yaw, seat, ride } = placed.get(id)!;
       if (archetype === "character") {
         const index = this.scene.actors.size;
         this.scene.voices.set(id, voice ?? DEFAULT_VOICES[index % DEFAULT_VOICES.length]!);
@@ -508,9 +602,11 @@ class Compiler {
           attention: [],
           sips: [],
           falls: [],
+          rides: [],
           idleOffset: index * 0.7,
         });
         if (seat) startSeated(this.scene, this.scene.actors.get(id)!, seat);
+        if (ride) riders.push({ id, ...ride });
         continue;
       }
       const model = models.get(id);
@@ -532,7 +628,11 @@ class Compiler {
         history: [{ start: 0, x, y, z, yaw }],
         swings: [],
         loose: model?.loose ?? false,
+        turning: model?.turning,
       });
+    }
+    for (const { id, prop, seat } of riders) {
+      startRiding(this.scene, this.scene.actors.get(id)!, this.scene.props.get(prop)!, seat);
     }
     for (const member of this.members) this.placeInHands(member);
   }

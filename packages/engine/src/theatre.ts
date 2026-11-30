@@ -16,6 +16,7 @@ import { Humanoid, loadHumanoidModel } from "./actors/humanoid";
 import { Prop } from "./actors/prop";
 import { Style } from "./materials/style";
 import { Effects } from "./world/effects";
+import { BlockWorld } from "./world/blocks";
 import { buildIndoors } from "./world/indoor";
 import { buildOutdoors } from "./world/outdoor";
 import type { SetDesign } from "./world/set";
@@ -31,6 +32,7 @@ interface Production {
   /** Each prop, with the parts it was built from. */
   props: Map<string, { parts: string; prop: Prop }>;
   /** Rebuilt whenever the props change. `key` says what it was built for. */
+  blocks?: { key: string; world: BlockWorld };
   effects?: { key: string; effects: Effects };
 }
 
@@ -97,8 +99,10 @@ export class Theatre {
     const { style, set, cast, props } = this.prepare(timeline);
     set.setMarks(timeline.marks);
 
-    removeMissing(cast, timeline.actors, (actor) => actor.dispose());
-    for (const { id, look } of timeline.actors) {
+    const actors = [...timeline.actors, ...timeline.extras.actors];
+    const plans = [...timeline.props, ...timeline.extras.props];
+    removeMissing(cast, actors, (actor) => actor.dispose());
+    for (const { id, look } of actors) {
       let actor = cast.get(id);
       if (!actor) {
         actor = new Humanoid(this.model, this.scene, style, set, id);
@@ -107,8 +111,8 @@ export class Theatre {
       actor.setLook(look);
     }
 
-    removeMissing(props, timeline.props, ({ prop }) => prop.dispose());
-    for (const plan of timeline.props) {
+    removeMissing(props, plans, ({ prop }) => prop.dispose());
+    for (const plan of plans) {
       const parts = JSON.stringify(plan.parts);
       const existing = props.get(plan.id);
       if (existing?.parts === parts) continue;
@@ -121,6 +125,16 @@ export class Theatre {
       timeline.props.map(({ id, parts, life }) => [id, parts, life]),
     ]);
     const production = this.production!;
+    const blocksKey = JSON.stringify([timeline.seed, timeline.blocks]);
+    if (production.blocks?.key !== blocksKey) {
+      production.blocks?.world.dispose();
+      const { world } = timeline;
+      const needed =
+        timeline.blocks.length > 0 || (world.environment === "outdoor" && world.biome !== "none");
+      production.blocks = needed
+        ? { key: blocksKey, world: new BlockWorld(this.scene, timeline, set) }
+        : undefined;
+    }
     if (production.effects?.key !== key) {
       production.effects?.effects.dispose();
       const built = new Map([...props].map(([id, { prop }]) => [id, prop]));
@@ -137,6 +151,7 @@ export class Theatre {
     if (this.production) {
       const { cast, props, set, style, effects } = this.production;
       effects?.effects.dispose();
+      this.production.blocks?.world.dispose();
       for (const actor of cast.values()) actor.dispose();
       for (const { prop } of props.values()) prop.dispose();
       set.dispose();
@@ -164,7 +179,7 @@ export class Theatre {
   }
 
   private pose(frame: number): void {
-    const { cast, props, effects } = this.production!;
+    const { cast, props, effects, blocks } = this.production!;
     const {
       actors,
       props: propStates,
@@ -182,7 +197,8 @@ export class Theatre {
       const { prop } = props.get(state.id)!;
       prop.swing(state.open);
       if (!state.held) {
-        const { x, y, z, yaw, rotation } = state;
+        const { x, y, z, yaw, rotation, rolled = 0 } = state;
+        prop.roll(rolled);
         if (rotation) prop.tumble(x, y, z, rotation, yaw, time);
         else prop.place(x, y, z, yaw, time);
         return;
@@ -212,6 +228,7 @@ export class Theatre {
         -tip,
       );
     });
+    blocks?.world.update(time);
     effects?.effects.update(time, camera.position);
     this.camera.position.set(...camera.position);
     this.camera.setTarget(new Vector3(...camera.target));

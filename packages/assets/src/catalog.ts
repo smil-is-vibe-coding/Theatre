@@ -77,10 +77,37 @@ const house = (shape: r.HouseShape): Entry => {
   };
 };
 
-const ride = (parts: Part[], seatHeight: number, similar?: string): Entry => ({
+/** Something to ride on. `height` is where the rider's hips are, and `z` is how far forward. */
+const ride = (parts: Part[], height: number, similar?: string, z = -0.2): Entry => ({
   parts,
-  attach: { seat_driver: [-0.35, seatHeight, 0.1], door_left: [-1.4, 0, 0] },
+  attach: { seat_driver: [0, height, z] },
   similar,
+});
+
+/** A car that people can get into. Larger ones have seats in the back as well. */
+const car = (shape: r.CarShape, similar?: string): Entry => {
+  const { seat, floor, z, length } = r.cabinOf(shape);
+  const x = (shape.width ?? 1.8) * 0.22;
+  const roomy = length > 1.75;
+  const front = z + (roomy ? Math.min(length / 2 - 0.62, 4) : 0);
+  const back = front - 0.95;
+  return {
+    parts: r.car(shape),
+    // The driver sits on the right, so cars drive on the left.
+    attach: {
+      floor: [0, floor, 0],
+      seat_driver: [-x, seat, front],
+      seat_passenger: [x, seat, front],
+      ...(roomy && { seat_back_right: [-x, seat, back], seat_back_left: [x, seat, back] }),
+    },
+    similar,
+  };
+};
+
+/** A road piece, with the points where other pieces join it. */
+const joins = (parts: Part[], ends: [x: number, z: number][]): Entry => ({
+  parts,
+  attach: Object.fromEntries(ends.map(([x, z], i) => [`road_${i + 1}`, [x, 0, z] as Vec3])),
 });
 
 const like = (similar: string, entry: Entry): Entry =>
@@ -715,72 +742,63 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
       ]),
     },
     vehicle: {
-      kart: ride(
-        r.car({
-          length: 1.9,
-          width: 1.2,
-          body: 0.28,
-          cabin: 0.3,
-          span: [0.1, 0.35],
-          color: "#e0443a",
-          wheel: 0.45,
-        }),
-        0.45,
-      ),
+      kart: car({
+        length: 1.9,
+        width: 1.2,
+        body: 0.28,
+        cabin: 0.4,
+        open: true,
+        span: [0.2, 0.62],
+        color: "#e0443a",
+        wheel: 0.45,
+      }),
       boat_toy: ride(r.boat(2.6, 1.2, "#3c78d8", false), 0.5),
       plane_toy: ride(r.aircraft(3, "#e0443a", true), 0.6),
     },
   },
   urban: {
     vehicle: {
-      car_sedan: ride(
-        r.car({ length: 4.4, cabin: 0.55, span: [0.2, 0.68], color: "#4c6f94" }),
-        0.6,
-      ),
-      car_sports: ride(
-        r.car({ length: 4.3, body: 0.42, cabin: 0.4, span: [0.2, 0.58], color: "#d23c2f" }),
-        0.45,
+      car_sedan: car({ length: 4.4, cabin: 0.88, span: [0.2, 0.68], color: "#4c6f94" }),
+      car_sports: car(
+        { length: 4.3, body: 0.5, cabin: 0.75, open: true, span: [0.22, 0.6], color: "#d23c2f" },
         "car_sedan",
       ),
-      car_suv: ride(
-        r.car({
+      car_suv: car(
+        {
           length: 4.6,
           body: 0.7,
-          cabin: 0.7,
+          cabin: 0.9,
           span: [0.04, 0.7],
           color: "#3f5a4a",
           wheel: 0.78,
-        }),
-        0.85,
+        },
         "car_sedan",
       ),
-      car_taxi: ride(
-        r.car({
+      car_taxi: car(
+        {
           length: 4.4,
-          cabin: 0.55,
+          cabin: 0.88,
           span: [0.2, 0.68],
           color: "#f2b92d",
-          extras: [box(WHITE, [0.5, 0.16, 0.22], [0, 1.47, -0.2], { glow: true })],
-        }),
-        0.6,
+          extras: [box(WHITE, [0.5, 0.16, 0.22], [0, 1.81, -0.2], { glow: true })],
+        },
         "car_sedan",
       ),
-      car_police: ride(
-        r.car({
+      car_police: car(
+        {
           length: 4.5,
-          cabin: 0.55,
+          cabin: 0.88,
           span: [0.2, 0.68],
           color: "#e9edf2",
           extras: [
-            ...r.siren(1.47, -0.2),
+            ...r.siren(1.81, -0.2),
             ...[1, -1].map((s) => box("#2b4378", [0.02, 0.3, 2.2], [s * 0.91, 0.6, 0])),
           ],
-        }),
-        0.6,
+        },
         "car_sedan",
       ),
-      ambulance: ride(
-        r.car({
+      ambulance: car(
+        {
           length: 5.4,
           width: 2,
           body: 0.8,
@@ -789,26 +807,24 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
           color: "#f4f5f2",
           wheel: 0.76,
           extras: r.siren(2.52, 1),
-        }),
-        0.9,
+        },
         "van",
       ),
-      fire_truck: ride(
-        r.car({
+      fire_truck: car(
+        {
           length: 7.4,
           width: 2.3,
           body: 1.3,
-          cabin: 0.95,
+          cabin: 1,
           span: [0.7, 0.98],
           color: "#cc2f26",
           wheel: 0.95,
           extras: [...r.siren(2.75, 2.5), box(METAL, [0.7, 0.14, 5], [0, 1.85, -1.1])],
-        }),
-        1.2,
+        },
         "truck",
       ),
-      bus: ride(
-        r.car({
+      bus: car(
+        {
           length: 9.5,
           width: 2.4,
           body: 1.1,
@@ -816,65 +832,91 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
           span: [0.01, 0.99],
           color: "#3d82a8",
           wheel: 0.95,
-        }),
-        1.1,
+        },
         "truck",
       ),
-      truck: ride(
-        r.car({
-          length: 7,
-          width: 2.3,
-          body: 0.7,
-          cabin: 1.2,
-          span: [0.74, 0.98],
-          color: "#4b7a5c",
-          wheel: 0.95,
-          extras: [box(WHITE, [2.3, 2, 4.9], [0, 2.13, -0.95])],
-        }),
-        1.2,
-      ),
-      van: ride(
-        r.car({
-          length: 5,
-          width: 1.95,
-          body: 0.8,
-          cabin: 1,
-          span: [0.02, 0.8],
-          color: "#d8d3c8",
-          wheel: 0.72,
-        }),
-        0.9,
-      ),
+      truck: car({
+        length: 7,
+        width: 2.3,
+        body: 0.7,
+        cabin: 1.2,
+        span: [0.74, 0.98],
+        color: "#4b7a5c",
+        wheel: 0.95,
+        extras: [box(WHITE, [2.3, 2, 4.9], [0, 2.13, -0.95])],
+      }),
+      van: car({
+        length: 5,
+        width: 1.95,
+        body: 0.8,
+        cabin: 1,
+        span: [0.02, 0.8],
+        color: "#d8d3c8",
+        wheel: 0.72,
+      }),
       motorbike: ride(r.cycle(2.1, "#2f3440", 0.62, true), 0.85),
       bicycle: ride(r.cycle(1.75, "#3c8f7d", 0.68, false), 0.9),
       helicopter: ride(r.aircraft(8, "#3f5f86", false), 1.3),
       boat_speed: ride(r.boat(5.5, 2, "#e9ecef", true), 0.8),
     },
     road: {
-      road_straight: r.road(
-        6,
-        10,
-        [-3.5, 0, 3.5].map((z) => [0.15, 1.8, 0, z]),
+      road_straight: joins(
+        r.road(
+          6,
+          10,
+          [-3.5, 0, 3.5].map((z) => [0.15, 1.8, 0, z]),
+        ),
+        [
+          [0, 5],
+          [0, -5],
+        ],
       ),
-      road_curve: r.road(6, 6, [
-        [0.15, 1.5, 0, 2],
-        [1.5, 0.15, 2, 0],
-      ]),
-      road_intersection: r.road(10, 10, [
-        [3, 0.3, 0, 4.2],
-        [3, 0.3, 0, -4.2],
-        [0.3, 3, 4.2, 0],
-        [0.3, 3, -4.2, 0],
-      ]),
-      road_t_junction: r.road(10, 8, [
-        [3, 0.3, 0, 3.4],
-        [0.3, 3, 4.2, 0],
-        [0.3, 3, -4.2, 0],
-      ]),
-      crosswalk: r.road(
-        6,
-        3,
-        [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map((x) => [0.55, 2.6, x, 0]),
+      road_curve: joins(
+        r.road(6, 6, [
+          [0.15, 1.5, 0, 2],
+          [1.5, 0.15, 2, 0],
+        ]),
+        [
+          [0, 3],
+          [3, 0],
+        ],
+      ),
+      road_intersection: joins(
+        r.road(10, 10, [
+          [3, 0.3, 0, 4.2],
+          [3, 0.3, 0, -4.2],
+          [0.3, 3, 4.2, 0],
+          [0.3, 3, -4.2, 0],
+        ]),
+        [
+          [0, 5],
+          [0, -5],
+          [5, 0],
+          [-5, 0],
+        ],
+      ),
+      road_t_junction: joins(
+        r.road(10, 8, [
+          [3, 0.3, 0, 3.4],
+          [0.3, 3, 4.2, 0],
+          [0.3, 3, -4.2, 0],
+        ]),
+        [
+          [0, 4],
+          [5, 0],
+          [-5, 0],
+        ],
+      ),
+      crosswalk: joins(
+        r.road(
+          6,
+          3,
+          [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5].map((x) => [0.55, 2.6, x, 0]),
+        ),
+        [
+          [0, 1.5],
+          [0, -1.5],
+        ],
       ),
       sidewalk: [
         box("#a9aba8", [2, 0.14, 6], [0, 0.07, 0]),
@@ -1065,10 +1107,7 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
   },
   realism: {
     vehicle: {
-      car_sedan: ride(
-        r.car({ length: 4.4, cabin: 0.55, span: [0.2, 0.68], color: "#4c6f94" }),
-        0.6,
-      ),
+      car_sedan: car({ length: 4.4, cabin: 0.88, span: [0.2, 0.68], color: "#4c6f94" }),
     },
     set: {
       office_interior: like(

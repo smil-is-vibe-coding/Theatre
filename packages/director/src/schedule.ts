@@ -10,6 +10,15 @@ import {
   type Shot,
   type VoiceName,
 } from "@theatre/schema";
+import {
+  driveTime,
+  fillIn,
+  planRoute,
+  vehicleAt,
+  type DriveSegment,
+  type Pose,
+  type RoadLine,
+} from "./drive";
 import { walkDuration } from "./easing";
 import {
   covers,
@@ -33,13 +42,14 @@ import {
   type Simulation,
   type Solid,
 } from "./physics";
-import { ROOM } from "./places";
-import { PERSON_BOUNDS, SEAT_TO_FEET, surface, type Placed } from "./layout";
+import { ROOM, STREET, streetPosts } from "./places";
+import { PERSON_BOUNDS, ridesIn, roadEnds, SEAT_TO_FEET, surface, type Placed } from "./layout";
 import { findPath, heading, pathLength, pointAlong, turnBetween } from "./nav";
 import { Scene, type SceneProp } from "./scene";
 import { estimateDuration, speechKey, type SpeechLibrary } from "./speech";
 import {
   fallAmount,
+  HOP,
   positionAt,
   propAt,
   restsAt,
@@ -52,9 +62,24 @@ import {
   type MoveSegment,
   type PartKey,
   type PropStay,
+  type RideSegment,
   type SpeechLine,
   type World,
 } from "./timeline";
+import {
+  blockName,
+  BLOCKS,
+  changesAt,
+  CLEARING,
+  columnsAt,
+  Landscape,
+  planStructure,
+  STRUCTURE_BLOCKS,
+  STRUCTURE_SIZES,
+  type Biome,
+  type BlockChange,
+  type Cell,
+} from "./voxels";
 
 /* Works out when each action in a shot happens, and what it does. */
 
@@ -88,6 +113,9 @@ export const SUPPORTED = [
   "close",
   "interact",
   "knock_down",
+  "enter_vehicle",
+  "exit_vehicle",
+  "drive_to",
   "drink",
   "eat",
   "type",
@@ -96,6 +124,9 @@ export const SUPPORTED = [
   "sfx",
   "show_text",
   "effect",
+  "place_block",
+  "break_block",
+  "build",
 ] as const;
 
 /** People can look at or face the audience, as well as things in the scene. */
@@ -117,6 +148,25 @@ const USES_HELD: ReadonlySet<string> = new Set([
   "eat",
   "read",
 ]);
+
+/** The highest a block can be. */
+const TALLEST = 16;
+/** The most blocks in one building. */
+const MOST_BLOCKS = 420;
+
+let lastLandscape: { key: string; land: Landscape } | undefined;
+/** Landscapes take a moment to make, so this keeps the last one. */
+function landscapeFor(biome: Biome, seed: number): Landscape {
+  const key = `${biome} ${seed}`;
+  if (lastLandscape?.key !== key) lastLandscape = { key, land: new Landscape(biome, seed) };
+  return lastLandscape.land;
+}
+
+/** How fast each named speed is in a vehicle, in meters per second. */
+const DRIVING_SPEEDS = { slow: 2.5, walk: 4, brisk: 6, run: 9, sprint: 13 } as const;
+const FASTEST_DRIVE = 18;
+/** Vehicles can go under anything higher than this, in meters. */
+const VEHICLE_HEIGHT = 1.5;
 
 /** The most things that physics moves at once. The rest stay where they are. */
 const MOST_LOOSE = 10;
@@ -163,6 +213,7 @@ export interface Context {
   scene: Scene;
   library: SpeechLibrary;
   world: World;
+  seed: number;
   narrator: VoiceName;
   /** How fast everyone talks, where 1 is normal. */
   pace: number;
@@ -345,10 +396,11 @@ class ShotScheduler {
     const actor = action.actor === undefined ? undefined : this.scene.actors.get(action.actor);
     if (action.actor !== undefined && !actor) return; // checkId() has already reported this
     // Effects wait for their time, because what they're on might move. They never clash.
-    const queue = this.queueFor(
-      action.do === "effect" ? undefined : actor,
-      action.do === "effect" ? `effect ${index}` : undefined,
-    );
+    // Without an actor, these happen by themselves at their own time, like effects.
+    const alone =
+      action.do === "effect" ||
+      ((action.do === "place_block" || action.do === "break_block") && !actor);
+    const queue = this.queueFor(alone ? undefined : actor, alone ? `effect ${index}` : undefined);
     queue.items.push({ action, index });
   }
 
@@ -465,6 +517,12 @@ class ShotScheduler {
     if (!queue.actor) {
       if (action.do === "effect") {
         this.addEffect(action, time, path);
+        return;
+      }
+      if (action.do === "place_block" || action.do === "break_block") {
+        const change = this.checkChange(action, time, path);
+        if (change) this.changeBlock(change);
+        this.needed = Math.max(this.needed, start + 0.8);
         return;
       }
       if (action.do !== "say") return; // nothing else can leave out the actor
@@ -609,6 +667,17 @@ class ShotScheduler {
         return this.planInteract(plan, action);
       case "knock_down":
         return this.fall(plan, actor, start, action.duration);
+      case "place_block":
+      case "break_block":
+        return this.planBlock(plan, action);
+      case "build":
+        return this.planBuild(plan, action);
+      case "enter_vehicle":
+        return this.planGetIn(plan, action);
+      case "exit_vehicle":
+        return this.planGetOut(plan, action);
+      case "drive_to":
+        return this.planDrive(plan, action);
       case "drink":
       case "eat":
         return this.planConsume(plan, action);
@@ -932,13 +1001,24 @@ class ShotScheduler {
     plan: Plan,
     to: Position,
     speed: number,
-    { stop = 0, ignore, then = [] }: { stop?: number; ignore?: string; then?: Position[] } = {},
+    {
+      stop = 0,
+      ignore,
+      then = [],
+      around = [],
+    }: {
+      stop?: number;
+      ignore?: string;
+      then?: Position[];
+      /** Other things to walk around, such as something that's about to be built. */
+      around?: readonly Footprint[];
+    } = {},
   ): void {
     const { actor } = plan;
     if (gap(plan.position, to) - stop < 0.04 && then.length === 0) return;
     this.standUp(plan);
     const from = plan.position;
-    const clear = findPath(from, to, this.obstacles(plan, ignore));
+    const clear = findPath(from, to, [...this.obstacles(plan, ignore), ...around]);
     if (!clear) {
       this.warn(plan.path, `${actor.id} has no clear way there, so they walk straight through.`);
     }
@@ -993,6 +1073,7 @@ class ShotScheduler {
         shapes.push({ ...stay, bounds: prop.bounds });
       }
     }
+    shapes.push(...this.blockShapes(t), ...postShapes(this.context.world));
     for (const other of this.scene.actors.values()) {
       if (other === plan.actor || other.id === ignore || this.scene.seated.has(other.id)) continue;
       if (other.moves.some((move) => move.start <= t && move.end > t)) continue;
@@ -1137,15 +1218,19 @@ class ShotScheduler {
     return plan;
   }
 
-  /** Stands up first, for anything that can't be done while sitting. */
   /** Whether they're still sitting at this point in their plan. */
   private isSitting({ actor, stoodUp }: Plan): boolean {
     return !stoodUp && this.scene.seated.has(actor.id);
   }
 
+  /** Stands up or gets out first, for anything that can't be done while sitting. */
   private standUp(plan: Plan): void {
     const { actor } = plan;
     if (!this.isSitting(plan)) return;
+    if (this.rideOf(actor)) {
+      this.getOut(plan);
+      return;
+    }
     plan.stoodUp = true;
     const start = plan.end;
     this.liftFromLap(plan);
@@ -1613,6 +1698,11 @@ class ShotScheduler {
       for (const piece of pieces) {
         solids.push({ id, position: [stay.x, stay.y, stay.z], yaw: stay.yaw, bounds: piece });
       }
+    }
+    for (const { x, z, base, top } of columnsAt(this.scene.blocks, time)) {
+      if (!close({ x, z }, 7)) continue;
+      const bounds: Bounds = { min: [-0.5, 0, -0.5], max: [0.5, top - base, 0.5] };
+      solids.push({ position: [x, base, z], yaw: 0, bounds });
     }
     for (const actor of this.scene.actors.values()) {
       if (ignore.includes(actor.id) || fallAmount(actor, time) > 0.3) continue;
@@ -2154,6 +2244,596 @@ class ShotScheduler {
     return plan;
   }
 
+  // --- Blocks -------------------------------------------------------------------------------
+
+  /** Blocks and holes that people can't walk through. */
+  private blockShapes(t: number): Footprint[] {
+    const shape = (x: number, z: number, height: number): Footprint => ({
+      ...{ x, z, yaw: 0 },
+      bounds: { min: [-0.5, 0, -0.5], max: [0.5, height, 0.5] },
+    });
+    const holes = [...changesAt(this.scene.blocks, t)].flatMap(([key, block]) => {
+      const [x, y, z] = key.split(",").map(Number) as Cell;
+      return block === null && y === -1 ? [shape(x, z, 1)] : [];
+    });
+    const columns = columnsAt(this.scene.blocks, t).filter(({ base, top }) => base < 2 && top > 0);
+    return [...columns.map(({ x, z, top }) => shape(x, z, top)), ...holes];
+  }
+
+  /** The landscape, if it's made of blocks. */
+  private get landscape(): Landscape | undefined {
+    const { world, seed } = this.context;
+    if (world.environment !== "outdoor" || world.biome === "none") return undefined;
+    return landscapeFor(world.biome, seed);
+  }
+
+  /** The block somewhere at a moment, or undefined if there isn't one. */
+  private blockAt(at: Cell, t: number): string | undefined {
+    const changed = changesAt(this.scene.blocks, t).get(String(at));
+    return changed === undefined ? this.landscape?.block(...at) : (changed ?? undefined);
+  }
+
+  /** Checks that a block can go somewhere. Returns false after reporting a problem. */
+  private checkCell(at: Cell, t: number, path: Path, builder?: ActorTrack): boolean {
+    const [x, y, z] = at;
+    const { halfWidth, back } = CLEARING;
+    if (this.context.world.environment === "indoor") {
+      this.error(path, "Blocks can't be used in a room. Use outdoors, or the stage.");
+      return false;
+    }
+    if (Math.abs(x) >= halfWidth || z <= back || z > 3 || y < -1 || y > TALLEST) {
+      this.error(
+        path,
+        `[${at.join(", ")}] is too far away. Keep x between ${1 - halfWidth} and ` +
+          `${halfWidth - 1}, y between 0 and ${TALLEST}, and z between ${back + 1} and 3.`,
+      );
+      return false;
+    }
+    if (y > 1) return true;
+    const person = [...this.scene.actors.values()].find((actor) => {
+      const place = positionAt(actor, t);
+      return (
+        actor !== builder && Math.abs(place.x - x) < 0.72 && Math.abs(place.z - z) < 0.72 && y >= 0
+      );
+    });
+    if (person) {
+      this.error(
+        path,
+        `${person.id} is standing at [${at.join(", ")}]. Move them, or build elsewhere.`,
+      );
+      return false;
+    }
+    const prop = [...this.scene.props.values()].find((other) => {
+      const stay = this.scene.stay(other, t);
+      if (!stay || !other.obstacle || y < 0) return false;
+      return (
+        y < stay.y + other.bounds.max[1] && covers({ ...stay, bounds: other.bounds }, { x, z }, 0.3)
+      );
+    });
+    if (prop) {
+      this.error(path, `${prop.id} is at [${at.join(", ")}]. Move it, or build somewhere else.`);
+      return false;
+    }
+    return true;
+  }
+
+  private checkChange(
+    action: Of<"place_block"> | Of<"break_block">,
+    t: number,
+    path: Path,
+    builder?: ActorTrack,
+  ): BlockChange | undefined {
+    const at = action.pos as Cell;
+    const posPath = [...path, "pos"];
+    if (action.do === "break_block") {
+      if (!this.checkCell([at[0], Math.max(2, at[1]), at[2]], t, posPath)) return undefined;
+      if (this.blockAt(at, t) === undefined) {
+        return this.error(posPath, `There's no block at [${at.join(", ")}] to break.`);
+      }
+      return { time: t, at, block: null };
+    }
+    const block = this.checkBlock(action.block, [...path, "block"]);
+    if (block === undefined || !this.checkCell(at, t, posPath, builder)) return undefined;
+    if (this.blockAt(at, t) !== undefined) {
+      return this.error(posPath, `There's already a block at [${at.join(", ")}].`);
+    }
+    return { time: t, at, block };
+  }
+
+  private checkBlock(name: string, path: Path): string | undefined {
+    const block = blockName(name);
+    if (block !== undefined) return block;
+    const names = Object.keys(BLOCKS);
+    const hint = didYouMean(name, names) || ` Use one of: ${names.join(", ")}`;
+    return this.error(path, `There is no block called "${name}".${hint}`);
+  }
+
+  private changeBlock(change: BlockChange, sound = true): void {
+    this.scene.blocks.push(change);
+    this.scene.blocks.sort((a, b) => a.time - b.time);
+    if (!sound) return;
+    const name = change.block === null ? "block_break" : "block_place";
+    this.scene.sfx.push({ time: change.time, sound: name, volume: 0.8 });
+  }
+
+  private planBlock(plan: Plan, action: Of<"place_block"> | Of<"break_block">): Plan | undefined {
+    const { actor, path } = plan;
+    const at = action.pos as Cell;
+    const [x, y, z] = at;
+    const breaking = action.do === "break_block";
+    const held = this.scene.holding.get(actor.id);
+    if (held && held.hands !== "lap" && held.hands !== "left") {
+      return this.error(
+        path,
+        `${actor.id} needs a free right hand, but is holding "${held.prop}".`,
+      );
+    }
+    // They stand beside it if they can, so that their face can be seen.
+    const shapes = this.obstacles(plan);
+    const near = plan.position.x < x ? -1 : 1;
+    const spot = [
+      { x: x + near * 1.12, z },
+      { x: x - near * 1.12, z },
+      { x, z: z + 1.12 },
+      { x, z: z - 1.12 },
+    ].find(
+      (place) =>
+        !shapes.some((shape) => covers(shape, place, 0.2)) &&
+        findPath(plan.position, place, shapes) !== null,
+    );
+    if (!spot) {
+      const problem = `${actor.id} can't get close enough to [${at.join(", ")}].`;
+      return this.error([...path, "pos"], problem);
+    }
+    this.standUp(plan);
+    this.travel(plan, spot, SPEEDS.brisk);
+    this.turn(plan, heading(plan.position, { x, z }) ?? plan.yaw);
+
+    const hits = breaking ? 3 : 1;
+    const start = plan.end;
+    const time = start + 0.32 + (hits - 1) * 0.42;
+    const change = this.checkChange(action, time, path, actor);
+    if (!change) return undefined;
+    // Their own body can't be in the way, even after they have walked there.
+    if (Math.hypot(plan.position.x - x, plan.position.z - z) < 0.7) return undefined;
+    const reach = toward({ x, z }, plan.position, 0.55);
+    const height = clamp(y + 0.5, 0.35, 1.85);
+    for (let hit = 0; hit < hits; hit++) {
+      const swing = start + hit * 0.42;
+      const back: ArmGoal = { reach: { type: "chest", at: [-0.3, 0.3, 0.05] } };
+      this.setPart(plan, actor, "right_arm", back, swing, 0.18);
+      const goal: ArmGoal = { reach: { type: "world", at: [reach.x, height, reach.z] } };
+      this.setPart(plan, actor, "right_arm", goal, swing + 0.18, 0.14);
+      if (breaking && hit < hits - 1) {
+        const knock = swing + 0.32;
+        plan.at(knock, () =>
+          this.scene.sfx.push({ time: knock, sound: "block_place", volume: 0.5, actor: actor.id }),
+        );
+      }
+    }
+    this.setPart(plan, actor, "right_arm", null, time + 0.15, 0.4);
+    const low = clamp((0.9 - height) / 0.9, 0, 1);
+    this.setPart(plan, actor, "torso", { lean: 8 + 42 * low }, start, 0.3);
+    this.setPart(plan, actor, "torso", null, time + 0.15, 0.4);
+    this.setPart(plan, actor, "body", { crouch: 0.3 * low }, start, 0.3);
+    this.setPart(plan, actor, "body", null, time + 0.15, 0.4);
+    plan.use("right_arm", "torso", "body", "legs");
+    plan.at(time, () => this.changeBlock(change));
+    plan.end = time + 0.4;
+    return plan;
+  }
+
+  private planBuild(plan: Plan, action: Of<"build">): Plan | undefined {
+    const { actor, path } = plan;
+    const { structure, size = STRUCTURE_SIZES[structure], duration } = action;
+    const pos = action.pos as Cell;
+    const [usualBlock, usualTrim] = STRUCTURE_BLOCKS[structure];
+    const block = this.checkBlock(action.block ?? usualBlock, [...path, "block"]);
+    const trim = this.checkBlock(action.trim ?? usualTrim, [...path, "trim"]);
+    if (block === undefined || trim === undefined) return undefined;
+    const [width, height, depth] = size;
+    if (width > 13 || height > 9 || depth > 9) {
+      return this.error([...path, "size"], "Buildings can be up to 13 wide, 9 tall and 9 deep.");
+    }
+    if ((structure === "house" || structure === "tower") && Math.min(...size) < 3) {
+      return this.error(
+        [...path, "size"],
+        `A ${structure} has to be at least 3 in each direction.`,
+      );
+    }
+    const held = this.scene.holding.get(actor.id);
+    if (held && held.hands !== "lap") {
+      return this.error(path, `${actor.id} needs free hands, but is holding "${held.prop}".`);
+    }
+    const blocks = planStructure(structure, pos, size as Cell, block, trim);
+    if (blocks.length > MOST_BLOCKS) {
+      return this.error(
+        [...path, "size"],
+        `This would need ${blocks.length} blocks, and the most is ${MOST_BLOCKS}. Make it smaller.`,
+      );
+    }
+    this.standUp(plan);
+    for (const { at } of blocks) {
+      if (!this.checkCell(at, plan.end, [...path, "pos"], actor)) return undefined;
+      if (this.blockAt(at, plan.end) !== undefined) {
+        const problem = `There's already a block at [${at.join(", ")}].`;
+        return this.error([...path, "pos"], problem);
+      }
+    }
+
+    // They work from one front corner and then the other, facing in, so that they can be seen.
+    const xs = blocks.map(({ at }) => at[0]);
+    const front = Math.max(...blocks.map(({ at }) => at[2]));
+    const middle = { x: (Math.min(...xs) + Math.max(...xs)) / 2, z: front };
+    const corners = [Math.min(...xs) - 0.95, Math.max(...xs) + 0.95]
+      .map((x): Position => ({ x, z: front + 0.75 }))
+      .sort((a, b) => gap(plan.position, a) - gap(plan.position, b));
+    const footprint: Footprint[] = blocks
+      .filter(({ at }) => at[1] < 2)
+      .map(({ at }) => ({
+        ...{ x: at[0], z: at[2], yaw: 0 },
+        bounds: { min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5] },
+      }));
+    const total = duration ?? clamp(blocks.length * 0.1, 3, 13);
+    const half = Math.ceil(blocks.length / 2);
+    const changes: BlockChange[] = [];
+    for (const [side, corner] of corners.entries()) {
+      const shapes = [...this.obstacles(plan), ...footprint];
+      if (shapes.some((shape) => covers(shape, corner, 0.18))) {
+        // If something is already there, they do it all from the other corner.
+        if (side === 0 && corners[1]) continue;
+        if (changes.length > 0) corner.x = plan.position.x;
+      }
+      const route = findPath(plan.position, corner, shapes);
+      if (!route && changes.length === 0 && side === 1) {
+        return this.error(
+          [...path, "pos"],
+          `${actor.id} can't reach it. Leave 2 m clear in front.`,
+        );
+      }
+      if (route && gap(plan.position, corner) > 0.1) {
+        this.travel(plan, corner, SPEEDS.run, { around: footprint });
+      }
+      this.turn(plan, heading(plan.position, middle) ?? plan.yaw);
+      const from = changes.length;
+      const mine = side === 0 ? blocks.slice(0, half) : blocks.slice(from);
+      const start = plan.end + 0.25;
+      const time = (total * mine.length) / blocks.length;
+      mine.forEach(({ at, block: name }, i) => {
+        changes.push({ time: round(start + ((i + 1) / mine.length) * time), at, block: name });
+      });
+      this.swingArms(plan, start, time, middle, mine);
+      plan.end = start + time;
+    }
+
+    let last = -1;
+    for (const change of changes) {
+      // Any more often than this, and the sounds would run together.
+      const sound = change.time - last > 0.11;
+      if (sound) last = change.time;
+      plan.at(change.time, () => this.changeBlock(change, sound));
+    }
+    for (const part of ["left_arm", "right_arm", "torso"] as const) {
+      this.setPart(plan, actor, part, null, plan.end, 0.5);
+      plan.use(part);
+    }
+    plan.use("legs", "turn");
+    plan.end += 0.6;
+    plan.linger = plan.end + 0.6;
+    return plan;
+  }
+
+  /** Reaches toward the building with each hand in turn, as high as they're working. */
+  private swingArms(
+    plan: Plan,
+    start: number,
+    seconds: number,
+    middle: Position,
+    blocks: readonly { at: Cell }[],
+  ): void {
+    const point = toward(middle, plan.position, gap(middle, plan.position) - 0.5);
+    for (let i = 0; i * 0.5 < seconds - 0.2; i++) {
+      const time = start + i * 0.5;
+      const now =
+        blocks[
+          Math.min(blocks.length - 1, Math.floor(((time - start) / seconds) * blocks.length))
+        ]!;
+      const part = i % 2 === 0 ? "right_arm" : "left_arm";
+      const s = part === "left_arm" ? 1 : -1;
+      const y = clamp(now.at[1] + 0.6, 0.7, 1.85);
+      const reach: ArmGoal = { reach: { type: "world", at: [point.x, y, point.z] } };
+      const rest: ArmGoal = { reach: { type: "chest", at: [s * 0.18, -0.15, 0.28] } };
+      this.setPart(plan, plan.actor, part, reach, time, 0.24);
+      this.setPart(plan, plan.actor, part, rest, time + 0.26, 0.24);
+      this.setPart(plan, plan.actor, "torso", { lean: y < 1 ? 20 : 4, turn: s * -7 }, time, 0.3);
+    }
+  }
+
+  // --- Vehicles -----------------------------------------------------------------------------
+
+  /** The ride that someone is on now, if they haven't already planned to get out. */
+  private rideOf({ rides }: ActorTrack): RideSegment | undefined {
+    const ride = rides[rides.length - 1];
+    return ride && !ride.to ? ride : undefined;
+  }
+
+  private ridersOf(vehicle: string): { actor: ActorTrack; ride: RideSegment }[] {
+    return [...this.scene.actors.values()].flatMap((actor) => {
+      const ride = this.rideOf(actor);
+      return ride?.vehicle === vehicle ? [{ actor, ride }] : [];
+    });
+  }
+
+  /** Places to stand next to a seat. The side that's closer to the seat comes first. */
+  private besideSeat(prop: SceneProp, stay: Pose, seat: Vec3, from?: Position): Pose[] {
+    const first = seat[0] > 0 ? 1 : -1;
+    const spots = [first, -first].map((side) => {
+      const x = side * (prop.bounds.max[0] + 0.42);
+      return { ...toWorld(stay, { x, z: seat[2] + 0.2 }), yaw: stay.yaw };
+    });
+    const clear = spots.filter(
+      (spot) =>
+        !this.blockers(prop.id).some((shape) => covers(shape, spot, 0.16)) &&
+        (from === undefined || findPath(from, spot, this.blockers()) !== null),
+    );
+    return clear;
+  }
+
+  /** Everything that people can't walk through, where it will be in the end. */
+  private blockers(ignore?: string): Footprint[] {
+    return [...this.scene.props.values()].flatMap((prop) => {
+      const stay = this.scene.stay(prop, FOREVER);
+      return prop.obstacle && stay && prop.id !== ignore ? [{ ...stay, bounds: prop.bounds }] : [];
+    });
+  }
+
+  private planGetIn(plan: Plan, { vehicle, seat }: Of<"enter_vehicle">): Plan | undefined {
+    const { actor, path } = plan;
+    const vehiclePath = [...path, "vehicle"];
+    if (!this.context.checkId(vehicle, "prop", vehiclePath)) return undefined;
+    const prop = this.scene.props.get(vehicle);
+    if (!prop) return undefined;
+    const seats = ridesIn(prop.attach);
+    if (seats.length === 0) return this.error(vehiclePath, `"${vehicle}" isn't a vehicle.`);
+    if (seat !== undefined && !seats.includes(seat)) {
+      return this.error([...path, "seat"], `"${vehicle}" has these seats: ${seats.join(", ")}.`);
+    }
+    if (this.rideOf(actor)?.vehicle === vehicle) {
+      return this.error(vehiclePath, `${actor.id} is already in "${vehicle}".`);
+    }
+    const taken = this.ridersOf(vehicle).map(({ ride }) => ride.seat.join());
+    const free = seats.filter((name) => !taken.includes(prop.attach[`seat_${name}`]!.join()));
+    const chosen = seat ?? free[0];
+    if (chosen === undefined || !free.includes(chosen)) {
+      return this.error(
+        chosen === undefined ? vehiclePath : [...path, "seat"],
+        chosen === undefined ? `Every seat in "${vehicle}" is taken.` : "That seat is taken.",
+      );
+    }
+
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const stay = this.scene.stay(prop, plan.end);
+    if (!stay) return undefined;
+    const point = prop.attach[`seat_${chosen}`]!;
+    this.standUp(plan);
+    const spot = this.besideSeat(prop, stay, point, plan.position)[0];
+    if (!spot) {
+      return this.error(
+        vehiclePath,
+        `${actor.id} can't reach the doors of "${vehicle}". Leave 1 m clear beside it.`,
+      );
+    }
+    this.travel(plan, spot, SPEEDS.walk);
+    this.turn(plan, stay.yaw);
+    const start = plan.end;
+    this.addClip(plan, "sit_down");
+    this.releaseLegs(plan, start);
+    const from = { x: plan.position.x, z: plan.position.z, yaw: plan.yaw };
+    plan.at(plan.start, () => this.scene.contacts.add(`${actor.id} ${vehicle}`));
+    plan.at(start, () => {
+      seatInVehicle(this.scene, actor, prop, chosen, start, stay, from);
+      this.scene.sfx.push({ time: start, sound: "whoosh", volume: 0.3, actor: actor.id });
+      const landed = start + HOP * 0.75;
+      this.scene.sfx.push({ time: landed, sound: "thud", volume: 0.35, actor: actor.id });
+    });
+    if (chosen === "driver") this.holdWheel(plan, actor, prop, start + HOP * 0.6);
+    const seated = toWorld(stay, { x: point[0], z: point[2] + SEAT_TO_FEET });
+    Object.assign(plan, { position: seated, yaw: stay.yaw });
+    return plan;
+  }
+
+  /** Puts the driver's hands on the wheel or handlebars, unless they're holding something. */
+  private holdWheel(
+    plan: Pick<Plan, "at" | "use">,
+    actor: ActorTrack,
+    prop: SceneProp,
+    start: number,
+  ): void {
+    if (this.scene.holding.has(actor.id)) return;
+    for (const { part, goal } of wheelGoals(prop)) {
+      plan.at(start, () => insert((actor.parts[part] ??= []), { start, duration: 0.5, goal }));
+      plan.use(part);
+    }
+  }
+
+  private planGetOut(plan: Plan, { vehicle }: Of<"exit_vehicle">): Plan | undefined {
+    const { actor, path } = plan;
+    const ride = this.rideOf(actor);
+    if (!ride || (vehicle !== undefined && ride.vehicle !== vehicle)) {
+      const where = vehicle === undefined ? "a vehicle" : `"${vehicle}"`;
+      return this.error([...path, "do"], `${actor.id} isn't in ${where}.`);
+    }
+    return this.getOut(plan);
+  }
+
+  private getOut(plan: Plan): Plan | undefined {
+    const { actor, path } = plan;
+    const ride = this.rideOf(actor);
+    const prop = ride && this.scene.props.get(ride.vehicle);
+    if (!ride || !prop) return plan;
+    // Nobody gets out until it stops.
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const stay = this.scene.stay(prop, plan.end);
+    if (!stay) return undefined;
+    const spot = this.besideSeat(prop, stay, ride.seat)[0];
+    if (!spot) {
+      return this.error(
+        path,
+        `${actor.id} can't get out of "${prop.id}", because both sides are blocked. ` +
+          `Stop somewhere with 1 m clear beside it.`,
+      );
+    }
+    plan.stoodUp = true;
+    const start = plan.end;
+    this.liftFromLap(plan);
+    this.addClip(plan, "stand_up");
+    const { end } = plan;
+    for (const part of ["torso", "head", "left_arm", "right_arm"] as const) {
+      const arm = part === "left_arm" || part === "right_arm";
+      if (arm && this.scene.holding.has(actor.id)) continue;
+      if (this.currentGoal(actor, part, start)) {
+        this.setPart(plan, actor, part, null, start, 0.5);
+        if (arm) plan.use(part);
+      }
+    }
+    plan.at(start, () => {
+      const seat = actor.seats[actor.seats.length - 1];
+      if (seat) seat.end = end;
+      const current = actor.rides[actor.rides.length - 1]!;
+      current.end = end;
+      current.to = spot;
+      this.scene.seated.delete(actor.id);
+      this.scene.sfx.push({ time: end - 0.15, sound: "thud", volume: 0.3, actor: actor.id });
+    });
+    Object.assign(plan, { position: { x: spot.x, z: spot.z }, yaw: spot.yaw });
+    return plan;
+  }
+
+  private planDrive(plan: Plan, { target, speed: named }: Of<"drive_to">): Plan | undefined {
+    const { actor, path } = plan;
+    const targetPath = [...path, "target"];
+    const ride = this.rideOf(actor);
+    const prop = ride && this.scene.props.get(ride.vehicle);
+    if (!ride || !prop) {
+      return this.error(
+        [...path, "do"],
+        `${actor.id} isn't in a vehicle. Use "enter_vehicle" first, or place them "in_vehicle".`,
+      );
+    }
+    if (prop.turning === undefined) {
+      return this.error(
+        [...path, "do"],
+        `"${prop.id}" can't be driven. Use a car, bus, truck, van, kart, motorbike or bicycle.`,
+      );
+    }
+    if (ride.seat.join() !== prop.attach.seat_driver!.join()) {
+      return this.error([...path, "actor"], `${actor.id} isn't in the driver's seat.`);
+    }
+    if (!this.checkTarget(plan, target, targetPath)) return undefined;
+    if (target === prop.id) return this.error(targetPath, `"${target}" can't drive to itself.`);
+    const speed = typeof named === "number" ? named : DRIVING_SPEEDS[named ?? "brisk"];
+    if (speed < 1 || speed > FASTEST_DRIVE) {
+      return this.error(
+        [...path, "speed"],
+        `Vehicles go from 1 to ${FASTEST_DRIVE} m/s, and this is ${speed} m/s.`,
+      );
+    }
+
+    // Everyone who's getting in has to be sitting down first.
+    for (const { ride: other } of this.ridersOf(prop.id)) {
+      plan.end = Math.max(plan.end, other.start + HOP);
+    }
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const from = this.scene.stay(prop, plan.end);
+    const there = this.locate(target, plan.end);
+    if (!from || !there) return undefined;
+
+    // It stops before it reaches something solid, but drives right onto a spot.
+    const { bounds } = prop;
+    const other = this.scene.props.get(target);
+    const solid = other?.obstacle || this.scene.actors.has(target);
+    const size = other ? Math.max(other.bounds.max[0], other.bounds.max[2]) : 0.3;
+    const stop = solid ? bounds.max[2] + size + 0.9 : 0;
+    if (gap(from, there) < stop + 1) {
+      return this.error(targetPath, `"${prop.id}" is already next to "${target}".`);
+    }
+    const riders = new Set(this.ridersOf(prop.id).map(({ actor: rider }) => rider.id));
+    const shapes = this.driveBlockers(prop.id, target, riders, plan.end);
+    const half = Math.max(0.35, bounds.max[0]) + 0.1;
+    let hit: string | undefined;
+    const shorten = (points: readonly Position[]) =>
+      stop > 0 ? trim(points, Math.max(0.5, pathLength(points) - stop)) : points;
+    const route = planRoute({ x: from.x, z: from.z, yaw: from.yaw }, there, {
+      roads: roadsOf(this.context.world, this.scene.props.values(), plan.end),
+      radius: prop.turning,
+      lane: STREET.lane,
+      blocked: (points) => {
+        hit = undefined;
+        for (const point of fillIn(shorten(points))) {
+          // It's as wide everywhere as its body, and the front and back follow the middle.
+          const found = shapes.find(({ shape }) => covers(shape, point, half));
+          if (found) hit ??= found.id;
+          if (hit) return true;
+        }
+        return false;
+      },
+    });
+    if (!route) {
+      return this.error(
+        targetPath,
+        `"${prop.id}" can't drive to "${target}", because ${hit ?? "something"} is in the way. ` +
+          `Move it, or choose somewhere else.`,
+      );
+    }
+
+    const points = [...shorten(route)].map(({ x, z }) => ({ x: round(x), z: round(z) }));
+    const distance = pathLength(points);
+    const start = plan.end;
+    const end = start + driveTime(distance, speed);
+    const drive: DriveSegment = { start, end, path: points, distance, speed };
+    plan.at(start, () => {
+      prop.history.push(drive);
+      for (const { ride: current } of this.ridersOf(prop.id)) current.drives.push(drive);
+      if (!hasEngine(prop)) return;
+      for (let time = start; time < end - 0.4; time += 0.9) {
+        this.scene.sfx.push({ time, sound: "engine", volume: 0.6, actor: actor.id });
+      }
+    });
+    this.holdWheel(plan, actor, prop, start);
+    plan.use("legs", "turn");
+    plan.end = end + 0.2;
+    const seat = toWorld(vehicleAt(from, [drive], end), {
+      x: ride.seat[0],
+      z: ride.seat[2] + SEAT_TO_FEET,
+    });
+    Object.assign(plan, { position: seat });
+    return plan;
+  }
+
+  /** Everything that a vehicle has to go around, including people. */
+  private driveBlockers(
+    vehicle: string,
+    target: string,
+    riders: ReadonlySet<string>,
+    t: number,
+  ): { id: string; shape: Footprint }[] {
+    const props = [...this.scene.props.values()].flatMap((prop) => {
+      const stay = this.scene.stay(prop, t);
+      if (!stay || !prop.obstacle || prop.id === vehicle || prop.id === target) return [];
+      // Vehicles can go under things, such as the branches of a tree.
+      const low = prop.parts.filter(({ at, size }) => at[1] - size[1] / 2 < VEHICLE_HEIGHT);
+      const bounds = low.length > 0 ? boundsOf(low) : prop.bounds;
+      return [{ id: prop.id, shape: { ...stay, bounds } }];
+    });
+    const blocks = this.blockShapes(t).map((shape) => ({ id: "a block", shape }));
+    const people = [...this.scene.actors.values()].flatMap((other) => {
+      if (riders.has(other.id) || other.id === target || this.rideOf(other)) return [];
+      const shape = { ...positionAt(other, t), yaw: 0, bounds: PERSON_BOUNDS };
+      return [{ id: other.id, shape }];
+    });
+    return [...props, ...blocks, ...people];
+  }
+
   // --- Doors and lids -----------------------------------------------------------------------
 
   private planSwing(plan: Plan, target: string, open: boolean): Plan | undefined {
@@ -2676,6 +3356,90 @@ function sizes({ bounds: { min, max } }: Pick<SceneProp, "bounds">): number[] {
 export function isCarryable(prop: Pick<SceneProp, "bounds" | "attach">): boolean {
   const [longest, middle] = sizes(prop);
   return prop.attach.grip !== undefined || (longest! <= 1.1 && middle! <= 0.62);
+}
+
+/** Cars, vans and motorbikes make engine sounds, but bicycles don't. */
+function hasEngine({ parts }: Pick<SceneProp, "parts">): boolean {
+  return parts.some(({ wheel, size }) => wheel && Math.min(...size) > 0.12);
+}
+
+/** Keeps timelines small. */
+const round = (value: number) => Math.round(value * 1e3) / 1e3;
+
+/** The street's lamps and traffic lights, which people walk around. */
+function postShapes(world: World): Footprint[] {
+  if (world.environment !== "outdoor") return [];
+  return streetPosts(world.street).map(({ x, z, height }) => ({
+    ...{ x, z, yaw: 0 },
+    bounds: { min: [-0.1, 0, -0.1], max: [0.1, height, 0.1] },
+  }));
+}
+
+/** The middle lines of all the roads: the street, and any road pieces. */
+function roadsOf(world: World, props: Iterable<SceneProp>, t: number): RoadLine[] {
+  const roads: RoadLine[] = [];
+  if (world.environment === "outdoor" && world.street !== "none") {
+    const { z, crossX, length, front } = STREET;
+    roads.push([
+      { x: -length, z },
+      { x: length, z },
+    ]);
+    if (world.street === "crossroads") {
+      roads.push([
+        { x: crossX, z: -length },
+        { x: crossX, z: front },
+      ]);
+    }
+  }
+  for (const prop of props) {
+    const ends = roadEnds(prop.attach);
+    const state = ends.length > 0 ? propAt(prop, t) : undefined;
+    if (!state || state.held) continue;
+    for (const end of ends) roads.push([toWorld(state, end), { x: state.x, z: state.z }]);
+  }
+  return roads;
+}
+
+/** Where a driver's arms go. Handlebars are wider and lower than a steering wheel. */
+function wheelGoals(prop: Pick<SceneProp, "turning">) {
+  const bike = (prop.turning ?? 3) < 2;
+  return (["Left", "Right"] as const).map((side) => {
+    const s = side === "Left" ? 1 : -1;
+    const at: Vec3 = bike ? [s * 0.25, 0.16, 0.66] : [s * 0.17, 0.36, 0.42];
+    const goal: ArmGoal = { reach: { type: "lap", at } };
+    return { part: armPart(side), goal };
+  });
+}
+
+/** Puts someone in a vehicle. `from` is where they hop in from. */
+function seatInVehicle(
+  scene: Scene,
+  actor: ActorTrack,
+  prop: SceneProp,
+  name: string,
+  start: number,
+  { x, z, yaw }: Pose,
+  from: Pose,
+): void {
+  const seat = prop.attach[`seat_${name}`]!;
+  // The sitting clips need their feet this far below the seat, but not under the car.
+  const y = Math.max(prop.attach.floor?.[1] ?? 0, seat[1] - 0.45);
+  const ride = { vehicle: prop.id, seat, y, base: { x, z, yaw }, drives: [], from };
+  actor.rides.push({ start, end: FOREVER, ...ride });
+  insert(actor.seats, { start, end: FOREVER, height: seat[1] - y });
+  scene.seated.set(actor.id, { prop: prop.id, seat: ridesIn(prop.attach).indexOf(name) });
+  scene.contacts.add(`${actor.id} ${prop.id}`);
+}
+
+/** Starts someone off in a vehicle. */
+export function startRiding(scene: Scene, actor: ActorTrack, prop: SceneProp, seat: string): void {
+  const stay = scene.stay(prop, 0)!;
+  // Long enough ago that they have already got in.
+  seatInVehicle(scene, actor, prop, seat, -10, stay, stay);
+  if (seat !== "driver") return;
+  for (const { part, goal } of wheelGoals(prop)) {
+    actor.parts[part] = [{ start: -1, duration: 0.5, goal }];
+  }
 }
 
 /** The hinge of a door or lid. */

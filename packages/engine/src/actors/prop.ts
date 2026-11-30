@@ -18,6 +18,8 @@ export class Prop {
   private readonly flames: { mesh: Mesh; seed: number }[] = [];
   /** Doors and lids, which turn around their own hinges. */
   private readonly hinges: { node: TransformNode; hinge: Hinge }[] = [];
+  /** Each axle turns by itself. */
+  private readonly axles: { node: TransformNode; key: string; radius: number }[] = [];
   private yaw = 0;
   private readonly flameAt: Vector3;
   private readonly sways: boolean;
@@ -41,14 +43,21 @@ export class Prop {
         this.addFlame(part, scene, style);
         continue;
       }
-      const key = JSON.stringify([part.color, part.glow, part.alpha, part.hinge]);
+      const key = JSON.stringify([
+        part.color,
+        part.glow,
+        part.alpha,
+        part.hinge,
+        part.wheel && [part.at[1], part.at[2]],
+      ]);
       surfaces.set(key, [...(surfaces.get(key) ?? []), part]);
     }
     for (const parts of surfaces.values()) {
-      const { hinge } = parts[0]!;
+      const { hinge, wheel, at: first } = parts[0]!;
+      const pivot: Part["at"] = wheel ? [0, first[1], first[2]] : (hinge?.at ?? [0, 0, 0]);
       const pieces = parts.flatMap((part) => {
-        // Measured from the hinge, so that turning it moves the part around it.
-        const at = part.at.map((v, i) => v - (hinge?.at[i] ?? 0)) as Part["at"];
+        // Measured from the hinge or axle, so that turning it moves the part around it.
+        const at = part.at.map((v, i) => v - pivot[i]!) as Part["at"];
         return buildPart({ ...part, at }, scene, style.boxy);
       });
       const mesh = Mesh.MergeMeshes(pieces, true, true);
@@ -56,7 +65,11 @@ export class Prop {
       const { color, glow, alpha } = parts[0]!;
       mesh.name = plan.id;
       mesh.material = style.material({ color, glow, alpha });
-      mesh.parent = hinge ? this.hingeNode(hinge, scene) : this.root;
+      mesh.parent = wheel
+        ? this.axleNode(pivot, parts, scene)
+        : hinge
+          ? this.hingeNode(hinge, scene)
+          : this.root;
       if (glow || (alpha ?? 1) < 1) continue; // light sources and glass don't cast shadows
       set.castShadow(mesh);
       style.finish(mesh);
@@ -72,6 +85,27 @@ export class Prop {
     node.parent = this.root;
     this.hinges.push({ node, hinge });
     return node;
+  }
+
+  private axleNode(at: Part["at"], parts: readonly Part[], scene: Scene): TransformNode {
+    const radius = Math.max(...parts.map(({ size }) => Math.max(...size))) / 2;
+    const key = JSON.stringify(at);
+    let axle = this.axles.find((item) => item.key === key);
+    if (!axle) {
+      const node = new TransformNode(`${this.root.name} axle`, scene);
+      node.position.set(...at);
+      node.parent = this.root;
+      axle = { node, key, radius };
+      this.axles.push(axle);
+    }
+    // The tire is the largest part, and it's what touches the ground.
+    axle.radius = Math.max(axle.radius, radius);
+    return axle.node;
+  }
+
+  /** Turns its wheels to match how far it has driven, in meters. */
+  roll(distance: number): void {
+    for (const { node, radius } of this.axles) node.rotation.x = distance / radius;
   }
 
   /** Opens its doors or lids. 0 is closed, and 1 or -1 is open. */

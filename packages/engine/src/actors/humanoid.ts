@@ -116,8 +116,8 @@ export class Humanoid {
   }
 
   /** Moves the character to its final pose. */
-  apply({ x, z, yaw, face }: ActorState, pose: Pose): void {
-    this.root.position.set(x, 0, z);
+  apply({ x, y, z, yaw, face }: ActorState, pose: Pose): void {
+    this.root.position.set(x, y, z);
     this.root.rotation.y = yaw;
     this.bones.get("Hips")!.position.set(...pose.hips);
     for (const [name, [qx, qy, qz, qw]] of Object.entries(pose.rotations)) {

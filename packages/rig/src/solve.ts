@@ -126,6 +126,8 @@ export type PartBlends = { [P in PartName]?: Blend<PartGoals[P]> };
 export interface Person {
   id: string;
   x: number;
+  /** How high the ground under their feet is. */
+  y?: number;
   z: number;
   yaw: number;
   /** The animated pose, which the parts are added to. */
@@ -161,7 +163,7 @@ export function solvePeople(people: Person[]): Map<string, SolvedPerson> {
       locate(bone, offset = [0, 0, 0]) {
         const joint = poseTransform(pose, bone);
         const point = add(joint.position, rotate(joint.rotation, offset));
-        return add([person.x, 0, person.z], rotate(turn, point));
+        return add([person.x, person.y ?? 0, person.z], rotate(turn, point));
       },
     });
   }

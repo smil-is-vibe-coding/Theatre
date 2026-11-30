@@ -7,7 +7,7 @@
 Turns scripts into 3D story videos. See [PLAN.md](PLAN.md) for the full plan and
 [DECISIONS.md](DECISIONS.md) for choices made along the way.
 
-**Status:** Phases 0 to 6 are done, except for dissolves, which fade in from black for now. AI
+**Status:** Phases 0 to 7 are done, except for dissolves, which fade in from black for now. AI
 scene writing, sound, speech and subtitles also work. Describe a scene and choose its length, or
 write it as JSON, then download it as an MP4. Characters can sit, hug, hold hands, drink, type,
 read, carry things, show emotions and talk.
@@ -67,6 +67,10 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
     `mountains`, `forest`, `city` or `sea`. `weather` can be `rain` or `snow`.
   - `"indoor"`, with a `room`: `cafe`, `classroom`, `office`, `living_room`, `bedroom`, `kitchen` or
     `library`. `sky` sets the view from the windows, and whether lamps light the room.
+  - A city road: outdoors, with `"street": "straight"` or `"crossroads"`. `traffic` and `crowd` can be
+    `light` or `busy`.
+  - A world made of blocks: outdoors, with a `biome` (`plains`, `forest`, `desert`, `snow` or `ocean`)
+    instead of a `ground` and `backdrop`.
 - **`subtitles`** has a `style` (`reel`, `box`, `classic` or `none`), and a `position`, `size`,
   `color`, `highlight` and `uppercase`.
 - **`spots`** are named places. On the stage, they're marked with tape.
@@ -101,6 +105,8 @@ audience and 90 faces the audience's right.
 | Use what they're holding             | `drink`, `eat`, `read`, and `type` on a laptop or computer           |
 | Move things with physics             | `throw`, `kick`, `push`, and `drop` with `"fall": true`              |
 | Open and use things                  | `open`, `close`, `interact`                                          |
+| Use vehicles                         | `enter_vehicle`, `drive_to`, `exit_vehicle`                          |
+| Build with blocks                    | `build`, `place_block`, `break_block`                                |
 | Fall over, then get up               | `knock_down`                                                         |
 | Add smoke, sparkles or an explosion  | `effect`                                                             |
 | Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                        |
@@ -162,6 +168,21 @@ covers English, most European languages and Hindi.
 
 **Don't publish the built studio or its Docker image with HD voices yet.** They include a copy of
 eSpeak NG (GPL v3), and we don't have its matching source. See [assets/LICENSES.md](assets/LICENSES.md).
+
+## Vehicles and streets
+
+Put someone in a vehicle with `enter_vehicle`, or start them there with `in_vehicle`. `on_street` puts a
+vehicle in a lane. `drive_to` uses the roads and keeps to the left. Streets add their own places to go
+to, such as `street_left`, `junction` and `cross_back`. You can also make roads from pieces in the
+`urban` style, which join together with `connected_to`. Routes are in `packages/director/src/drive.ts`,
+and the background cars and people are in `city.ts`.
+
+## Blocks
+
+Positions are `[x, y, z]` in whole meters, and blocks at `y` 0 stand on the ground. `build` makes a whole
+`house`, `tower`, `wall`, `stairs`, `pyramid` or `bridge`, one block at a time. `pos` is the middle of
+its front edge. Blocks also work on the stage and in normal outdoor scenes. Landscapes, buildings
+and meshes are in `packages/director/src/voxels.ts`.
 
 ## Physics
 

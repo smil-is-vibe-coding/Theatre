@@ -288,39 +288,85 @@ export interface CarShape {
   width?: number;
   /** Height of the body, without the cabin. */
   body?: number;
-  /** Height of the cabin. */
+  /** Height of the cabin. People need at least 0.86 m, or they would stick out of the roof. */
   cabin: number;
   /** Where the cabin starts and ends, from 0 at the back to 1 at the front. */
   span: [number, number];
   color: string;
   wheel?: number;
+  /** Has a windscreen, but no roof. */
+  open?: boolean;
   extras?: Part[];
 }
 
-export function car({
-  length: l,
-  width: w = 1.8,
-  body = 0.55,
-  cabin,
-  span: [back, front],
-  color,
-  wheel = 0.66,
-  extras = [],
-}: CarShape): Part[] {
+/** How far above the body someone's hips are when they sit in a car. Their head is in the cabin. */
+const HIPS_ABOVE_BODY = -0.4;
+
+/** Where the middle of a car's cabin is, and how high its body goes. */
+export function cabinOf({ length, body = 0.55, span: [back, front], wheel = 0.66 }: CarShape) {
+  const top = wheel * 0.45 + body;
+  return {
+    top,
+    floor: wheel * 0.45 + 0.04,
+    z: ((front + back) / 2 - 0.5) * length,
+    length: (front - back) * length,
+    seat: top + HIPS_ABOVE_BODY,
+  };
+}
+
+export function car(shape: CarShape): Part[] {
+  const {
+    length: l,
+    width: w = 1.8,
+    body = 0.55,
+    cabin,
+    color,
+    wheel = 0.66,
+    open = false,
+    extras = [],
+  } = shape;
   const base = wheel * 0.45;
-  const top = base + body;
-  const cabinLength = (front - back) * l;
-  const cabinZ = ((front + back) / 2 - 0.5) * l;
+  const { top, z, length } = cabinOf(shape);
+  const inner = w * 0.9;
+  const [backZ, frontZ] = [z - length / 2, z + length / 2];
+  const glass = { alpha: 0.28 };
+  const pillar = (x: number, at: number) =>
+    box(color, [0.07, cabin, 0.07], [x, top + cabin / 2, at], { paint: true });
+  // Longer cabins have more pillars along their sides.
+  const rows = Math.max(1, Math.round(length / 1.7));
+  const pillars = Array.from({ length: rows + 1 }, (_, i) => backZ + (i / rows) * length);
+
+  const roof = open
+    ? [
+        box(GLASS, [inner, cabin * 0.55, 0.05], [0, top + cabin * 0.27, frontZ], glass),
+        box(color, [inner, 0.05, 0.06], [0, top + cabin * 0.56, frontZ], { paint: true }),
+      ]
+    : [
+        box(color, [w * 0.94, 0.08, length + 0.08], [0, top + cabin, z], { paint: true }),
+        ...pillars.flatMap((at) => [pillar(inner / 2, at), pillar(-inner / 2, at)]),
+        box(GLASS, [inner - 0.06, cabin, 0.03], [0, top + cabin / 2, frontZ], glass),
+        box(GLASS, [inner - 0.06, cabin, 0.03], [0, top + cabin / 2, backZ], glass),
+        ...[1, -1].map((side) =>
+          box(GLASS, [0.03, cabin, length], [(side * inner) / 2, top + cabin / 2, z], glass),
+        ),
+      ];
+
   return [
     box(color, [w, body, l], [0, base + body / 2, 0], { paint: true }),
-    box(GLASS, [w * 0.9, cabin * 0.8, cabinLength], [0, top + cabin * 0.4, cabinZ]),
-    box(color, [w * 0.92, cabin * 0.2, cabinLength * 0.96], [0, top + cabin * 0.9, cabinZ], {
-      paint: true,
-    }),
+    box(DARK, [inner - 0.1, 0.03, Math.max(0.3, length - 0.1)], [0, top + 0.01, z]),
+    ...roof,
     ...corners(
       cylinder(DARK, [wheel, 0.26, wheel], [w / 2 - 0.08, wheel / 2, l * 0.32], {
         turn: { axis: "z", angle: 90 },
+        wheel: true,
       }),
+    ),
+    // The spokes make it easy to see the wheels turning.
+    ...corners(
+      box(METAL, [0.28, wheel * 0.62, 0.09], [w / 2 - 0.08, wheel / 2, l * 0.32], { wheel: true }),
+    ),
+    ...corners(
+      box(METAL, [0.28, 0.09, wheel * 0.62], [w / 2 - 0.08, wheel / 2, l * 0.32], { wheel: true }),
     ),
     ...[1, -1].flatMap((s) => [
       box(LIGHT, [w * 0.2, 0.14, 0.04], [s * w * 0.35, top - 0.2, l / 2 + 0.01], { glow: true }),
@@ -343,8 +389,13 @@ export function cycle(l: number, color: string, wheel: number, motor: boolean): 
     ...[1, -1].map((s) =>
       cylinder(DARK, [wheel, thick, wheel], [0, y, (s * (l - wheel)) / 2], {
         turn: { axis: "z", angle: 90 },
+        wheel: true,
       }),
     ),
+    ...[1, -1].flatMap((s) => [
+      box(METAL, [thick + 0.02, wheel * 0.8, 0.04], [0, y, (s * (l - wheel)) / 2], { wheel: true }),
+      box(METAL, [thick + 0.02, 0.04, wheel * 0.8], [0, y, (s * (l - wheel)) / 2], { wheel: true }),
+    ]),
     box(color, [thick * 1.4, motor ? 0.34 : 0.07, l * 0.5], [0, y + 0.22, 0], { paint: true }),
     box(DARK, [0.2, 0.08, motor ? 0.6 : 0.26], [0, y + 0.52, -l * 0.14]),
     box(METAL, [0.05, 0.34, 0.05], [0, y + 0.36, -l * 0.14]),

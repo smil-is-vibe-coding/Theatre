@@ -425,6 +425,66 @@ const SOUNDS: Record<SoundName, (rand: Random, ground: Ground) => Float32Array> 
     return out;
   },
 
+  engine(rand) {
+    const out = buffer(1.5);
+    const pitch = 52 + rand() * 3;
+    let phase = 0;
+    add(out, 0, 1.5, (t) => {
+      phase += (2 * Math.PI * pitch) / SAMPLE_RATE;
+      // Each one fades into the next, so that a drive sounds like one long hum.
+      const fade = Math.min(1, t / 0.4, (1.5 - t) / 0.6);
+      const buzz = 0.5 * Math.sin(2 * phase + 0.6) + 0.28 * Math.sin(3 * phase);
+      const rumble = Math.sin(phase) + buzz + 0.16 * Math.sin(5 * phase + 1);
+      return 0.5 * fade * rumble * (1 + 0.12 * Math.sin(2 * Math.PI * 13 * t));
+    });
+    return out;
+  },
+
+  car_horn() {
+    const out = buffer(0.75);
+    const phases = [0, 0, 0, 0];
+    add(out, 0, 0.6, (t) => {
+      const fade = Math.min(1, t / 0.015, (0.6 - t) / 0.06);
+      const tone = [392, 494, 784, 988].reduce((sum, pitch, i) => {
+        phases[i]! += (2 * Math.PI * pitch) / SAMPLE_RATE;
+        return sum + Math.sin(phases[i]!) * (i < 2 ? 0.34 : 0.14);
+      }, 0);
+      return fade * tone;
+    });
+    return out;
+  },
+
+  block_place(rand) {
+    const out = buffer(0.2);
+    const pitch = 190 + rand() * 60;
+    thump(out, 0, 0.9, pitch, pitch * 0.7, 0.022);
+    noise(out, rand, {
+      length: 0.05,
+      level: 0.45,
+      frequency: 750 + rand() * 450,
+      q: 1.4,
+      envelope: decay(0.012),
+    });
+    return out;
+  },
+
+  block_break(rand) {
+    const out = buffer(0.5);
+    thump(out, 0, 0.8, 150, 85, 0.04);
+    // A handful of small pieces that fall just after it breaks.
+    for (let i = 0; i < 9; i++) {
+      noise(out, rand, {
+        start: i * 0.028 + rand() * 0.02,
+        length: 0.06,
+        level: 0.6 * (1 - i / 11),
+        frequency: 500 + rand() * 1500,
+        q: 1.8,
+        envelope: decay(0.012),
+      });
+    }
+    return out;
+  },
+
   sip(rand) {
     const out = buffer(0.7);
     noise(out, rand, {
@@ -508,6 +568,34 @@ export function synthesize(sound: SoundName, seed: number, ground: Ground): Floa
 }
 
 // --- Ambience ---------------------------------------------------------------------------------
+
+/** The distant hum of a city street, with cars that slowly come and go. */
+export function synthesizeTraffic(seconds: number, seed: number): Float32Array {
+  const rand = random(seed);
+  const long = buffer(seconds + LOOP_OVERLAP);
+  noise(long, rand, {
+    length: seconds + LOOP_OVERLAP,
+    level: 0.5,
+    type: "low",
+    q: 0.5,
+    frequency: (t) => 150 + 40 * Math.sin(t * 0.7),
+    envelope: (t) => 0.75 + 0.25 * Math.sin(t * 0.9),
+  });
+  for (let t = 0.3; t < seconds - 3; t += 2 + rand() * 1.6) {
+    const pitch = 380 + rand() * 260;
+    const length = 2.6 + rand() * 0.6;
+    noise(long, rand, {
+      start: t,
+      length,
+      level: 0.35 + rand() * 0.3,
+      q: 0.8,
+      // It sounds a little lower once it has gone past.
+      frequency: (u) => pitch * (1.15 - 0.3 * Math.min(1, u / length)),
+      envelope: (u) => Math.sin((Math.PI * Math.min(u, length)) / length) ** 2,
+    });
+  }
+  return loopSeamlessly(long, seconds);
+}
 
 /** Steady rain, made of a soft hiss and lots of separate drops. */
 export function synthesizeRain(seconds: number, seed: number): Float32Array {

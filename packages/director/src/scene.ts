@@ -13,6 +13,7 @@ import type {
   Title,
 } from "./timeline";
 import { propAt } from "./timeline";
+import type { BlockChange } from "./voxels";
 
 /** What the director needs to know about an object, as well as what is in the timeline. */
 export interface SceneProp extends PropPlan {
@@ -31,6 +32,8 @@ export class Scene {
   speech: SpeechLine[] = [];
   titles: Title[] = [];
   effects: EffectPlan[] = [];
+  /** In time order. */
+  blocks: BlockChange[] = [];
   /** What each person is holding. */
   holding = new Map<string, { prop: string; hands: Hands }>();
   /** Where each person is sitting. */
@@ -46,12 +49,13 @@ export class Scene {
       history: [...prop.history],
       swings: [...prop.swings],
     }));
-    const { sfx, speech, titles, effects, holding, seated } = this;
+    const { sfx, speech, titles, effects, blocks, holding, seated } = this;
     const lists = {
       sfx: [...sfx],
       speech: [...speech],
       titles: [...titles],
       effects: [...effects],
+      blocks: [...blocks],
       holding: new Map(holding),
       seated: new Map(seated),
     };
@@ -76,7 +80,7 @@ export class Scene {
   }
 }
 
-/** Copies the lists in a track. Nothing changes their contents, so those can be shared. */
+/** Copies the lists in a track. Most of their contents never change, so those are shared. */
 function copyTrack(track: ActorTrack): Partial<ActorTrack> {
   return {
     moves: [...track.moves],
@@ -87,6 +91,8 @@ function copyTrack(track: ActorTrack): Partial<ActorTrack> {
     seats: track.seats.map((seat) => ({ ...seat })),
     sips: [...track.sips],
     falls: [...track.falls],
+    // Driving and getting out change these.
+    rides: track.rides.map((ride) => ({ ...ride, drives: [...ride.drives] })),
     faces: [...track.faces],
     lines: [...track.lines],
     parts: Object.fromEntries(Object.entries(track.parts).map(([name, keys]) => [name, [...keys]])),

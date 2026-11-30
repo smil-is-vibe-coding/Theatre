@@ -46,6 +46,14 @@ export function isLoose({ id, category }: Archetype): boolean {
   return DYNAMIC.has(category) || LOOSE_IDS.has(id);
 }
 
+/** How tightly a vehicle can turn, in meters. Only ones that drive on the ground can be driven. */
+export function turningOf({ id, category, attach }: Archetype): number | undefined {
+  if (category !== "vehicle" || !attach.seat_driver) return undefined;
+  if (/boat|plane|helicopter|train/.test(id)) return undefined;
+  if (/bicycle|motorbike/.test(id)) return 1.5;
+  return /bus|truck/.test(id) ? 5.5 : id === "kart" ? 2 : 3.2;
+}
+
 /** Flat, or meant to be walked on or into. */
 const WALKABLE = new Set<Category>(["road", "room", "set", "platform"]);
 const WALKABLE_IDS = new Set(["cloud", "flower_patch", "grass_patch", "water_plane", "gate"]);
@@ -132,6 +140,8 @@ export interface ResolvedModel {
   obstacle: boolean;
   /** Moves when something hits it. */
   loose: boolean;
+  /** How tightly it can turn, in meters, if it can be driven. */
+  turning?: number;
   /** Explains why a substitute was used, if one was. */
   fallback?: string;
 }
@@ -189,6 +199,7 @@ export function resolveModel(
     attach,
     obstacle: isObstacle(model, bounds),
     loose: isLoose(model),
+    turning: turningOf(model),
     life: lifeOf(model, parts, bounds),
     fallback,
   };

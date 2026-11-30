@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "The Wrong Taxi",
+    "description": "A rushed passenger picks the calmest driver in the city.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "stone",
+    "sky": "sunset",
+    "backdrop": "city",
+    "street": "crossroads",
+    "traffic": "light",
+    "crowd": "busy"
+  },
+  "subtitles": {
+    "style": "reel",
+    "highlight": "yellow"
+  },
+  "entities": [
+    {
+      "id": "taxi",
+      "archetype": "car_taxi",
+      "place": {
+        "type": "on_street",
+        "x": -1.5,
+        "lane": "far"
+      }
+    },
+    {
+      "id": "omar",
+      "archetype": "character",
+      "voice": "male_gravelly",
+      "look": {
+        "skin_tone": 4,
+        "hair_color": "gray",
+        "top_color": "teal",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "in_vehicle",
+        "target": "taxi"
+      }
+    },
+    {
+      "id": "lena",
+      "archetype": "character",
+      "voice": "female_bright",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "auburn",
+        "top_color": "pink",
+        "bottom_color": "black"
+      },
+      "place": {
+        "type": "at",
+        "x": -4.2,
+        "z": -0.4
+      },
+      "facing": "taxi"
+    },
+    {
+      "id": "bag",
+      "archetype": "bag",
+      "place": {
+        "type": "held_by",
+        "target": "lena"
+      }
+    },
+    {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
+        "type": "at",
+        "x": -6.6,
+        "z": -0.9
+      }
+    },
+    {
+      "id": "shop",
+      "archetype": "shop",
+      "place": {
+        "type": "at",
+        "x": -8,
+        "z": -21
+      }
+    },
+    {
+      "id": "cafe",
+      "archetype": "cafe",
+      "place": {
+        "type": "at",
+        "x": -16,
+        "z": -21
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "hail",
+      "transition": "fade",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "lena",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "t": 0.4,
+          "actor": "lena",
+          "do": "say",
+          "parallel": true,
+          "text": "Taxi! Please, I'm so late!",
+          "style": "urgent",
+          "gesture": false
+        },
+        {
+          "t": 0.3,
+          "actor": "lena",
+          "do": "emote",
+          "face": "worried"
+        },
+        {
+          "t": 0.5,
+          "actor": "omar",
+          "do": "emote",
+          "face": "happy"
+        }
+      ]
+    },
+    {
+      "id": "get_in",
+      "camera": {
+        "type": "auto"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "lena",
+          "do": "enter_vehicle",
+          "vehicle": "taxi",
+          "seat": "back_right"
+        },
+        {
+          "actor": "lena",
+          "do": "say",
+          "text": "Drive as fast as you can!",
+          "style": "fast and urgent"
+        }
+      ]
+    },
+    {
+      "id": "drive",
+      "camera": {
+        "type": "auto"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "omar",
+          "do": "emote",
+          "face": "thoughtful"
+        },
+        {
+          "t": 0.1,
+          "actor": "omar",
+          "do": "drive_to",
+          "target": "street_right",
+          "speed": "walk"
+        },
+        {
+          "t": 1.2,
+          "actor": "omar",
+          "do": "say",
+          "parallel": true,
+          "text": "My friend, this is as fast as I go.",
+          "style": "slow and calm"
+        },
+        {
+          "t": 4,
+          "actor": "lena",
+          "do": "emote",
+          "face": "surprised"
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "fade_out": true,
+      "camera": {
+        "type": "medium",
+        "subject": "lena"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "sfx",
+          "sound": "car_horn",
+          "volume": 0.6
+        },
+        {
+          "t": 0.6,
+          "actor": "lena",
+          "do": "say",
+          "text": "I should have walked.",
+          "style": "tired"
+        },
+        {
+          "actor": "lena",
+          "do": "play",
+          "clip": "shake_head"
+        },
+        {
+          "t": 1.5,
+          "actor": "omar",
+          "do": "emote",
+          "face": "smirk"
+        }
+      ]
+    }
+  ]
+}

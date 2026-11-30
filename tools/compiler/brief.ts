@@ -32,7 +32,7 @@ interface Draft {
  * talk a little faster, or each shot lasts a little longer.
  */
 export function fit(text: string, target: number): string {
-  const { input, timeline } = compileText(text);
+  const { input, timeline } = compileText(text, {}, { timingOnly: true });
   if (!timeline) return text;
   // This is a copy. goja doesn't have structuredClone.
   const script = JSON.parse(JSON.stringify(input)) as Draft;
@@ -52,7 +52,7 @@ export function fit(text: string, target: number): string {
     return text;
   }
   const fitted = JSON.stringify(script);
-  return compileText(fitted).timeline ? fitted : text;
+  return compileText(fitted, {}, { timingOnly: true }).timeline ? fitted : text;
 }
 
 /** Words for fires and camping, in English, Hindi, and Hindi in English letters. */

@@ -1,12 +1,15 @@
 import { CATALOG } from "@theatre/assets";
 import {
   BACKDROPS,
+  BIOMES,
+  BLOCKS,
   gestureNames,
   GROUNDS,
   missingSpeech,
   ROOM_NAMES,
   shotAt,
   SKIES,
+  STRUCTURES,
   SUPPORTED_ACTIONS,
   WEATHER,
 } from "@theatre/director";
@@ -70,10 +73,16 @@ const CHEAT_SHEET: [name: string, values: string[]][] = [
     [
       '{ "environment": "outdoor", "ground": …, "sky": …, "backdrop": …, "weather": … }',
       '{ "environment": "indoor", "room": …, "sky": … }',
+      '{ "environment": "outdoor", "biome": …, "sky": … }',
     ],
   ],
   ["backdrop", [...BACKDROPS]],
   ["weather", [...WEATHER]],
+  ["street", ["straight", "crossroads"]],
+  ["traffic, crowd", ["light", "busy"]],
+  ["biome", [...BIOMES]],
+  ["block, trim", [...Object.keys(BLOCKS)]],
+  ["build: structure", [...STRUCTURES]],
   ["throw: on_hit", ["catch", "bounce", "knock_down"]],
   ["effect: type", ["smoke", "sparkle", "explosion_cartoon"]],
   ["room", [...ROOM_NAMES]],

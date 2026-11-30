@@ -3,7 +3,8 @@ import { didYouMean, type Issue, type Placement } from "@theatre/schema";
 import { covers, overlap, toWorld, type Footprint, type Position } from "./footprint";
 import { heading } from "./nav";
 import { hashText, random } from "./random";
-import type { World } from "./timeline";
+import { isOnStreet, STREET } from "./places";
+import type { Street, World } from "./timeline";
 
 /* Works out where everything goes, from descriptions such as "to the left of the house". */
 
@@ -38,6 +39,8 @@ export interface Placed extends Position {
   yaw: number;
   /** For someone who starts out sitting. */
   seat?: { prop: string; index: number; height: number };
+  /** For someone who starts out in a vehicle: which seat they're in. */
+  ride?: { prop: string; seat: string };
 }
 
 /** How far in front of a seat the feet go. This matches the sitting clips. */
@@ -50,10 +53,27 @@ export function seatsOf(attach: LayoutItem["attach"]): (readonly [number, number
     .map(([, point]) => point);
 }
 
+/** The seats in a vehicle, starting with the driver's. Their names leave out "seat_". */
+export function ridesIn(attach: LayoutItem["attach"]): string[] {
+  return ["driver", "passenger", "back_right", "back_left"].filter(
+    (name) => attach[`seat_${name}`],
+  );
+}
+
+/** Where other road pieces can join this one, relative to its middle. */
+export function roadEnds(attach: LayoutItem["attach"]): Position[] {
+  return Object.entries(attach)
+    .filter(([name]) => /^road_\d$/.test(name))
+    .map(([, [x, , z]]) => ({ x, z }));
+}
+
 interface Surroundings {
   seed: number;
   environment: World["environment"];
   areas: { people: Area; props: Area };
+  street: Street;
+  /** Whether scenery has to stay inside the area for objects, because of hills around it. */
+  fenced: boolean;
   report(severity: Issue["severity"], path: Issue["path"], message: string): void;
 }
 
@@ -83,6 +103,8 @@ const SCATTER: Record<
     right: { minX: 5, maxX: 14, minZ: -9, maxZ: -1 },
   },
 };
+
+const BEHIND_STREET = STREET.z - STREET.halfWidth - STREET.pavement - 1;
 
 /** Places everything. The same script and seed always give the same result. */
 export function solveLayout(
@@ -135,7 +157,8 @@ class LayoutSolver {
   private yaw(item: LayoutItem): number {
     const { facing, place } = item;
     const self = this.position(item);
-    if (self.seat) return self.yaw; // the seat decides
+    // Seats, lanes and road ends decide for themselves.
+    if (self.seat || self.ride || /^(on_street|connected_to)$/.test(place.type)) return self.yaw;
     const set = (yaw: number) => (self.yaw = yaw);
     if (typeof facing === "number") return set((facing * Math.PI) / 180);
     const target = facing ?? (place.type === "around" ? place.target : undefined);
@@ -178,6 +201,19 @@ class LayoutSolver {
         return this.inside(item, place.target);
       case "seated_on":
         return this.onSeat(item, place.target);
+      case "on_street": {
+        if (this.surroundings.street === "none") {
+          this.error([...path, "type"], 'Add a "street" to "world" first.');
+        }
+        // Traffic keeps to the left, so each lane only goes one way.
+        const far = place.lane === "far";
+        const z = STREET.z + (far ? -STREET.lane : STREET.lane);
+        return { x: place.x, z, yaw: far ? Math.PI / 2 : -Math.PI / 2 };
+      }
+      case "connected_to":
+        return this.connected(item, place.target, place.side);
+      case "in_vehicle":
+        return this.inVehicle(item, place.target, place.seat);
       case "held_by": {
         // The compiler checks this, and puts it in the character's hands.
         const target = this.find(place.target, [...path, "target"]);
@@ -314,6 +350,85 @@ class LayoutSolver {
     };
   }
 
+  /** Turns and moves a road piece so that one of its ends meets one of another piece's. */
+  private connected(
+    item: LayoutItem,
+    targetId: string,
+    side: "left" | "right" | "front" | "back" | undefined,
+  ): Partial<Placed> & Position {
+    const target = this.find(targetId, [...item.path, "target"]);
+    if (!target) return { x: 0, z: 0 };
+    const [mine] = roadEnds(item.attach);
+    const ends = roadEnds(target.attach);
+    if (!mine || ends.length === 0) {
+      this.error(
+        [...item.path, "type"],
+        "Only road pieces can be connected, such as road_straight and road_intersection.",
+      );
+      return { x: 0, z: 0 };
+    }
+    const center = { ...this.position(target), yaw: this.yaw(target) };
+    const choices = ends
+      .map((end, index) => {
+        const { x, z } = toWorld(center, end);
+        return { x, z, name: `${targetId} road ${index}`, out: [x - center.x, z - center.z] };
+      })
+      .filter(({ name }) => !this.used.has(name));
+    const want = { left: [-1, 0], right: [1, 0], back: [0, -1], front: [0, 1] };
+    const score = ({ out: [x, z] }: { out: number[] }) => {
+      const length = Math.hypot(x!, z!);
+      return side ? (x! * want[side][0]! + z! * want[side][1]!) / length : 0;
+    };
+    const best = choices.sort((a, b) => score(b) - score(a))[0];
+    if (!best || (side && score(best) < 0.5)) {
+      const where = side ? ` on its ${side} side` : "";
+      this.error([...item.path, "target"], `"${targetId}" has no free end to join${where}.`);
+      return { x: center.x, z: center.z };
+    }
+    this.used.set(best.name, 1);
+    this.used.set(`${item.id} road 0`, 1);
+    // The two ends have to point straight at each other.
+    const facing = Math.atan2(-best.out[0]!, -best.out[1]!);
+    const yaw = facing - Math.atan2(mine.x, mine.z);
+    const offset = toWorld({ x: 0, z: 0, yaw }, mine);
+    return { x: best.x - offset.x, z: best.z - offset.z, yaw };
+  }
+
+  private inVehicle(
+    item: LayoutItem,
+    targetId: string,
+    wanted: string | undefined,
+  ): Partial<Placed> & Position {
+    const target = this.find(targetId, [...item.path, "target"]);
+    if (!target) return { x: 0, z: 0 };
+    const seats = ridesIn(target.attach);
+    if (item.kind !== "actor" || seats.length === 0) {
+      this.error(
+        [...item.path, "target"],
+        item.kind === "actor" ? `"${targetId}" isn't a vehicle.` : "Only characters can ride.",
+      );
+      return { x: 0, z: 0 };
+    }
+    if (wanted !== undefined && !seats.includes(wanted)) {
+      this.error([...item.path, "seat"], `"${targetId}" has these seats: ${seats.join(", ")}.`);
+      return { x: 0, z: 0 };
+    }
+    const free = (name: string) => !this.used.has(`${targetId} ${name}`);
+    // Anyone who wants a certain seat gets it, whatever order they're listed in.
+    const asked = this.all.flatMap(({ place }) =>
+      place.type === "in_vehicle" && place.target === targetId && place.seat ? [place.seat] : [],
+    );
+    const seat = wanted ?? seats.find((name) => free(name) && !asked.includes(name));
+    if (seat === undefined || !free(seat)) {
+      const reason = seat === undefined ? `"${targetId}" is full.` : `That seat is taken.`;
+      this.error([...item.path, seat === undefined ? "target" : "seat"], reason);
+      return { x: 0, z: 0 };
+    }
+    this.used.set(`${targetId} ${seat}`, 1);
+    const center = { ...this.position(target), yaw: this.yaw(target) };
+    return { x: center.x, z: center.z, yaw: center.yaw, ride: { prop: targetId, seat } };
+  }
+
   private inside(item: LayoutItem, targetId: string): Position {
     const target = this.find(targetId, [...item.path, "target"]);
     if (!target) return { x: 0, z: 0 };
@@ -357,13 +472,27 @@ class LayoutSolver {
     const areas = SCATTER[this.surroundings.environment];
     const rand = this.random(item);
     const choices = area === "all" ? [areas.background, areas.left, areas.right] : [areas[area]];
-    const { minX, maxX, minZ: farthest, maxZ } = choices[item.copy % choices.length]!;
+    const { street } = this.surroundings;
+    const chosen = choices[item.copy % choices.length]!;
+    // A street goes through the usual places, so things go behind its far pavement instead.
+    const { fenced, areas: limits } = this.surroundings;
+    const places: Area = fenced
+      ? {
+          minX: Math.max(chosen.minX, limits.props.minX + 0.8),
+          maxX: Math.min(chosen.maxX, limits.props.maxX - 0.8),
+          minZ: limits.props.minZ + 0.5,
+          maxZ: Math.max(chosen.maxZ, -5.5),
+        }
+      : street === "none"
+        ? chosen
+        : { ...chosen, minZ: -27, maxZ: BEHIND_STREET };
+    const { minX, maxX, minZ: farthest, maxZ } = places;
     // Some places are less deep. A beach stops at the sea, for example.
     const minZ = Math.max(farthest, this.surroundings.areas.props.minZ);
     const options = Array.from({ length: 60 }, () => ({
       x: minX + rand() * (maxX - minX),
       z: minZ + rand() * (maxZ - minZ),
-    }));
+    })).filter((place) => !isOnStreet(street, place, 2.2));
     return this.findRoom(item, options, false);
   }
 
@@ -397,7 +526,7 @@ class LayoutSolver {
       const other = this.items.get(id)!;
       // Spots don't take up space. Neither do flat things, such as roads and flowers.
       if (other.kind === "spot" || !other.obstacle || placed.y > 0) continue;
-      if (other.place.type === "held_by" || other.place.type === "seated_on") continue;
+      if (/^(held_by|seated_on|in_vehicle)$/.test(other.place.type)) continue;
       const taken: Footprint = { ...placed, bounds: other.bounds };
       const people = item.kind !== "prop" && other.kind === "actor";
       if (item.obstacle ? overlap(shape, taken, people ? 0.15 : 0.1) : covers(taken, shape)) {

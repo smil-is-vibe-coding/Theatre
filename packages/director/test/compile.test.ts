@@ -180,7 +180,11 @@ describe("movement", () => {
         const current = sampleTimeline(timeline!, t);
         current.actors.forEach((state, i) => {
           const before = previous.actors[i]!;
-          expect(Math.hypot(state.x - before.x, state.z - before.z)).toBeLessThan(0.07);
+          const track = timeline!.actors.find(({ id }) => id === state.id);
+          const riding = track?.rides.some(({ start, end }) => t >= start && t <= end + 0.1);
+          // Up to 9 m/s in a vehicle, and a little more than running speed on foot.
+          const limit = riding ? 0.3 : 0.11;
+          expect(Math.hypot(state.x - before.x, state.z - before.z)).toBeLessThan(limit);
           expect(state.clips.reduce((sum, clip) => sum + clip.weight, 0)).toBeCloseTo(1);
         });
         previous = current;
@@ -292,6 +296,10 @@ describe("objects and worlds", () => {
       sky: "night",
       backdrop: "none",
       weather: "none",
+      street: "none",
+      traffic: "none",
+      crowd: "none",
+      biome: "none",
     };
     expect(compile(scene([], { world })).world).toEqual(world);
     expect(messages(scene([], { world: { sky: "night" } }))[0]).toMatch(/stage has no sky/);

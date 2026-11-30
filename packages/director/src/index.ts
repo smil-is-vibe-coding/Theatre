@@ -10,7 +10,33 @@ export {
   WEATHER,
   type Compiled,
 } from "./compile";
-export { BACKDROPS, PLACES, ROOM, ROOM_NAMES, ROOMS, type PlaceChoice } from "./places";
+export {
+  BACKDROPS,
+  isOnStreet,
+  PLACES,
+  STREET,
+  streetPosts,
+  streetSpots,
+  ROOM,
+  ROOM_NAMES,
+  ROOMS,
+  type PlaceChoice,
+} from "./places";
+export {
+  BIOMES,
+  BLOCKS,
+  changesAt,
+  CHUNK,
+  EXTENT,
+  isClear,
+  Landscape,
+  meshBlocks,
+  STRUCTURES,
+  type Biome,
+  type BlockChange,
+  type Cell,
+  type Quad,
+} from "./voxels";
 export { MOTION_STEP, type Rotation } from "./physics";
 export { gestureNames, SUPPORTED as SUPPORTED_ACTIONS } from "./schedule";
 export {
@@ -35,6 +61,7 @@ export {
   tipAt,
   weightAt,
   type Backdrop,
+  type Street,
   type EffectPlan,
   type Weather,
   type Room,

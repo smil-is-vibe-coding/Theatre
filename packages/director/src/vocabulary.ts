@@ -1,8 +1,10 @@
 import { CATALOG, HUMANOID_CLIPS, resolveModel } from "@theatre/assets";
 import { COLORS, FACES, MAX_DURATION, PACKS, SFX, TOUCH_POINTS, VOICES } from "@theatre/schema";
 import { AREAS, GROUNDS, SKIES, WEATHER } from "./compile";
-import { BACKDROPS, ROOM_NAMES, ROOMS } from "./places";
+import { ridesIn } from "./layout";
+import { BACKDROPS, ROOM_NAMES, ROOMS, streetSpots } from "./places";
 import { gestureNames, SUPPORTED } from "./schedule";
+import { BIOMES, BLOCKS, STRUCTURES, STRUCTURE_SIZES } from "./voxels";
 
 /**
  * Describes everything a script can use so far, as compact text for a language model. It is
@@ -16,15 +18,18 @@ export function describeVocabulary(): string {
 
   const groups = new Map<string, string[]>();
   for (const { id, category, packs, attach } of CATALOG.values()) {
-    const { bounds, parts, loose } = resolveModel(id, undefined)!;
+    const { bounds, parts, loose, turning } = resolveModel(id, undefined)!;
     const { min, max } = bounds;
     const [w, h, d] = [0, 1, 2].map((i) => Number((max[i]! - min[i]!).toFixed(1)));
     const where = packs === "all" ? "" : ` only:${packs.join("+")}`;
     const seats = Object.keys(attach).filter((name) => name.startsWith("seat")).length;
     const spots = Object.keys(attach).filter((name) => !/^(seat|grip)/.test(name));
+    const rides = ridesIn(attach);
     const extra =
       (seats > 0 && category !== "vehicle" ? ` seats:${seats}` : "") +
       (spots.includes("keyboard") ? " keyboard" : "") +
+      (rides.length > 0 ? ` rides:${rides.length}` : "") +
+      (turning !== undefined ? " drives" : "") +
       (loose ? " loose" : "") +
       (parts.some(({ hinge }) => hinge) ? " opens" : "") +
       (category === "building" ? ` spots:${spots.join("+")}` : "");
@@ -51,6 +56,14 @@ export function describeVocabulary(): string {
     `Grounds: ${GROUNDS.join(", ")}`,
     `Skies: ${SKIES.join(", ")}`,
     `Weather (outdoors only): ${WEATHER.join(", ")}`,
+    `Biomes for worlds made of blocks: ${BIOMES.join(", ")}`,
+    `Blocks: ${Object.keys(BLOCKS).join(", ")}`,
+    `Buildings for "build", with their usual width, height and depth: ${STRUCTURES.map(
+      (name) => `${name} ${STRUCTURE_SIZES[name].join("x")}`,
+    ).join(", ")}`,
+    `Streets: straight (${Object.keys(streetSpots("straight")).join(", ")}) or crossroads ` +
+      `(also ${Object.keys(streetSpots("crossroads")).slice(4).join(", ")}). The names in ` +
+      `brackets are spots that each one adds.`,
     `Backdrops (outdoors only): ${BACKDROPS.join(", ")}`,
     "Rooms (indoors only), and what each one already has along its back wall:",
     ...ROOM_NAMES.map((name) => `- ${name}: ${ROOMS[name].has}`),

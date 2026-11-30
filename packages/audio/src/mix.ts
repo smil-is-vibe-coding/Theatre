@@ -12,6 +12,7 @@ import {
   synthesizeAmbience,
   synthesizeFire,
   synthesizeRain,
+  synthesizeTraffic,
 } from "./synth";
 
 export interface Mix {
@@ -44,6 +45,10 @@ const LEVELS: Record<SoundName, number> = {
   bounce: 0.5,
   boom: 0.95,
   door_creak: 0.2,
+  engine: 0.2,
+  car_horn: 0.3,
+  block_place: 0.42,
+  block_break: 0.45,
 };
 const AMBIENCE_LEVEL = 0.16;
 /** Raises everything to a comfortable level. The limiter catches any peaks. */
@@ -51,6 +56,8 @@ const MASTER_LEVEL = 1.6;
 /** Compressing to AAC can make peaks a little louder, so this leaves room for that. */
 const CEILING = 0.89;
 const AMBIENCE_LOOP = 12;
+const TRAFFIC_LEVEL = 0.13;
+const TRAFFIC_LOOP = 13;
 const RAIN_LEVEL = 0.15;
 const RAIN_LOOP = 7;
 const FIRE_LEVEL = 0.2;
@@ -135,6 +142,17 @@ export function mixTimeline(timeline: Timeline, voices: Voices = new Map()): Mix
     const gain = AMBIENCE_LEVEL * audio.ambience;
     // Each ear starts at a different point, so the background surrounds the listener.
     const offset = Math.round(loop.length * 0.37);
+    for (let i = 0; i < length; i++) {
+      left[i]! += loop[i % loop.length]! * gain;
+      right[i]! += loop[(i + offset) % loop.length]! * gain;
+    }
+  }
+
+  const { traffic = "none" } = world.environment === "outdoor" ? world : {};
+  if (traffic !== "none" && audio.ambience > 0) {
+    const loop = cached("traffic", () => synthesizeTraffic(TRAFFIC_LOOP, hash("traffic")));
+    const gain = TRAFFIC_LEVEL * audio.ambience * (traffic === "busy" ? 1 : 0.6);
+    const offset = Math.round(loop.length * 0.43);
     for (let i = 0; i < length; i++) {
       left[i]! += loop[i % loop.length]! * gain;
       right[i]! += loop[(i + offset) % loop.length]! * gain;

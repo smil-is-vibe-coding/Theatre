@@ -1,9 +1,11 @@
 package compiler
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func newCompiler(t *testing.T) *Compiler {
@@ -192,5 +194,46 @@ func TestCampfiresMustBeAskedFor(t *testing.T) {
 		if strings.Contains(strings.Join(report.Warnings, "\n"), "mention a campfire") {
 			t.Errorf("a fire was rejected for %+v", brief)
 		}
+	}
+}
+
+// The AI's scenes are checked several times each, and slow checks are stopped. This is more
+// complicated than most real scenes, and should take much less time than it's allowed.
+func TestComplicatedScenesAreFastEnough(t *testing.T) {
+	c := newCompiler(t)
+	var shots []string
+	for i, target := range []string{"street_left", "junction", "cross_back", "street_right", "street_left"} {
+		shots = append(shots, fmt.Sprintf(`{"id":"s%d","camera":{"type":"auto"},"actions":[
+			{"actor":"a","do":"drive_to","target":%q},
+			{"actor":"a","do":"say","t":0.5,"parallel":true,"text":"Hold on tight, because I know a shortcut through here."},
+			{"actor":"b","do":"say","text":"You said exactly the same thing an hour ago, remember?"},
+			{"actor":"c","do":"say","text":"I can see them from here, and they are still lost."},
+			{"actor":"d","do":"play","clip":"laugh"}]}`, i, target))
+	}
+	script := `{"version":1,"meta":{"title":"Test","resolution":[1080,1920]},
+		"world":{"environment":"outdoor","ground":"stone","backdrop":"city",
+			"street":"crossroads","traffic":"busy","crowd":"busy"},
+		"entities":[
+			{"id":"car","archetype":"car_taxi","place":{"type":"on_street","x":16}},
+			{"id":"a","archetype":"character","place":{"type":"in_vehicle","target":"car"}},
+			{"id":"b","archetype":"character","place":{"type":"in_vehicle","target":"car"}},
+			{"id":"c","archetype":"character","place":{"type":"at","x":-2,"z":1}},
+			{"id":"d","archetype":"character","place":{"type":"at","x":-3.4,"z":1}},
+			{"id":"bench","archetype":"bench","place":{"type":"at","x":-5.5,"z":0.5}},
+			{"id":"tree","archetype":"tree_oak","place":{"type":"scatter","area":"all","count":10}}],
+		"shots":[` + strings.Join(shots, ",") + `]}`
+
+	started := time.Now()
+	report, err := c.Check(script, Brief{Duration: 70, IsNew: true})
+	took := time.Since(started)
+	if err != nil {
+		t.Fatalf("after %s: %v", took, err)
+	}
+	if !report.OK {
+		t.Errorf("it should work: %v", report.Errors)
+	}
+	t.Logf("a %.0f second scene took %s to check", report.Duration, took.Round(time.Millisecond))
+	if took > checkTimeout*9/10 {
+		t.Errorf("it took %s, which is too close to the limit of %s", took, checkTimeout)
 	}
 }

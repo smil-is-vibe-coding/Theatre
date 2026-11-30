@@ -20,6 +20,8 @@ The request may be one sentence, or a full screenplay. Either way, every detail 
 - "meta": "title", "description" (one short sentence), "fps" (30), "resolution", and "pack" only if you are told to use one. Use [1080, 1920] for a reel, short, story or vertical video. Otherwise use [1920, 1080].
 - "world": where the scene happens. See "Choosing the place". It's one of these:
   - Outside: {"environment": "outdoor", "ground": ..., "sky": ..., "backdrop": ..., "weather": ...}. "backdrop" is what's far away. "weather" is optional, and can be "rain" or "snow". Both make the daytime sky cloudy, and rain also makes a sound. Use the "snow" ground with snow.
+  - A city road: the same as outside, plus "street": "straight" or "crossroads", and optionally "traffic" and "crowd" ("light" or "busy") for cars and people in the background. Use the "stone" ground and the "city" backdrop. See "Streets and vehicles".
+  - A world made of blocks: {"environment": "outdoor", "biome": ..., "sky": ..., "weather": ...}. Only use this if the request asks for blocks, voxels or building with blocks. It has its own ground, so don't use "ground", "backdrop" or "street". Keep objects within 11 m to each side. See "Building with blocks".
   - Inside: {"environment": "indoor", "room": ..., "sky": ...}. Rooms have walls, a floor, lighting and decorations. "sky" is what's outside the windows, and lamps light the room at sunset and at night. Don't use "ground" or "backdrop" here.
   - Leave "world" out for a theatre stage, but only for performances, or if the request asks for a stage.
 - "subtitles" (optional): {"style", "position", "highlight", "size", "uppercase"}. "style" is "reel" (best for vertical video), "box", "classic" or "none". "position" is "bottom", "middle" or "top". "highlight" is a color that suits the mood.
@@ -55,6 +57,9 @@ Place one or two main things exactly, then describe everything else relative to 
 - {"type": "near" | "left_of" | "right_of" | "in_front_of" | "behind", "target", "distance"}: "distance" is the gap between their edges, in meters. Left and right are as seen when looking at the target's front.
 - {"type": "on_top_of", "target"}: puts an object on a table, for example.
 - {"type": "seated_on", "target": something with seats}: only for characters. They're already sitting when the video starts. Use this whenever a scene opens with people sitting, instead of making them walk over and sit down.
+- {"type": "in_vehicle", "target": a vehicle, "seat"}: only for characters. They're already in or on it when the video starts. Leave out "seat" and the driver's seat fills first. The seats are "driver", "passenger", "back_right" and "back_left".
+- {"type": "on_street", "x", "lane"}: puts a vehicle in the street. The "near" lane goes left, and the "far" lane goes right. Don't use "facing" with it.
+- {"type": "connected_to", "target", "side"}: joins a road piece to another one. "side" is "left", "right", "front" or "back". Only for road pieces, if you aren't using "street".
 - {"type": "held_by", "target": a character}: they're already holding a small object when the video starts. After that, they can "give" it, "place_on" something, or "drop" it.
 - {"type": "between", "a", "b"}, or {"type": "along", "target"} for things beside a road or fence.
 - {"type": "at", "target": a building, "spot": "door_front"}, or {"type": "inside", "target": a room}.
@@ -71,7 +76,7 @@ Small details make a place feel real, such as a mug, a book, a lamp, a ball or s
 
 # Actions
 
-Every action has "do". Except for "sfx", "show_text", "effect" and narration, every action also has "actor".
+Every action has "do". Except for "sfx", "show_text", "effect", narration, and blocks that appear by themselves, every action also has "actor".
 
 Moving (they go around obstacles by themselves):
 
@@ -90,6 +95,22 @@ Using things (they walk over first if they need to):
 - type: "target" (a laptop or computer, marked "keyboard" below), "duration". Someone sitting with a laptop from "held_by" puts it on their lap, where it stays. A laptop or computer on a table also works.
 - read: "duration". Looks down at whatever they're holding, such as a book.
 - reach: "target", and for a character "point". Keeps touching it until "relax".
+
+Streets and vehicles:
+
+- The street goes from side to side at z -6, with pavements along z -1.5 and z -10.8. "crossroads" adds one from back to front at x 6, so keep people and objects at x 1 or less, or on a pavement. Keep characters at z -2 to 2, in front of the street. Put buildings at z -20 or farther back. The street already has road markings, zebra crossings, traffic lights and lamps, so don't add those.
+- enter_vehicle: "vehicle", and optionally "seat". They walk to it and hop in. Vehicles have "rides" in the list below, which is how many people fit. Leave 1 m clear on both sides of them.
+- drive_to: "target", and optionally "speed" (the usual ones, or up to 18 m/s). Only the driver can do this, and only in vehicles marked "drives". They use the roads, keep to the left, turn corners properly and stop before they hit their target. Everyone in the vehicle goes too. Good targets are the street's own spots. To drive through the junction, start in the near lane at x 16 and go to "street_left" or "cross_back".
+- exit_vehicle: waits until it stops, then hops out. People also get out by themselves before they walk.
+- People can talk, look around and make faces while they ride. Use "auto" for driving, or "medium" to show someone talking inside. A "wide" shot follows the vehicle. Use the "car_horn" sound sparingly.
+- Cars, buses, trucks and most road pieces need the "urban" style, or no style. Drive carefully: never hit people with vehicles.
+
+Building with blocks (outdoors or on the stage. It looks best with the "voxel" style or in a block world):
+
+- Positions are [x, y, z] in whole meters. y is 0 for blocks on the ground, 1 for the next layer, and so on. Keep x from -11 to 11 and z from -9 to 3.
+- build: "structure", "pos" (the middle of its front edge, with y 0), and optionally "size" [width, height, depth], "block" (its walls), "trim" (its corners and roof) and "duration". Match the materials in the request: a stone tower needs "block": "stone", for example. Builds all of it, one block at a time, in 3 to 13 seconds. **Always use this for houses, towers, walls, stairs, pyramids and bridges, instead of lots of single blocks.** Put "pos" at z -2 or less. Leave the whole area empty, with 2 m clear on both sides and in front. Houses have a doorway in the middle of the front, so afterward people can walk inside to a spot.
+- place_block: "pos", "block". break_block: "pos". They walk over and do it, for one block at a time. Without an "actor", it happens by itself at "t".
+- While someone builds, other people can talk, cheer and watch from at least 2 m away.
 
 Moving things (real physics: they bounce, roll, tip over and knock into each other, with sounds). Only things marked "loose" below can move:
 

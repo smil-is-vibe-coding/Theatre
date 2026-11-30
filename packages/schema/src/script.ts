@@ -45,6 +45,14 @@ export const WorldSchema = z.strictObject({
   ground: z.enum(["grass", "dirt", "sand", "snow", "stone", "road_asphalt", "water"]).optional(),
   /** What can be seen far away, outdoors. */
   backdrop: z.enum(["none", "hills", "mountains", "forest", "city", "sea"]).optional(),
+  /** Makes the whole landscape out of blocks, outdoors. */
+  biome: z.enum(["none", "plains", "forest", "desert", "snow", "ocean"]).optional(),
+  /** A road across the set, outdoors. Crossroads have a second one. */
+  street: z.enum(["none", "straight", "crossroads"]).optional(),
+  /** Cars that drive past in the background, if there's a street. */
+  traffic: z.enum(["none", "light", "busy"]).optional(),
+  /** People who walk past in the background, if there's a street. */
+  crowd: z.enum(["none", "light", "busy"]).optional(),
   /** Which room it is, indoors. */
   room: z
     .enum(["cafe", "classroom", "office", "living_room", "bedroom", "kitchen", "library"])
@@ -139,8 +147,22 @@ const PLACEMENTS = [
   z.strictObject({ type: z.literal("inside"), target: id }),
   /** A character is already sitting here when the video starts. */
   z.strictObject({ type: z.literal("seated_on"), target: id }),
+  /** A character is already in a vehicle. Without a seat, the driver's seat fills up first. */
+  z.strictObject({ type: z.literal("in_vehicle"), target: id, seat: z.string().optional() }),
   /** A character has this from the start. */
   z.strictObject({ type: z.literal("held_by"), target: id }),
+  /** A vehicle in a lane of the street, facing the way that traffic goes. */
+  z.strictObject({
+    type: z.literal("on_street"),
+    x: z.number(),
+    lane: z.enum(["near", "far"]).default("near"),
+  }),
+  /** A road piece that joins another one. `side` is as the audience sees it. */
+  z.strictObject({
+    type: z.literal("connected_to"),
+    target: id,
+    side: z.enum(["left", "right", "front", "back"]).optional(),
+  }),
   z.strictObject({ type: z.literal("between"), a: id, b: id }),
   z.strictObject({
     type: z.literal("around"),
@@ -168,6 +190,9 @@ export const PLACEMENT_TYPES = [
   "on_top_of",
   "inside",
   "seated_on",
+  "in_vehicle",
+  "on_street",
+  "connected_to",
   "held_by",
   "between",
   "around",
@@ -358,6 +383,10 @@ export const SFX = [
   "bounce",
   "boom",
   "door_creak",
+  "engine",
+  "car_horn",
+  "block_place",
+  "block_break",
 ] as const;
 
 const ACTIONS = [
@@ -424,14 +453,26 @@ const ACTIONS = [
   act("close", { target: id }),
   act("enter_vehicle", { vehicle: id, seat: z.string().optional() }),
   act("exit_vehicle", { vehicle: id.optional(), seat: z.string().optional() }),
-  act("drive_to", { target: id, speed: speed.optional(), route: z.string().optional() }),
+  act("drive_to", { target: id, speed: speed.optional() }),
   act("interact", { target: id, clip: z.string().optional() }),
   act("fight", { target: id, style: z.string().optional() }),
   /** `duration` is how long they stay on the ground. */
   act("knock_down", { duration: moveTime }),
   act("wait", { duration: seconds }),
+  // Without an actor, these happen by themselves.
   event("place_block", { pos: gridPosition, block: z.string() }),
   event("break_block", { pos: gridPosition }),
+  act("build", {
+    structure: z.enum(["house", "tower", "wall", "stairs", "pyramid", "bridge"]),
+    /** The middle of its front edge, at the bottom. */
+    pos: gridPosition,
+    /** How wide, tall and deep it is, in blocks. A roof is extra. */
+    size: z.tuple([z.int().positive(), z.int().positive(), z.int().positive()]).optional(),
+    block: z.string().optional(),
+    /** For corners, edges and roofs. */
+    trim: z.string().optional(),
+    duration: moveTime,
+  }),
   event("spawn", { entity: id, effect: z.string().optional() }),
   event("despawn", { entity: id, effect: z.string().optional() }),
   event("sfx", { sound: z.enum(SFX), volume: z.number().min(0).max(1).optional() }),
