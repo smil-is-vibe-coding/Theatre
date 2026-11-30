@@ -67,3 +67,30 @@ export function fromAxes(x: Vec3, y: Vec3, z: Vec3): Quat {
   const s = 2 * Math.sqrt(1 + z[2] - x[0] - y[1]);
   return [(z[0] + x[2]) / s, (z[1] + y[2]) / s, s / 4, (x[1] - y[0]) / s];
 }
+
+export const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+export const mix = (a: Vec3, b: Vec3, t: number): Vec3 => [
+  lerp(a[0], b[0], t),
+  lerp(a[1], b[1], t),
+  lerp(a[2], b[2], t),
+];
+export const clamp = (v: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, v));
+/** The opposite rotation. */
+export const inverse = ([x, y, z, w]: Quat): Quat => [-x, -y, -z, w];
+
+/** Blends two rotations along the shorter way between them. */
+export function slerp(a: Quat, b: Quat, t: number): Quat {
+  const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  const sign = d < 0 ? -1 : 1;
+  const angle = Math.acos(clamp01(Math.abs(d)));
+  if (angle < 1e-5) return t < 0.5 ? a : b;
+  const wa = Math.sin((1 - t) * angle) / Math.sin(angle);
+  const wb = (sign * Math.sin(t * angle)) / Math.sin(angle);
+  return [
+    a[0] * wa + b[0] * wb,
+    a[1] * wa + b[1] * wb,
+    a[2] * wa + b[2] * wb,
+    a[3] * wa + b[3] * wb,
+  ];
+}

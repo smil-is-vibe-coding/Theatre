@@ -1,12 +1,21 @@
-import { FrameClock, type Ground, type Timeline } from "@theatre/director";
+import {
+  FrameClock,
+  positionAt,
+  sampleTimeline,
+  type Ground,
+  type Timeline,
+} from "@theatre/director";
 import { soundEvents, type SoundName } from "./events";
-import { SAMPLE_RATE, synthesize, synthesizeAmbience } from "./synth";
+import { SAMPLE_RATE, synthesize, synthesizeAmbience, synthesizeFire } from "./synth";
 
 export interface Mix {
   sampleRate: number;
   left: Float32Array<ArrayBuffer>;
   right: Float32Array<ArrayBuffer>;
 }
+
+/** The samples for each recorded line, by the line's key. */
+export type Voices = ReadonlyMap<string, Float32Array>;
 
 /** How loud each sound is at full volume, next to the others. */
 const LEVELS: Record<SoundName, number> = {
@@ -23,11 +32,25 @@ const LEVELS: Record<SoundName, number> = {
   magic: 0.35,
   thud: 0.7,
   door_knock: 0.5,
+  sip: 0.22,
+  keyboard: 0.2,
+  page_turn: 0.22,
 };
 const AMBIENCE_LEVEL = 0.16;
 /** Raises everything to a comfortable level. The limiter catches any peaks. */
 const MASTER_LEVEL = 1.6;
+/** Compressing to AAC can make peaks a little louder, so this leaves room for that. */
+const CEILING = 0.89;
 const AMBIENCE_LOOP = 12;
+const FIRE_LEVEL = 0.2;
+/** Not a multiple of the other loop, so that they don't repeat together. */
+const FIRE_LOOP = 11;
+
+const SPEECH_LEVEL = 1;
+/** Everything else drops to this while someone speaks, so that they're easy to hear. */
+const DUCKED = 0.45;
+/** How long the change takes, in seconds. */
+const DUCK_TIME = 0.25;
 
 /** Each sound has several versions, so repeated footsteps don't sound mechanical. */
 const VARIATIONS = 6;
@@ -60,7 +83,7 @@ function version(sound: SoundName, index: number, ground: Ground): Float32Array 
  * Makes the soundtrack for a video. It is exactly as long as the picture, and depends only on
  * the timeline, so the studio and the renderer always get the same one.
  */
-export function mixTimeline(timeline: Timeline): Mix {
+export function mixTimeline(timeline: Timeline, voices: Voices = new Map()): Mix {
   const { frameCount, fps } = new FrameClock(timeline.fps, timeline.duration);
   const length = Math.round((frameCount / fps) * SAMPLE_RATE);
   const left = new Float32Array(length);
@@ -107,8 +130,71 @@ export function mixTimeline(timeline: Timeline): Mix {
     }
   }
 
+  const fire = Math.max(0, ...timeline.props.map(({ life }) => life.flame?.size ?? 0));
+  if (fire > 0.3 && audio.ambience > 0) {
+    const loop = cached("fire", () => synthesizeFire(FIRE_LOOP, hash("fire")));
+    const gain = FIRE_LEVEL * fire * audio.ambience;
+    for (let i = 0; i < length; i++) {
+      left[i]! += loop[i % loop.length]! * gain;
+      right[i]! += loop[(i + 900) % loop.length]! * gain * 0.94;
+    }
+  }
+
+  if (audio.speech > 0) addSpeech(timeline, voices, left, right);
+
   for (const channel of [left, right]) finish(channel);
   return { sampleRate: SAMPLE_RATE, left, right };
+}
+
+/** Adds the lines that have been recorded, and turns down everything else under them. */
+function addSpeech(
+  timeline: Timeline,
+  voices: Voices,
+  left: Float32Array,
+  right: Float32Array,
+): void {
+  const lines = timeline.speech.flatMap((line) => {
+    const samples = voices.get(line.key);
+    return samples ? [{ ...line, samples }] : [];
+  });
+  if (lines.length === 0) return;
+
+  const duck = new Float32Array(left.length).fill(1);
+  const ramp = DUCK_TIME * SAMPLE_RATE;
+  for (const { start, end } of lines) {
+    const first = start * SAMPLE_RATE;
+    const last = end * SAMPLE_RATE;
+    const to = Math.min(duck.length, Math.ceil(last + ramp));
+    for (let i = Math.max(0, Math.floor(first - ramp)); i < to; i++) {
+      const away = Math.max(0, first - i, i - last) / ramp;
+      duck[i] = Math.min(duck[i]!, DUCKED + (1 - DUCKED) * Math.min(1, away));
+    }
+  }
+  for (let i = 0; i < left.length; i++) {
+    left[i]! *= duck[i]!;
+    right[i]! *= duck[i]!;
+  }
+
+  for (const { start, end, samples, actor: id } of lines) {
+    const actor = timeline.actors.find((track) => track.id === id);
+    const camera = sampleTimeline(timeline, start).camera.position[0];
+    // Voices stay close to the middle, where they're easiest to understand.
+    const offset = actor ? (positionAt(actor, start).x - camera) / 12 : 0;
+    const angle = ((Math.max(-0.3, Math.min(0.3, offset)) + 1) * Math.PI) / 4;
+    const gain = SPEECH_LEVEL * timeline.audio.speech * Math.SQRT2;
+    const from = Math.round(start * SAMPLE_RATE);
+    const count = Math.min(
+      samples.length,
+      left.length - from,
+      Math.round((end - start) * SAMPLE_RATE),
+    );
+    for (let i = 0; i < count; i++) {
+      // Fades out quickly if the shot cuts it off.
+      const value = samples[i]! * gain * Math.min(1, (count - i) / 400);
+      left[from + i]! += value * Math.cos(angle);
+      right[from + i]! += value * Math.sin(angle);
+    }
+  }
 }
 
 /** Adds the sound of a small hall (a Schroeder reverb). */
@@ -156,7 +242,7 @@ function finish(channel: Float32Array): void {
       size <= knee
         ? value
         : Math.sign(value) * (knee + (1 - knee) * Math.tanh((size - knee) / (1 - knee)));
-    channel[i] = limited * Math.min(1, i / fade, (channel.length - 1 - i) / fade);
+    channel[i] = CEILING * limited * Math.min(1, i / fade, (channel.length - 1 - i) / fade);
   }
 }
 

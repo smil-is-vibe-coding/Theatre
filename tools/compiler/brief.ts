@@ -1,0 +1,126 @@
+import { compileText, type Timeline } from "@theatre/director";
+
+/** What the user asked for, apart from the story itself. Everything is optional. */
+export interface Brief {
+  /** The visual style, where "" is the default one. */
+  pack?: string;
+  /** How long the video should be, in seconds. */
+  duration?: number;
+  resolution?: [number, number];
+  /** The user's request. Anything they put in quotes must be said or shown. */
+  prompt?: string;
+  /** Whether this is a new scene, rather than a change to one. */
+  isNew?: boolean;
+}
+
+/** How far the length can be from what was asked for, as a fraction of it. */
+const TOLERANCE = 0.08;
+/** Scenes that are a little short get slightly longer pauses, instead of being written again. */
+const STRETCH = 0.18;
+/** Any faster than this, and people sound rushed. */
+const FASTEST = 1.2;
+
+interface Draft {
+  audio?: { pace?: number };
+  shots: { duration?: number }[];
+}
+
+/**
+ * Brings a script closer to a length in seconds, without changing what happens in it. People
+ * talk a little faster, or each shot lasts a little longer.
+ */
+export function fit(text: string, target: number): string {
+  const { input, timeline } = compileText(text);
+  if (!timeline) return text;
+  // This is a copy. goja doesn't have structuredClone.
+  const script = JSON.parse(JSON.stringify(input)) as Draft;
+  const { duration, speech, shots, audio } = timeline;
+
+  if (duration > target * (1 + TOLERANCE / 2)) {
+    const spoken = speech.reduce((sum, { start, end }) => sum + end - start, 0);
+    const wanted = spoken / Math.max(1, spoken - (duration - target));
+    const pace = Math.round(Math.min(FASTEST, audio.pace * wanted) * 100) / 100;
+    if (spoken === 0 || pace <= audio.pace) return text;
+    script.audio = { ...script.audio, pace };
+  } else if (duration < target && duration >= target * (1 - STRETCH)) {
+    shots.forEach(({ start, end }, i) => {
+      script.shots[i]!.duration = Math.round(((end - start) * target * 100) / duration) / 100;
+    });
+  } else {
+    return text;
+  }
+  const fitted = JSON.stringify(script);
+  return compileText(fitted).timeline ? fitted : text;
+}
+
+/** Lists the ways in which a working script doesn't match what the user asked for. */
+export function compare(timeline: Timeline, brief: Brief): string[] {
+  const problems: string[] = [];
+  const { duration, resolution, prompt = "", isNew = false } = brief;
+
+  const missing = isNew ? missingQuotes(timeline, prompt) : [];
+  for (const quote of missing) {
+    problems.push(
+      `The request has this line, but the script doesn't. Add it word for word: "${quote}"`,
+    );
+  }
+
+  if (duration !== undefined) {
+    const actual = timeline.duration;
+    const { shots } = timeline;
+    const spoken = timeline.speech.reduce((sum, { start, end }) => sum + end - start, 0);
+    const about = `The video lasts ${actual.toFixed(1)}s, but it should last ${duration}s.`;
+    const words = (seconds: number) => Math.max(3, Math.round(seconds * 2.2));
+    if (actual < duration * (1 - TOLERANCE)) {
+      const short = duration - actual;
+      problems.push(
+        `${about} Add ${short.toFixed(1)}s. Add story beats, reactions, pauses and use of ` +
+          `objects. If the request doesn't give the exact dialogue, you can also add up to ` +
+          `${words(short)} spoken words.`,
+      );
+    } else if (actual > duration * (1 + TOLERANCE)) {
+      const quoted = quotes(prompt).length > 0;
+      // The user's own lines can't be cut. If they fill the time, only the rest can be shorter.
+      if (!quoted || actual > Math.max(duration, spoken + shots.length * 1.5) * 1.05) {
+        problems.push(
+          `${about} Remove ${(actual - duration).toFixed(1)}s. Make waits and silent actions ` +
+            `shorter, do them at the same time as the speech, and use fewer of them. ` +
+            (quoted
+              ? "Keep all of the dialogue from the request."
+              : `You can also remove about ${words(actual - duration)} spoken words.`),
+        );
+      }
+    }
+  }
+
+  if (resolution && String(resolution) !== String(timeline.resolution)) {
+    problems.push(`meta, resolution: This must be [${resolution.join(", ")}].`);
+  }
+  return problems;
+}
+
+/** The parts of a request in double quotes that are long enough to be dialogue. */
+export function quotes(prompt: string): string[] {
+  return [...prompt.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)]
+    .map((match) => (match[1] ?? match[2]!).trim())
+    .filter((quote) => simplify(quote).split(" ").length >= 3);
+}
+
+function missingQuotes(timeline: Timeline, prompt: string): string[] {
+  const said = [...timeline.speech]
+    .sort((a, b) => a.start - b.start)
+    .map(({ text }) => text.replace(/<[^<>]*>/g, " "));
+  const shown = timeline.titles.flatMap(({ lines }) => lines);
+  // One quote can be split between several lines, so this joins them all together.
+  const all = ` ${simplify([...said, ...shown].join(" "))} `;
+  return quotes(prompt).filter((quote) => !all.includes(` ${simplify(quote)} `));
+}
+
+/** Ignores capitals, punctuation and spacing. */
+function simplify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, " ")
+    .trim();
+}

@@ -380,6 +380,49 @@ const SOUNDS: Record<SoundName, (rand: Random, ground: Ground) => Float32Array> 
     return out;
   },
 
+  sip(rand) {
+    const out = buffer(0.7);
+    noise(out, rand, {
+      length: 0.42,
+      level: 1,
+      frequency: (t) => 1500 + 2600 * t + 250 * Math.sin(t * 160),
+      q: 2.4,
+      envelope: (t) => Math.sin((Math.PI * Math.min(t, 0.42)) / 0.42) ** 1.5,
+    });
+    thump(out, 0.5, 0.5, 260, 150, 0.018);
+    return out;
+  },
+
+  keyboard(rand) {
+    const out = buffer(1.35);
+    for (let t = 0; t < 1.1; t += 0.07 + rand() * 0.1) {
+      const level = 0.45 + rand() * 0.5;
+      noise(out, rand, {
+        start: t,
+        length: 0.03,
+        level,
+        frequency: 2300 + rand() * 1800,
+        q: 1.2,
+        envelope: decay(0.003),
+      });
+      thump(out, t, level * 0.35, 420, 300, 0.006);
+    }
+    return out;
+  },
+
+  page_turn(rand) {
+    const out = buffer(0.5);
+    noise(out, rand, {
+      length: 0.4,
+      level: 1,
+      type: "high",
+      frequency: (t) => 2600 + 1800 * Math.sin(t * 9),
+      envelope: (t) =>
+        Math.sin((Math.PI * Math.min(t, 0.4)) / 0.4) * (0.6 + 0.4 * Math.sin(t * 70)),
+    });
+    return out;
+  },
+
   thud(rand) {
     const out = buffer(1.2);
     thump(out, 0, 1, 120, 48, 0.12);
@@ -421,15 +464,45 @@ export function synthesize(sound: SoundName, seed: number, ground: Ground): Floa
 
 // --- Ambience ---------------------------------------------------------------------------------
 
+/** A crackling fire: a low, uneven rumble with random pops. It repeats without a gap. */
+export function synthesizeFire(seconds: number, seed: number): Float32Array {
+  const rand = random(seed);
+  const long = buffer(seconds + LOOP_OVERLAP);
+  noise(long, rand, {
+    length: seconds + LOOP_OVERLAP,
+    level: 0.34,
+    type: "low",
+    q: 0.6,
+    frequency: (t) => 190 + 60 * Math.sin(t * 5.1) + 40 * Math.sin(t * 11.3),
+    envelope: (t) => 0.75 + 0.15 * Math.sin(t * 3.7) + 0.1 * Math.sin(t * 8.9),
+  });
+  // Pops come in small bursts. Most are tiny, and a few are loud.
+  for (let t = 0.1; t < seconds; t += 0.05 + rand() ** 2 * 0.5) {
+    const loud = 0.12 + rand() ** 5 * 0.9;
+    const pops = 1 + Math.floor(rand() * 3);
+    for (let i = 0; i < pops; i++) {
+      const length = 0.0015 + rand() * 0.005;
+      noise(long, rand, {
+        start: t + i * (0.008 + rand() * 0.03),
+        length: length * 7,
+        level: loud * (1 - i * 0.25),
+        frequency: 1400 + rand() * 3600,
+        q: 1.6,
+        envelope: decay(length),
+      });
+    }
+  }
+  return loopSeamlessly(long, seconds);
+}
+
 /** Background sound for a sky, made to repeat without a gap. */
 export function synthesizeAmbience(sky: Sky, seconds: number, seed: number): Float32Array {
   const rand = random(seed);
-  const overlap = 1;
-  const long = buffer(seconds + overlap);
+  const long = buffer(seconds + LOOP_OVERLAP);
 
   const windy = { day_clear: 0.45, day_cloudy: 1, sunset: 0.4, night: 0.3 }[sky];
   noise(long, rand, {
-    length: seconds + overlap,
+    length: seconds + LOOP_OVERLAP,
     level: windy,
     q: 0.5,
     type: "low",
@@ -469,9 +542,16 @@ export function synthesizeAmbience(sky: Sky, seconds: number, seed: number): Flo
     }
   }
 
-  // Fades the extra second at the end into the start, so that the loop has no seam.
+  return loopSeamlessly(long, seconds);
+}
+
+/** How much extra sound loops need, in seconds, to hide where they repeat. */
+const LOOP_OVERLAP = 1;
+
+/** Fades the extra sound at the end into the start, so that the loop has no seam. */
+function loopSeamlessly(long: Float32Array, seconds: number): Float32Array {
   const out = long.slice(0, Math.round(seconds * SAMPLE_RATE));
-  const fade = Math.round(overlap * SAMPLE_RATE);
+  const fade = Math.round(LOOP_OVERLAP * SAMPLE_RATE);
   for (let i = 0; i < fade; i++) {
     const angle = ((i / fade) * Math.PI) / 2;
     out[i] = out[i]! * Math.sin(angle) + (long[out.length + i] ?? 0) * Math.cos(angle);

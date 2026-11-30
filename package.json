@@ -21,7 +21,7 @@
     "asset-check": "tsx tools/asset-check/check.ts",
     "build:compiler": "tsx tools/compiler/build.ts",
     "dev:studio": "pnpm --filter @theatre/studio dev",
-    "dev:api": "go run -C apps/api .",
+    "dev:api": "SPEECH_DIR=../../.cache/speech go run -C apps/api .",
     "test:api": "pnpm build:compiler && go test -C apps/api ./..."
   },
   "devDependencies": {
@@ -29,6 +29,7 @@
     "@gltf-transform/core": "^4.5.1",
     "@theatre/assets": "workspace:*",
     "@theatre/director": "workspace:*",
+    "@theatre/rig": "workspace:*",
     "@theatre/schema": "workspace:*",
     "@types/node": "^20.19.43",
     "esbuild": "^0.28.2",

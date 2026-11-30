@@ -10,10 +10,12 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@huggingface/transformers": "^3.5.1",
     "@theatre/audio": "workspace:*",
     "@theatre/director": "workspace:*",
     "@theatre/engine": "workspace:*",
     "@theatre/schema": "workspace:*",
+    "@theatre/tts": "workspace:*",
     "esbuild": "^0.28.2",
     "playwright": "1.61.0",
     "ws": "^8.23.1"

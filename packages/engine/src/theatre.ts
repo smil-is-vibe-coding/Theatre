@@ -3,10 +3,19 @@ import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Scene } from "@babylonjs/core/scene";
-import { CAMERA_FOV, FrameClock, sampleTimeline, type Timeline } from "@theatre/director";
+import {
+  CAMERA_FOV,
+  FrameClock,
+  sampleTimeline,
+  tipAt,
+  type PropPlan,
+  type Timeline,
+} from "@theatre/director";
+import { mix, solvePeople, type SolvedPerson } from "@theatre/rig";
 import { Humanoid, loadHumanoidModel } from "./actors/humanoid";
 import { Prop } from "./actors/prop";
 import { Style } from "./materials/style";
+import { Effects } from "./world/effects";
 import { buildOutdoors } from "./world/outdoor";
 import type { SetDesign } from "./world/set";
 import { buildStage } from "./world/stage";
@@ -18,8 +27,10 @@ interface Production {
   style: Style;
   set: SetDesign;
   cast: Map<string, Humanoid>;
-  /** Each prop, with the plan it was built from. */
-  props: Map<string, { plan: string; prop: Prop }>;
+  /** Each prop, with the parts it was built from. */
+  props: Map<string, { parts: string; prop: Prop }>;
+  /** Rebuilt whenever the props change. `key` says what it was built for. */
+  effects?: { key: string; effects: Effects };
 }
 
 export interface TheatreOptions {
@@ -97,21 +108,31 @@ export class Theatre {
 
     removeMissing(props, timeline.props, ({ prop }) => prop.dispose());
     for (const plan of timeline.props) {
-      const key = JSON.stringify(plan);
+      const parts = JSON.stringify(plan.parts);
       const existing = props.get(plan.id);
-      if (existing?.plan === key) continue;
+      if (existing?.parts === parts) continue;
       existing?.prop.dispose();
-      props.set(plan.id, { plan: key, prop: new Prop(plan, this.scene, style, set) });
+      props.set(plan.id, { parts, prop: new Prop(plan, this.scene, style, set) });
+    }
+
+    const key = JSON.stringify(timeline.props.map(({ id, parts, life }) => [id, parts, life]));
+    const production = this.production!;
+    if (production.effects?.key !== key) {
+      production.effects?.effects.dispose();
+      const built = new Map([...props].map(([id, { prop }]) => [id, prop]));
+      production.effects = { key, effects: new Effects(this.scene, timeline, built) };
     }
   }
 
   /** Reuses the current style and set if they still fit, and otherwise builds new ones. */
-  private prepare({ pack, world }: Timeline): Production {
-    const key = JSON.stringify([pack, world]);
+  private prepare({ pack, world, props: plans }: Timeline): Production {
+    const hasFire = plans.some(({ life }) => (life.flame?.size ?? 0) > 0.6);
+    const key = JSON.stringify([pack, world, hasFire]);
     if (this.production?.key === key) return this.production;
 
     if (this.production) {
-      const { cast, props, set, style } = this.production;
+      const { cast, props, set, style, effects } = this.production;
+      effects?.effects.dispose();
       for (const actor of cast.values()) actor.dispose();
       for (const { prop } of props.values()) prop.dispose();
       set.dispose();
@@ -121,7 +142,7 @@ export class Theatre {
     const set =
       world.environment === "stage"
         ? buildStage(this.scene)
-        : buildOutdoors(this.scene, world, style);
+        : buildOutdoors(this.scene, world, style, hasFire);
     this.production = { key, style, set, cast: new Map(), props: new Map() };
     return this.production;
   }
@@ -137,11 +158,65 @@ export class Theatre {
   }
 
   private pose(frame: number): void {
-    const { actors, camera } = sampleTimeline(this.timeline, this.clock.timeOf(frame));
-    for (const state of actors) this.production!.cast.get(state.id)!.pose(state);
+    const { cast, props, effects } = this.production!;
+    const {
+      actors,
+      props: propStates,
+      camera,
+      time,
+    } = sampleTimeline(this.timeline, this.clock.timeOf(frame));
+
+    // Everyone is solved together, because people can look at and touch each other.
+    const solved = solvePeople(
+      actors.map((state) => ({ ...state, time, pose: cast.get(state.id)!.sampleClips(state) })),
+    );
+    for (const state of actors) cast.get(state.id)!.apply(state, solved.get(state.id)!.pose);
+
+    propStates.forEach((state, i) => {
+      const { prop } = props.get(state.id)!;
+      if (!state.held) {
+        prop.place(state.x, state.y, state.z, state.yaw, time);
+        return;
+      }
+      const holder = actors.find(({ id }) => id === state.actor)!;
+      const body = solved.get(holder.id)!;
+      if (state.hands === "lap") {
+        // Turned to face the person whose lap it's on.
+        const [x, y, z] = body.locate("Hips", [0, 0.075, 0.27]);
+        prop.place(x, y, z, holder.yaw + Math.PI, time);
+        return;
+      }
+      const [x, y, z] = gripPoint(body, state.hands);
+      // The cup tips around the hand that's holding it.
+      const tip = tipAt(
+        this.timeline.actors.find(({ id }) => id === holder.id)!,
+        time,
+      );
+      const grip = this.timeline.props[i]!.gripHeight;
+      const back = grip * Math.sin(tip);
+      prop.place(
+        x + back * Math.sin(holder.yaw),
+        y - grip * Math.cos(tip),
+        z + back * Math.cos(holder.yaw),
+        holder.yaw,
+        time,
+        -tip,
+      );
+    });
+    effects?.effects.update(time);
     this.camera.position.set(...camera.position);
     this.camera.setTarget(new Vector3(...camera.target));
   }
+}
+
+/** The middle of whatever someone is holding. */
+function gripPoint(
+  { locate }: SolvedPerson,
+  hands: Extract<PropPlan["history"][number], { hands: unknown }>["hands"],
+): [number, number, number] {
+  const left = locate("LeftHand", [0.075, -0.02, 0]);
+  const right = locate("RightHand", [-0.075, -0.02, 0]);
+  return hands === "both" ? mix(left, right, 0.5) : hands === "left" ? left : right;
 }
 
 function removeMissing<T>(

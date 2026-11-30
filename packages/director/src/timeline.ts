@@ -1,18 +1,26 @@
-import { HUMANOID_CLIPS, type Bounds, type Part } from "@theatre/assets";
-import type { Pack, SFX } from "@theatre/schema";
+import { HUMANOID_CLIPS, type Bounds, type Life, type Part, type Vec3 } from "@theatre/assets";
+import type { Pack, SFX, Subtitles, VoiceName } from "@theatre/schema";
+import {
+  PART_NAMES,
+  type Blend,
+  type FaceName,
+  type FaceState,
+  type PartBlends,
+  type PartGoals,
+  type PartName,
+} from "@theatre/rig";
 import { lerp, smoothstep, walkedBy } from "./easing";
+import type { Position } from "./footprint";
+import { headingAlong, pathLength, pointAlong, turnBetween } from "./nav";
+import { hashText } from "./random";
+import { mouthAt, type Word } from "./speech";
+
+export type { Position } from "./footprint";
 
 /*
  * A timeline is a finished plan: plain data that can be sampled at any time, in any order.
  * Times are seconds from the start of the video, and angles are radians. Yaw 0 faces +Z.
  */
-
-export type Vec3 = [number, number, number];
-
-export interface Position {
-  x: number;
-  z: number;
-}
 
 /** Resolved colours, as hex codes. Parts left out keep the model's own colours. */
 export interface ActorLook {
@@ -30,11 +38,18 @@ interface Segment {
 }
 
 export interface MoveSegment extends Segment {
-  from: Position;
-  to: Position;
+  path: Position[];
+  /** The direction faced just before setting off. */
+  fromYaw: number;
   distance: number;
+  /** Meters per second, for a steady walk or run. */
   speed: number;
+  /** For following someone: the distance covered by the end of each step of time. */
+  steps?: number[];
 }
+
+/** How long each of a move's `steps` lasts, in seconds. */
+export const STEP = 0.05;
 
 export interface TurnSegment extends Segment {
   from: number;
@@ -46,41 +61,93 @@ export interface TurnSegment extends Segment {
 
 export interface ClipSegment extends Segment {
   clip: string;
-  /** For walking: the move whose distance drives the clip, instead of time. */
+  /** For walking and running: the move whose distance drives the clip, instead of time. */
   move?: MoveSegment;
+}
+
+/** A change to one part of the body. It stays that way until the next change. */
+export interface PartKey<T> {
+  start: number;
+  duration: number;
+  /** Null goes back to following the animation. */
+  goal: T | null;
+}
+export type PartTracks = { [P in PartName]?: PartKey<PartGoals[P]>[] };
+
+export interface SeatSegment extends Segment {
+  /** How high the seat is, in meters. */
+  height: number;
+}
+
+/** A line of speech. Without an actor, the narrator says it. */
+export interface SpeechLine extends Segment {
+  actor?: string;
+  /** Identifies the recording. */
+  key: string;
+  text: string;
+  voice: VoiceName;
+  style: string;
+  /** How loud the recording is over time. Left out until the line is recorded. */
+  levels?: number[];
+  /** Whether the speaker moves their hands. */
+  gesture: boolean;
 }
 
 export interface ActorTrack {
   id: string;
   look: ActorLook;
   start: Position & { yaw: number };
-  /** Each list is in time order, and nothing in it overlaps. */
+  /** Each list is in time order. */
   moves: MoveSegment[];
   turns: TurnSegment[];
   clips: ClipSegment[];
+  /** Clips for the upper body only. They are added on top of `clips`. */
+  gestures: ClipSegment[];
+  seats: SeatSegment[];
+  parts: PartTracks;
+  faces: { start: number; face: FaceName }[];
+  lines: SpeechLine[];
+  /** Who they look at by themselves, when the script doesn't say where to look. */
+  attention: { start: number; of: string | null }[];
+  /** When they're drinking, which tips the cup. */
+  sips: Segment[];
   /** Offsets the idle loop, so that a group doesn't breathe in unison. */
   idleOffset: number;
 }
 
-export interface CameraPose {
-  position: Vec3;
-  target: Vec3;
-}
+/** `lap` leaves both hands free. */
+export type Hands = "left" | "right" | "both" | "lap";
 
-export interface ShotPlan extends Segment {
-  id: string;
-  /** The camera eases from the first pose to the second during the shot. */
-  camera: { from: CameraPose; to: CameraPose };
-}
-
-/** Something that stays where it is put. */
-export interface PropPlan extends Position {
-  id: string;
+/** Where an object is from a certain time, until its next stay or hold. */
+export interface PropStay extends Position {
+  start: number;
+  y: number;
   yaw: number;
+}
+
+/** A time when someone is holding an object. */
+export interface PropHold {
+  start: number;
+  actor: string;
+  hands: Hands;
+}
+
+export interface PropPlan {
+  id: string;
   parts: Part[];
   bounds: Bounds;
   /** Whether walking through it would look wrong. */
   obstacle: boolean;
+  life: Life;
+  /** How far above its base it's held, in meters. */
+  gripHeight: number;
+  /** Where it is, or who has it. This is in time order, and starts with a stay at 0. */
+  history: (PropStay | PropHold)[];
+}
+
+/** Where an object starts out. */
+export function firstStay({ history }: PropPlan): PropStay {
+  return history[0] as PropStay;
 }
 
 export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
@@ -94,10 +161,47 @@ export type World =
 /** A sound that the script asks for, rather than one made by an animation. */
 export interface SfxPlan {
   time: number;
-  sound: (typeof SFX)[number];
+  sound: (typeof SFX)[number] | "clap";
   volume: number;
   /** Who it comes from. Without this, it comes from the middle. */
   actor?: string;
+}
+
+/** A few words that are on screen together. */
+export interface Caption extends Segment {
+  /** Word times are in seconds from the start of the video. */
+  words: Word[];
+}
+
+/** Words shown in the picture. They aren't spoken. */
+export interface Title extends Segment {
+  /** Each one appears a moment after the one before. */
+  lines: string[];
+  position: "top" | "middle";
+}
+
+export interface CameraPose {
+  position: Vec3;
+  target: Vec3;
+}
+
+export interface CameraKey extends CameraPose {
+  t: number;
+}
+
+/** One unbroken piece of filming. The camera glides between its keys. */
+export interface CameraCut extends Segment {
+  /** Who it's meant to show. */
+  people: string[];
+  keys: CameraKey[];
+}
+
+export interface ShotPlan extends Segment {
+  id: string;
+  cuts: CameraCut[];
+  /** Whether it fades in from black, and out to black. */
+  fadeIn: boolean;
+  fadeOut: boolean;
 }
 
 export interface Timeline {
@@ -108,7 +212,13 @@ export interface Timeline {
   /** The visual style. Left out, it is the plain default look. */
   pack?: Pack;
   world: World;
-  audio: { effects: number; ambience: number };
+  audio: { effects: number; ambience: number; speech: number; pace: number };
+  /** Colours are hex codes. */
+  subtitles: Subtitles;
+  captions: Caption[];
+  titles: Title[];
+  /** Every line, including the narrator's, in time order. */
+  speech: SpeechLine[];
   props: PropPlan[];
   sfx: SfxPlan[];
   /** Places to mark on the stage floor. */
@@ -117,100 +227,306 @@ export interface Timeline {
   shots: ShotPlan[];
 }
 
+export interface WeightedClip {
+  name: string;
+  /** Seconds into the clip. */
+  time: number;
+  weight: number;
+}
+
 export interface ActorState extends Position {
   id: string;
   yaw: number;
-  /** Clips to blend: each one's local time and its share of the pose. Weights sum to 1. */
-  clips: { name: string; time: number; weight: number }[];
+  /** Clips to blend for the whole body. Their weights sum to 1. */
+  clips: WeightedClip[];
+  /** Clips to then blend over the upper body, in order. */
+  gestures: WeightedClip[];
+  /** How much higher than usual the seat is, in meters. */
+  lift: number;
+  parts: PartBlends;
+  face: FaceState;
 }
+
+export type PropState = { id: string } & (
+  | { held: false; x: number; y: number; z: number; yaw: number }
+  | { held: true; actor: string; hands: Hands }
+);
 
 export interface FrameState {
   shot: string;
+  time: number;
   actors: ActorState[];
+  props: PropState[];
   camera: CameraPose;
+  /** How far the picture has faded to black, from 0 to 1. */
+  fade: number;
 }
 
 const CROSSFADE = 0.2;
+const FACE_CHANGE = 0.25;
+/** The seat height that the sitting clips were made for. */
+const CLIP_SEAT_HEIGHT = 0.45;
 
 /** Everything that can be seen at one moment. Depends only on its arguments. */
 export function sampleTimeline(timeline: Timeline, t: number): FrameState {
   const shot = shotAt(timeline, t);
   return {
     shot: shot.id,
+    time: t,
     actors: timeline.actors.map((track) => ({
       id: track.id,
       ...positionAt(track, t),
       yaw: yawAt(track, t),
       clips: clipsAt(track, t),
+      gestures: gesturesAt(track, t),
+      lift: liftAt(track, t),
+      parts: partsAt(track, t),
+      face: faceAt(track, t),
     })),
+    props: timeline.props.map((prop) => ({ id: prop.id, ...propAt(prop, t) })),
     camera: cameraAt(shot, t),
+    fade: fadeAt(shot, t),
   };
 }
 
-export function shotAt({ shots }: Timeline, t: number): ShotPlan {
+/** How far the picture has faded to black, from 0 to 1. */
+export function blackoutAt(timeline: Timeline, t: number): number {
+  return fadeAt(shotAt(timeline, t), t);
+}
+
+/** How far someone has tipped the cup they're drinking from, in radians. */
+export function tipAt({ sips }: ActorTrack, t: number): number {
+  const sip = sips.find(({ start, end }) => t >= start && t < end);
+  if (!sip) return 0;
+  const ease = (sip.end - sip.start) / 3;
+  return (
+    0.7 * smoothstep(sip.start, sip.start + ease, t) * (1 - smoothstep(sip.end - ease, sip.end, t))
+  );
+}
+
+export function shotAt({ shots }: Pick<Timeline, "shots">, t: number): ShotPlan {
   // Frame times rarely land exactly on a cut, so allow for rounding.
   return shots.find((shot) => t < shot.end - 1e-6) ?? shots[shots.length - 1]!;
 }
 
+/** The words to show at a moment, if there are any. */
+export function captionAt({ captions }: Timeline, t: number): Caption | undefined {
+  return captions.find((caption) => t >= caption.start && t < caption.end);
+}
+
+// --- Position -----------------------------------------------------------------------------
+
 export function positionAt(track: ActorTrack, t: number): Position {
   const move = latest(track.moves, t);
   if (!move) return { x: track.start.x, z: track.start.z };
-  const u = walked(move, t) / move.distance;
-  return { x: lerp(move.from.x, move.to.x, u), z: lerp(move.from.z, move.to.z, u) };
+  return pointAlong(move.path, travelled(move, t));
 }
 
 export function yawAt(track: ActorTrack, t: number): number {
   const turn = latest(track.turns, t);
+  const move = latest(track.moves, t);
+  if (move && (!turn || move.start >= turn.start)) {
+    const ahead = headingAlong(move.path, travelled(move, t)) ?? move.fromYaw;
+    // Eases in from the direction they were facing before.
+    const u = smoothstep(0, 0.35, t - move.start);
+    return move.fromYaw + turnBetween(move.fromYaw, ahead) * u;
+  }
   if (!turn) return track.start.yaw;
   const elapsed = Math.min(t, turn.end) - turn.start;
   return turn.from + turn.by * smoothstep(0, turn.duration, elapsed);
 }
 
-function latest<T extends Segment>(segments: T[], t: number): T | undefined {
-  return segments.findLast((segment) => segment.start <= t);
+function latest<T extends { start: number }>(list: readonly T[], t: number): T | undefined {
+  return list.findLast((item) => item.start <= t);
 }
 
-function walked(move: MoveSegment, t: number): number {
-  return walkedBy(Math.min(t, move.end) - move.start, move.distance, move.speed);
+/** How far someone has got along a move's path. */
+export function travelled(move: MoveSegment, t: number): number {
+  const elapsed = Math.min(t, move.end) - move.start;
+  if (!move.steps) return walkedBy(elapsed, move.distance, move.speed);
+  const at = Math.max(0, elapsed / STEP);
+  const i = Math.floor(at);
+  const before = i === 0 ? 0 : (move.steps[i - 1] ?? move.distance);
+  return lerp(before, move.steps[i] ?? move.distance, at - i);
 }
 
-/** How far a walk has got, in loops of its clip. Other clips are driven by time alone. */
+/** The seat that someone is on, including while they sit down and stand up. */
+export function seatAt({ seats }: ActorTrack, t: number): SeatSegment | undefined {
+  const seat = latest(seats, t);
+  return seat && t < seat.end ? seat : undefined;
+}
+
+/** How far someone has sat down, from 0 to 1, and how high their seat is. */
+export function seatAmount({ seats }: ActorTrack, t: number): { amount: number; height: number } {
+  const seat = latest(seats, t);
+  if (!seat) return { amount: 0, height: CLIP_SEAT_HEIGHT };
+  const change = HUMANOID_CLIPS.sit_down!.duration;
+  const down = smoothstep(seat.start, seat.start + change, t);
+  const up = smoothstep(seat.end - change, seat.end, t);
+  return { amount: down * (1 - up), height: seat.height };
+}
+
+function liftAt(track: ActorTrack, t: number): number {
+  const { amount, height } = seatAmount(track, t);
+  return (height - CLIP_SEAT_HEIGHT) * amount;
+}
+
+// --- Animation ----------------------------------------------------------------------------
+
+/** How far a clip has got, in loops. Walks and runs are driven by distance, not time. */
 export function loopsAt(segment: ClipSegment, t: number): number {
   const info = HUMANOID_CLIPS[segment.clip]!;
-  // Driving a walk by distance keeps the feet matched to the ground at any speed.
+  // Driving these by distance keeps the feet matched to the ground at any speed.
   return segment.move && info.strideLength
-    ? walked(segment.move, t) / info.strideLength
+    ? travelled(segment.move, t) / info.strideLength
     : (t - segment.start) / info.duration;
 }
 
 /** How much of the pose a clip controls, as it fades in and out. */
-export function weightAt({ start, end }: ClipSegment, t: number): number {
+export function weightAt(segment: ClipSegment, t: number): number {
+  const { start, end, move } = segment;
   const fade = Math.min(CROSSFADE, (end - start) / 2);
-  return smoothstep(start, start + fade, t) * (1 - smoothstep(end - fade, end, t));
+  const weight = smoothstep(start, start + fade, t) * (1 - smoothstep(end - fade, end, t));
+  if (!move?.steps) return weight;
+  // Someone who is following may stop and start, so the walk fades with their speed.
+  const speed = (travelled(move, t + 0.1) - travelled(move, t - 0.1)) / 0.2;
+  return weight * smoothstep(0.05, 0.5, speed);
 }
 
-function clipsAt(track: ActorTrack, t: number): ActorState["clips"] {
-  const idle = HUMANOID_CLIPS.idle!;
-  const idleLayer = { name: "idle", time: (t + track.idleOffset) % idle.duration };
+function layer(segment: ClipSegment, t: number, weight: number): WeightedClip {
+  const { duration } = HUMANOID_CLIPS[segment.clip]!;
+  return { name: segment.clip, time: (loopsAt(segment, t) % 1) * duration, weight };
+}
+
+function clipsAt(track: ActorTrack, t: number): WeightedClip[] {
+  const seat = latest(track.seats, t);
+  // The change from standing to sitting happens while the sit_down clip is in full control.
+  const change = HUMANOID_CLIPS.sit_down!.duration / 2;
+  const sitting = seat && t >= seat.start + change && t < seat.end - change;
+  const rest = sitting ? "sit_idle" : "idle";
+  const { duration } = HUMANOID_CLIPS[rest]!;
+  const restLayer = { name: rest, time: (t + track.idleOffset) % duration };
+
   const segment = latest(track.clips, t);
-  if (!segment || t >= segment.end) return [{ ...idleLayer, weight: 1 }];
-
-  const info = HUMANOID_CLIPS[segment.clip]!;
-  const weight = weightAt(segment, t);
-  const loops = loopsAt(segment, t);
-
-  return [
-    { ...idleLayer, weight: 1 - weight },
-    { name: segment.clip, time: (loops % 1) * info.duration, weight },
-  ].filter((layer) => layer.weight > 0);
+  const weight = segment && t < segment.end ? weightAt(segment, t) : 0;
+  if (!segment || weight <= 0) return [{ ...restLayer, weight: 1 }];
+  return [{ ...restLayer, weight: 1 - weight }, layer(segment, t, weight)].filter(
+    (clip) => clip.weight > 0,
+  );
 }
 
-function cameraAt({ start, end, camera: { from, to } }: ShotPlan, t: number): CameraPose {
-  const u = smoothstep(0.24, 0.84, (t - start) / (end - start));
-  const mix = (a: Vec3, b: Vec3): Vec3 => [
-    lerp(a[0], b[0], u),
-    lerp(a[1], b[1], u),
-    lerp(a[2], b[2], u),
+function gesturesAt(track: ActorTrack, t: number): WeightedClip[] {
+  const layers: WeightedClip[] = [];
+  const line = latest(track.lines, t);
+  if (line?.gesture && t < line.end) {
+    const clip = latest(track.clips, t);
+    // Speaking shouldn't take over from a gesture that the script asks for.
+    const busy = clip && !clip.move && t < clip.end ? weightAt(clip, t) : 0;
+    const fade = Math.min(0.4, (line.end - line.start) / 2);
+    const weight =
+      0.8 *
+      smoothstep(line.start, line.start + fade, t) *
+      (1 - smoothstep(line.end - fade, line.end, t)) *
+      (1 - busy);
+    // Starting each line at a different point makes its gestures look different.
+    const { duration } = HUMANOID_CLIPS.talk!;
+    const offset = (hashText(line.key) % 100) / 100;
+    const time = (((t - line.start) / duration + offset) % 1) * duration;
+    layers.push({ name: "talk", time, weight });
+  }
+  const gesture = latest(track.gestures, t);
+  if (gesture && t < gesture.end) layers.push(layer(gesture, t, weightAt(gesture, t)));
+  return layers.filter(({ weight }) => weight > 0);
+}
+
+function partsAt({ parts, attention }: ActorTrack, t: number): PartBlends {
+  const blends: Record<string, unknown> = {};
+  for (const name of PART_NAMES) {
+    const keys: PartKey<unknown>[] = parts[name] ?? [];
+    const index = keys.findLastIndex((key) => key.start <= t);
+    if (index < 0) continue;
+    const key = keys[index]!;
+    const from = keys[index - 1]?.goal ?? null;
+    const u = smoothstep(key.start, key.start + key.duration, t);
+    if (u >= 1 && key.goal === null) continue; // back to following the animation
+    blends[name] = { from, to: key.goal, u };
+  }
+  blends.head ??= attentionAt(attention, t);
+  if (!blends.head) delete blends.head;
+  return blends as PartBlends;
+}
+
+function attentionAt(
+  attention: ActorTrack["attention"],
+  t: number,
+): Blend<PartGoals["head"]> | undefined {
+  const index = attention.findLastIndex(({ start }) => start <= t);
+  if (index < 0) return undefined;
+  const goal = (of: string | null | undefined): PartGoals["head"] | null =>
+    of ? { look: { type: "face", of } } : null;
+  const { start, of } = attention[index]!;
+  const u = smoothstep(start, start + 0.6, t);
+  if (u >= 1 && !of) return undefined;
+  return { from: goal(attention[index - 1]?.of), to: goal(of), u };
+}
+
+function faceAt(track: ActorTrack, t: number): FaceState {
+  const index = track.faces.findLastIndex((change) => change.start <= t);
+  const current = track.faces[index];
+  const line = latest(track.lines, t);
+  return {
+    from: track.faces[index - 1]?.face ?? "neutral",
+    to: current?.face ?? "neutral",
+    u: current ? smoothstep(current.start, current.start + FACE_CHANGE, t) : 1,
+    speech: line && t < line.end ? mouthAt(t - line.start, line.levels) : 0,
+    blink: blinkAt(track.id, t),
+  };
+}
+
+/** Everyone blinks every few seconds, at their own times. */
+function blinkAt(id: string, t: number): number {
+  const period = 3.4;
+  const seed = hashText(id);
+  const shifted = t + (seed % 1000) / 300;
+  const turn = Math.floor(shifted / period);
+  const start = 0.3 + (hashText(`${seed} ${turn}`) % 1000) / 400;
+  const elapsed = shifted - turn * period - start;
+  return smoothstep(0, 0.06, elapsed) * (1 - smoothstep(0.08, 0.17, elapsed));
+}
+
+// --- Objects and camera ---------------------------------------------------------------------
+
+export function propAt(
+  { history }: PropPlan,
+  t: number,
+): PropState extends infer S ? (S extends unknown ? Omit<S, "id"> : never) : never {
+  const entry = latest(history, t) ?? history[0]!;
+  if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands };
+  return { held: false, x: entry.x, y: entry.y, z: entry.z, yaw: entry.yaw };
+}
+
+function cameraAt({ cuts }: ShotPlan, t: number): CameraPose {
+  const cut = cuts.find(({ end }) => t < end - 1e-6) ?? cuts[cuts.length - 1]!;
+  const { keys } = cut;
+  const index = keys.findLastIndex((key) => key.t <= t + 1e-9);
+  const key = (i: number) => keys[Math.min(keys.length - 1, Math.max(0, i))]!;
+  const [k0, k1, k2, k3] = [key(index - 1), key(index), key(index + 1), key(index + 2)];
+  const u = k2.t > k1.t ? Math.min(1, Math.max(0, (t - k1.t) / (k2.t - k1.t))) : 0;
+  // A curve through the keys. Straight lines would make a small jolt at each one.
+  const curve = (a: number, b: number, c: number, d: number) =>
+    b + 0.5 * u * (c - a + u * (2 * a - 5 * b + 4 * c - d + u * (3 * (b - c) + d - a)));
+  const blend = (part: "position" | "target"): Vec3 => [
+    curve(k0[part][0], k1[part][0], k2[part][0], k3[part][0]),
+    curve(k0[part][1], k1[part][1], k2[part][1], k3[part][1]),
+    curve(k0[part][2], k1[part][2], k2[part][2], k3[part][2]),
   ];
-  return { position: mix(from.position, to.position), target: mix(from.target, to.target) };
+  return { position: blend("position"), target: blend("target") };
 }
+
+function fadeAt({ start, end, fadeIn, fadeOut }: ShotPlan, t: number): number {
+  const into = fadeIn ? 1 - smoothstep(start, start + 0.6, t) : 0;
+  const out = fadeOut ? smoothstep(end - 1.2, end - 0.1, t) : 0;
+  return Math.max(into, out);
+}
+
+export { pathLength };

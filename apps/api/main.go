@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,12 +20,16 @@ import (
 
 	"theatre/api/internal/compiler"
 	"theatre/api/internal/gemini"
+	"theatre/api/internal/voice"
 	"theatre/api/internal/web"
 	"theatre/api/internal/writer"
 )
 
-// The second model is used when the first one is busy.
-const defaultModels = "gemini-4-hydrogen,gemini-3.5-flash-lite"
+// In each list, later models are used when earlier ones aren't available.
+const (
+	defaultModels       = "gemini-4-hydrogen,gemini-3.5-flash-lite"
+	defaultSpeechModels = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -43,13 +48,21 @@ func run() error {
 		}
 	}
 
+	if os.Getenv("DEBUG") != "" {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
+
 	address := setting("ADDR", "127.0.0.1:8787")
 	if port := os.Getenv("PORT"); port != "" { // set by hosts such as Cloud Run
 		address = ":" + port
 	}
-	hourlyLimit, err := strconv.Atoi(setting("AI_HOURLY_LIMIT", "60"))
-	if err != nil || hourlyLimit < 1 {
-		return errors.New("AI_HOURLY_LIMIT must be a whole number, and at least 1")
+	hourlyLimit, err := limitSetting("AI_HOURLY_LIMIT", "60")
+	if err != nil {
+		return err
+	}
+	speechLimit, err := limitSetting("SPEECH_HOURLY_LIMIT", "200")
+	if err != nil {
+		return err
 	}
 
 	config := web.Config{
@@ -68,14 +81,23 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		models := strings.FieldsFunc(setting("GEMINI_MODELS", defaultModels), func(r rune) bool {
-			return r == ',' || r == ' '
-		})
-		if len(models) == 0 {
-			return errors.New("GEMINI_MODELS must name at least one model")
+		models, err := listSetting("GEMINI_MODELS", defaultModels)
+		if err != nil {
+			return err
 		}
-		config.Writer = writer.New(gemini.New(key, models), check, check.Vocabulary, check.Example)
-		slog.Info("AI is on", "models", models)
+		speechModels, err := listSetting("SPEECH_MODELS", defaultSpeechModels)
+		if err != nil {
+			return err
+		}
+		dir := setting("SPEECH_DIR", filepath.Join(os.TempDir(), "theatre-speech"))
+		recorder, err := voice.New(
+			gemini.New(key, speechModels), dir, web.NewLimiter(speechLimit, time.Hour).Allow)
+		if err != nil {
+			return err
+		}
+		config.Writer = writer.New(gemini.New(key, models), check, check.Vocabulary, check.Examples)
+		config.Recorder = recorder
+		slog.Info("AI is on", "models", models, "speech", speechModels)
 	}
 
 	server := &http.Server{
@@ -83,7 +105,7 @@ func run() error {
 		Handler:           web.New(config),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      3 * time.Minute, // longer than the AI is allowed to take
+		WriteTimeout:      5 * time.Minute, // longer than the AI is allowed to take
 		IdleTimeout:       time.Minute,
 	}
 
@@ -110,6 +132,26 @@ func setting(name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// limitSetting reads a whole number that is at least 1.
+func limitSetting(name, fallback string) (int, error) {
+	limit, err := strconv.Atoi(setting(name, fallback))
+	if err != nil || limit < 1 {
+		return 0, fmt.Errorf("%s must be a whole number, and at least 1", name)
+	}
+	return limit, nil
+}
+
+// listSetting reads a list separated by commas or spaces.
+func listSetting(name, fallback string) ([]string, error) {
+	items := strings.FieldsFunc(setting(name, fallback), func(r rune) bool {
+		return r == ',' || r == ' '
+	})
+	if len(items) == 0 {
+		return nil, fmt.Errorf("%s must name at least one model", name)
+	}
+	return items, nil
 }
 
 // isLocal reports whether only this computer can connect to an address.

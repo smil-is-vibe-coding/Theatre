@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Campfire Deadline",
+    "description": "Three friends, one fire, and a story that has to be finished tonight.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "dirt",
+    "sky": "night"
+  },
+  "subtitles": {
+    "style": "reel",
+    "highlight": "orange"
+  },
+  "entities": [
+    {
+      "id": "fire",
+      "archetype": "campfire",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": 0.6
+      }
+    },
+    {
+      "id": "log_left",
+      "archetype": "log",
+      "place": {
+        "type": "at",
+        "x": -1.35,
+        "z": -0.1
+      },
+      "facing": 50
+    },
+    {
+      "id": "log_back",
+      "archetype": "log",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -0.95
+      },
+      "facing": 0
+    },
+    {
+      "id": "log_right",
+      "archetype": "log",
+      "place": {
+        "type": "at",
+        "x": 1.35,
+        "z": -0.1
+      },
+      "facing": -50
+    },
+    {
+      "id": "ravi",
+      "archetype": "character",
+      "voice": "male_gravelly",
+      "look": {
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "orange",
+        "bottom_color": "brown"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "log_left"
+      }
+    },
+    {
+      "id": "mei",
+      "archetype": "character",
+      "voice": "female_bright",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "black",
+        "top_color": "teal",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "log_back"
+      }
+    },
+    {
+      "id": "sam",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "look": {
+        "skin_tone": 1,
+        "hair_color": "blonde",
+        "top_color": "purple",
+        "bottom_color": "gray"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "log_right"
+      }
+    },
+    {
+      "id": "laptop",
+      "archetype": "laptop",
+      "place": {
+        "type": "held_by",
+        "target": "mei"
+      }
+    },
+    {
+      "id": "mug",
+      "archetype": "mug",
+      "variant": "red",
+      "place": {
+        "type": "held_by",
+        "target": "ravi"
+      }
+    },
+    {
+      "id": "stick",
+      "archetype": "marshmallow_stick",
+      "place": {
+        "type": "held_by",
+        "target": "sam"
+      }
+    },
+    {
+      "id": "tent",
+      "archetype": "tent",
+      "place": {
+        "type": "at",
+        "x": -4.6,
+        "z": -4.5
+      },
+      "facing": 30
+    },
+    {
+      "id": "lantern",
+      "archetype": "lantern",
+      "place": {
+        "type": "near",
+        "target": "tent",
+        "distance": 0.3
+      }
+    },
+    {
+      "id": "pine",
+      "archetype": "tree_pine",
+      "place": {
+        "type": "scatter",
+        "area": "all",
+        "count": 12
+      }
+    },
+    {
+      "id": "bushes",
+      "archetype": "bush",
+      "place": {
+        "type": "scatter",
+        "area": "all",
+        "count": 4
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "hook",
+      "transition": "fade",
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "mei",
+          "do": "type",
+          "target": "laptop",
+          "duration": 2
+        },
+        {
+          "actor": "mei",
+          "do": "emote",
+          "face": "worried"
+        },
+        {
+          "actor": "mei",
+          "do": "say",
+          "text": "My story is due at midnight, and the hero is still stuck in a cave!",
+          "style": "fast and worried"
+        },
+        {
+          "t": 1,
+          "actor": "ravi",
+          "do": "look_at",
+          "target": "fire"
+        },
+        {
+          "t": 0.5,
+          "actor": "sam",
+          "do": "look_at",
+          "target": "fire"
+        },
+        {
+          "t": 4,
+          "actor": "sam",
+          "do": "emote",
+          "face": "surprised"
+        }
+      ]
+    },
+    {
+      "id": "sip",
+      "camera": {
+        "type": "medium",
+        "subject": "ravi"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "ravi",
+          "do": "drink"
+        },
+        {
+          "actor": "ravi",
+          "do": "emote",
+          "face": "smirk"
+        },
+        {
+          "actor": "ravi",
+          "do": "say",
+          "text": "Easy. Give the cave a back door.",
+          "style": "calm and confident"
+        }
+      ]
+    },
+    {
+      "id": "ideas",
+      "camera": {
+        "type": "auto"
+      },
+      "actions": [
+        {
+          "t": 0.8,
+          "do": "show_text",
+          "text": "HOOK \u00b7 TWIST \u00b7 ENDING",
+          "duration": 3.5
+        },
+        {
+          "t": 0.2,
+          "actor": "mei",
+          "do": "emote",
+          "face": "angry"
+        },
+        {
+          "actor": "mei",
+          "do": "say",
+          "text": "That is not a twist. That is bad security!",
+          "style": "quick and annoyed"
+        },
+        {
+          "t": 1.5,
+          "actor": "sam",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "sam",
+          "do": "say",
+          "text": "What if the cave is really a sleeping dragon?",
+          "style": "slow and mysterious"
+        },
+        {
+          "t": 5,
+          "actor": "mei",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "mei",
+          "do": "pose",
+          "duration": 0.6,
+          "torso": {
+            "lean": 12
+          }
+        },
+        {
+          "t": 4,
+          "actor": "ravi",
+          "do": "look_at",
+          "target": "sam"
+        }
+      ]
+    },
+    {
+      "id": "finish",
+      "camera": {
+        "type": "close_up",
+        "subject": "mei"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "mei",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "mei",
+          "do": "say",
+          "text": "Sam, that is brilliant!",
+          "style": "excited"
+        },
+        {
+          "actor": "mei",
+          "do": "relax"
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "duration": 6,
+      "camera": {
+        "type": "wide",
+        "move": "pull_out"
+      },
+      "fade_out": true,
+      "actions": [
+        {
+          "t": 0,
+          "actor": "mei",
+          "do": "type",
+          "target": "laptop",
+          "duration": 4
+        },
+        {
+          "t": 0.4,
+          "actor": "sam",
+          "do": "look_at",
+          "target": "fire"
+        },
+        {
+          "t": 0.2,
+          "actor": "ravi",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "ravi",
+          "do": "drink"
+        }
+      ]
+    }
+  ]
+}

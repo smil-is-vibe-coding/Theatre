@@ -110,6 +110,8 @@ export class Style {
       material.metallic = 0;
       material.roughness = this.pack === "realism" ? Math.min(roughness, 0.6) : roughness;
       material.directIntensity = PBR_LIGHT_BOOST;
+      // So that firelight reaches as far as it does in the other styles.
+      material.usePhysicalLightFalloff = false;
       return material;
     }
 

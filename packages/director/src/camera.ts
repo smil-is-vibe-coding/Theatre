@@ -1,68 +1,752 @@
+import type { Vec3 } from "@theatre/assets";
 import type { Camera } from "@theatre/schema";
+import { covers, toLocal, type Footprint, type Position } from "./footprint";
+import { turnBetween } from "./nav";
+import { hashText } from "./random";
 import {
+  firstStay,
   positionAt,
+  propAt,
+  seatAmount,
+  yawAt,
   type ActorTrack,
-  type CameraPose,
+  type CameraCut,
+  type CameraKey,
   type PropPlan,
-  type ShotPlan,
+  type SpeechLine,
   type World,
 } from "./timeline";
+
+/*
+ * Plans where the camera goes. Every view is built the same way: pick what has to be in the
+ * picture, pick a direction to see it from, then move back until it all fits. If something is
+ * in the way, it tries nearby directions.
+ */
 
 /** Vertical field of view, in degrees. The engine's camera must use the same value. */
 export const CAMERA_FOV = 32;
 
-const MIN_DISTANCE = 5.2;
+/** How far around from the front the camera can go. Sets are only built to be seen from there. */
+const MAX_ANGLE = { stage: 38, outdoor: 68 };
 /** Any farther back and the edges of the set would show. */
-const MAX_DISTANCE = { stage: 10, outdoor: 18 };
-const CLOSE_DISTANCE = 3.9;
-/** Space to leave at each side, enough for outstretched arms. */
-const MARGIN = 1;
+const MAX_DISTANCE = { stage: 10.5, outdoor: 24 };
+const MIN_DISTANCE = 1.1;
+
+/** How much of a person to show, measured from the middle of their head. */
+const BODY = {
+  full: { above: 0.3, below: 1.62, side: 0.42 },
+  medium: { above: 0.3, below: 0.74, side: 0.36 },
+  close: { above: 0.24, below: 0.42, side: 0.22 },
+  extreme: { above: 0.16, below: 0.17, side: 0.13 },
+};
+type Framing = keyof typeof BODY;
+
+/** How often to work out where a moving camera is, in seconds. */
+const KEY_STEP = 0.2;
+/** Cuts shorter than this are hard to follow. */
+const SHORTEST_CUT = 1.5;
+/** On longer lines, the picture changes partway through, so it doesn't get dull. */
+const LONG_LINE = 5.5;
+
+const rad = (degrees: number) => (degrees * Math.PI) / 180;
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / Math.max(1, values.length);
+
+export interface CameraContext {
+  actors: readonly ActorTrack[];
+  props: readonly PropPlan[];
+  speech: readonly SpeechLine[];
+  world: World;
+  resolution: [number, number];
+}
+
+interface Span {
+  start: number;
+  end: number;
+}
+
+interface View {
+  /** The people to show. If it's empty, `points` is used instead. */
+  people: readonly ActorTrack[];
+  points?: readonly Vec3[];
+  framing: Framing;
+  /** Degrees around from the front, toward +X. */
+  angle: number;
+  /** Degrees above level. */
+  height: number;
+  /** Extra space, where 1 is none. */
+  space?: number;
+  /** Moves with the people, instead of showing everywhere they go. */
+  track?: boolean;
+}
+
+type Move = Camera["move"];
+
+// --- Where people are -----------------------------------------------------------------------
+
+/** The middle of someone's head. Sitting lowers it and moves it back. */
+export function headAt(actor: ActorTrack, t: number): Vec3 {
+  const { x, z } = positionAt(actor, t);
+  const { amount, height } = seatAmount(actor, t);
+  const yaw = yawAt(actor, t);
+  const back = 0.4 * amount;
+  const y = 1.55 + (height + 0.82 - 1.55) * amount;
+  return [x - Math.sin(yaw) * back, y, z - Math.cos(yaw) * back];
+}
+
+/** The direction someone's face points, including where they are looking. */
+function facingAt(actor: ActorTrack, t: number, context: CameraContext): number {
+  const yaw = yawAt(actor, t);
+  const goal = actor.parts.head?.findLast((key) => key.start <= t)?.goal;
+  const watching = actor.attention.findLast(({ start }) => start <= t)?.of;
+  const look =
+    goal && "look" in goal
+      ? goal.look
+      : !goal && watching
+        ? ({ type: "face", of: watching } as const)
+        : undefined;
+  if (!look) return yaw;
+  let target: Position | undefined;
+  if (look.type === "world") target = { x: look.at[0], z: look.at[2] };
+  else if (look.type === "face") {
+    const other = context.actors.find(({ id }) => id === look.of);
+    if (other) target = positionAt(other, t);
+  }
+  if (!target) return yaw;
+  const [x, , z] = headAt(actor, t);
+  const toward = Math.atan2(target.x - x, target.z - z);
+  return yaw + clamp(turnBetween(yaw, toward), -rad(68), rad(68));
+}
+
+// --- Framing ----------------------------------------------------------------------------------
+
+/** Everything that has to fit in the picture at some moments. */
+function pointsToShow({ people, points = [], framing }: View, times: readonly number[]): Vec3[] {
+  const { above, below, side } = BODY[framing];
+  const all: Vec3[] = [...points];
+  for (const actor of people) {
+    for (const t of times) {
+      const [x, y, z] = headAt(actor, t);
+      const bottom = Math.max(0, y - below);
+      for (const dx of [-side, side]) {
+        all.push([x + dx, y + above, z], [x + dx, bottom, z]);
+      }
+    }
+  }
+  return all.length > 0
+    ? all
+    : [
+        [-1, 0, 0],
+        [1, 1.8, 0],
+      ];
+}
+
+interface Placement {
+  position: Vec3;
+  target: Vec3;
+}
+
+/** Moves the camera back until every point fits, then centres the picture on them. */
+function frame(
+  points: readonly Vec3[],
+  angle: number,
+  height: number,
+  space: number,
+  { resolution: [width, height_], world }: CameraContext,
+): Placement {
+  const tanY = Math.tan(rad(CAMERA_FOV / 2));
+  const tanX = tanY * (width / height_);
+  const tall = height_ > width;
+  const [a, h] = [rad(angle), rad(height)];
+  // The camera's own directions. `out` points from the subject back to the camera.
+  const out: Vec3 = [Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)];
+  const right: Vec3 = [Math.cos(a), 0, -Math.sin(a)];
+  const up: Vec3 = [-Math.sin(a) * Math.sin(h), Math.cos(h), -Math.cos(a) * Math.sin(h)];
+  const along = (p: Vec3, axis: Vec3) => p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2];
+
+  const xs = points.map((p) => along(p, right));
+  const ys = points.map((p) => along(p, up));
+  const ds = points.map((p) => along(p, out));
+  const range = (values: number[]) => [Math.min(...values), Math.max(...values)] as const;
+  const [left, rightEdge] = range(xs);
+  const [bottom, top] = range(ys);
+  const near = range(ds)[1];
+  const cx = (left + rightEdge) / 2;
+
+  // Subtitles go near the bottom, so people sit a little higher in the picture.
+  const usable = tall ? 0.66 : 0.8;
+  const distance = clamp(
+    Math.max((rightEdge - left) / 2 / (tanX * 0.94), (top - bottom) / 2 / (tanY * usable)) * space,
+    MIN_DISTANCE,
+    MAX_DISTANCE[world.environment],
+  );
+  // When the width decides the distance, there is already plenty of room below.
+  const spare = clamp((top - bottom) / (2 * distance * tanY * usable), 0, 1);
+  const lift = distance * tanY * (1 - usable) * (tall ? 0.45 : 0.3) * spare ** 2;
+  const centered = (bottom + top) / 2 - lift;
+  // A wide group in a tall video would leave lots of empty ground, so this shows more sky.
+  const cy = tall ? Math.max(centered, bottom + 0.34 * distance * tanY) : centered;
+  const at = (d: number): Vec3 => [
+    right[0] * cx + up[0] * cy + out[0] * d,
+    right[1] * cx + up[1] * cy + out[1] * d,
+    right[2] * cx + up[2] * cy + out[2] * d,
+  ];
+  const position = at(near + distance);
+  const target = at(near);
+  // Never goes through the floor. Raising both ends keeps the view level.
+  const raise = Math.max(0, 0.35 - position[1]);
+  position[1] += raise;
+  target[1] += raise * 0.5;
+  return { position, target };
+}
+
+// --- Keeping the view clear ---------------------------------------------------------------------
+
+/** How much of a line of sight is blocked by a box that stands on the ground. */
+function passesThrough(shape: Footprint & { base: number }, from: Vec3, to: Vec3): boolean {
+  const top = shape.base + shape.bounds.max[1];
+  const a = toLocal(shape, { x: from[0], z: from[2] });
+  const b = toLocal(shape, { x: to[0], z: to[2] });
+  const { min, max } = shape.bounds;
+  let enter = 0;
+  let leave = 1;
+  for (const [start, end, low, high] of [
+    [a.x, b.x, min[0], max[0]],
+    [from[1], to[1], shape.base, top],
+    [a.z, b.z, min[2], max[2]],
+  ] as const) {
+    const change = end - start;
+    if (Math.abs(change) < 1e-9) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const [p, q] = [(low - start) / change, (high - start) / change];
+    enter = Math.max(enter, Math.min(p, q));
+    leave = Math.min(leave, Math.max(p, q));
+  }
+  return leave > enter;
+}
+
+/** How bad a view is. 0 is clear, and higher numbers hide more faces. */
+function blockage(
+  { position }: Placement,
+  people: readonly ActorTrack[],
+  t: number,
+  { actors, props, resolution }: CameraContext,
+): number {
+  let bad = 0;
+  const shapes = props.flatMap((prop) => {
+    const state = propAt(prop, t);
+    if (state.held) return [];
+    return [{ x: state.x, z: state.z, yaw: state.yaw, base: state.y, bounds: prop.bounds }];
+  });
+  for (const shape of shapes) {
+    const inside =
+      covers(shape, { x: position[0], z: position[2] }, 0.25) &&
+      position[1] < shape.base + shape.bounds.max[1] + 0.2;
+    if (inside) bad += 10;
+  }
+  // Someone closer to the camera than its subject, at the edge of the picture, is distracting.
+  const [subject] = people;
+  if (subject && people.length === 1) {
+    const toward = (p: Vec3) => Math.atan2(p[0] - position[0], p[2] - position[2]);
+    const away = (p: Vec3) => Math.hypot(p[0] - position[0], p[2] - position[2]);
+    const face = headAt(subject, t);
+    const tanX = Math.tan(rad(CAMERA_FOV / 2)) * (resolution[0] / resolution[1]);
+    for (const other of actors) {
+      const point = headAt(other, t);
+      const distance = away(point);
+      if (other === subject || distance > away(face) * 0.95) continue;
+      // Their shoulders reach about this far to each side.
+      const edge = Math.atan(tanX) + Math.atan(0.34 / Math.max(0.1, distance));
+      if (Math.abs(turnBetween(toward(face), toward(point))) < edge) bad += 0.3;
+    }
+  }
+  for (const person of people) {
+    const head = headAt(person, t);
+    // Stops just short of the head, so that a chair back or a hat doesn't count.
+    const face: Vec3 = [0, 1, 2].map((i) => head[i]! + (position[i]! - head[i]!) * 0.06) as Vec3;
+    if (shapes.some((shape) => passesThrough(shape, position, face))) bad += 3;
+    for (const other of actors) {
+      if (other === person) continue;
+      const [x, y, z] = headAt(other, t);
+      const body = {
+        x,
+        z,
+        yaw: 0,
+        base: 0,
+        bounds: { min: [-0.2, 0, -0.2] as Vec3, max: [0.2, y + 0.18, 0.2] as Vec3 },
+      };
+      if (passesThrough(body, position, face)) bad += 2;
+    }
+  }
+  return bad;
+}
+
+/** Finds the direction closest to the one that was asked for that has a clear view. */
+function findClearAngle(view: View, span: Span, context: CameraContext): View {
+  const limit = MAX_ANGLE[context.world.environment];
+  const times = [span.start, (span.start + span.end) / 2, span.end - 0.01];
+  const points = pointsToShow(view, times);
+  let best = view;
+  let bestCost = Infinity;
+  for (const raise of [0, 7, 15, 24]) {
+    for (const turn of [0, 12, -12, 24, -24, 38, -38, 55, -55]) {
+      const angle = clamp(view.angle + turn, -limit, limit);
+      const height = clamp(view.height + raise, -12, 70);
+      const placement = frame(points, angle, height, view.space ?? 1, context);
+      const blocked = mean(times.map((t) => blockage(placement, view.people, t, context)));
+      const cost = blocked * 100 + Math.abs(angle - view.angle) + raise * 1.5;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { ...view, angle, height };
+      }
+    }
+    if (bestCost < 20) break;
+  }
+  return best;
+}
+
+// --- Movement -----------------------------------------------------------------------------------
+
+/** Starts and stops gently, over the whole shot. */
+const ease = (u: number) => u * u * u * (u * (u * 6 - 15) + 10);
+
+function applyMove({ position, target }: Placement, move: Move, u: number, t: number): Placement {
+  const offset = position.map((v, i) => v - target[i]!) as Vec3;
+  const flat = Math.hypot(offset[0], offset[2]);
+  const right: Vec3 = [offset[2] / flat, 0, -offset[0] / flat];
+  const length = Math.hypot(...offset);
+  const e = ease(u);
+  const scaled = (k: number): Placement => ({
+    target,
+    position: target.map((v, i) => v + offset[i]! * k) as Vec3,
+  });
+  const shifted = (sideways: number, upward: number): Placement => ({
+    position,
+    target: [target[0] + right[0] * sideways, target[1] + upward, target[2] + right[2] * sideways],
+  });
+
+  switch (move) {
+    case "none":
+      return { position, target };
+    case "slow_push_in":
+      return scaled(1.1 - 0.22 * e);
+    case "pull_out":
+      return scaled(0.95 + 0.45 * e);
+    case "pan_left":
+      return shifted((0.5 - e) * length * 0.14, 0);
+    case "pan_right":
+      return shifted((e - 0.5) * length * 0.14, 0);
+    case "tilt_up":
+      return shifted(0, (e - 0.5) * length * 0.16);
+    case "tilt_down":
+      return shifted(0, (0.5 - e) * length * 0.16);
+    case "orbit_slow": {
+      const angle = rad((e - 0.5) * 22);
+      const [x, y, z] = offset;
+      return {
+        target,
+        position: [
+          target[0] + x * Math.cos(angle) + z * Math.sin(angle),
+          target[1] + y,
+          target[2] - x * Math.sin(angle) + z * Math.cos(angle),
+        ],
+      };
+    }
+    case "shake": {
+      const strength = length * 0.012 * (1 - u * 0.6);
+      const wobble = (rate: number) => strength * Math.sin(t * rate) * Math.cos(t * rate * 0.63);
+      return {
+        position: [position[0] + wobble(37), position[1] + wobble(43), position[2]],
+        target: [target[0] + wobble(31), target[1] + wobble(47), target[2]],
+      };
+    }
+  }
+}
+
+/** Films one view from start to end. */
+function film(view: View, move: Move, span: Span, context: CameraContext): CameraCut {
+  const clear = findClearAngle(view, span, context);
+  const duration = span.end - span.start;
+  const sample = (from: number, to: number) => {
+    const count = Math.max(2, Math.ceil((to - from) / 0.25));
+    return Array.from({ length: count + 1 }, (_, i) => from + ((to - from) * i) / count);
+  };
+  const space = clear.space ?? 1;
+  const whole = frame(
+    pointsToShow(clear, sample(span.start, span.end - 0.01)),
+    clear.angle,
+    clear.height,
+    space,
+    context,
+  );
+  const travels = clear.people.some((actor) => {
+    const [a, b] = [headAt(actor, span.start), headAt(actor, span.end - 0.01)];
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 0.25;
+  });
+  const placementAt = (t: number): Placement => {
+    if (!clear.track || !travels) return whole;
+    // Averaging where they are over a second makes the camera glide instead of jerking.
+    const from = Math.max(span.start, t - 0.5);
+    const to = Math.min(span.end - 0.01, t + 0.5);
+    const placements = sample(from, to).map((s) =>
+      frame(pointsToShow(clear, [s]), clear.angle, clear.height, space, context),
+    );
+    const average = (key: keyof Placement) =>
+      [0, 1, 2].map((i) => mean(placements.map((p) => p[key][i]!))) as Vec3;
+    return { position: average("position"), target: average("target") };
+  };
+
+  const still = move === "none" && !(clear.track && travels);
+  const step = move === "shake" ? 1 / 30 : KEY_STEP;
+  const count = still ? 1 : Math.max(2, Math.ceil(duration / step));
+  const keys = Array.from({ length: count + 1 }, (_, i): CameraKey => {
+    const u = i / count;
+    const t = span.start + duration * u;
+    return { t, ...applyMove(placementAt(t), move, u, t) };
+  });
+  return { ...span, people: clear.people.map(({ id }) => id), keys };
+}
+
+/** Everyone, and any low things that they're gathered around, such as a campfire. */
+function groupView({ start, end }: Span, { actors, props }: CameraContext): View {
+  const places = actors.map((actor) => positionAt(actor, (start + end) / 2));
+  const x = mean(places.map((p) => p.x));
+  const z = mean(places.map((p) => p.z));
+  const points = props.flatMap((prop): Vec3[] => {
+    const state = propAt(prop, start);
+    const { min, max } = prop.bounds;
+    if (state.held || actors.length < 2 || max[1] > 1.2 || max[0] - min[0] > 2.6) return [];
+    if (Math.hypot(state.x - x, state.z - z) > 1.6) return [];
+    const reach = Math.max(max[0], max[2]);
+    return [
+      [state.x - reach, 0, state.z + reach],
+      [state.x + reach, 0, state.z + reach],
+    ];
+  });
+  return { people: actors, points, framing: "full", angle: 0, height: 4, space: 1.02 };
+}
+
+// --- Shot types -----------------------------------------------------------------------------------
+
+/** Plans a shot. Most are one continuous cut, but `auto` can have several. */
+export function planCamera(camera: Camera, span: Span, context: CameraContext): CameraCut[] {
+  if (camera.type === "auto") return planAuto(camera, span, context);
+  if (camera.type === "static_at") {
+    const { look_at: target } = camera;
+    const at = typeof target === "string" ? pointOf(target, span.start, context) : target;
+    const placement = { position: camera.position, target: at ?? [0, 1, 0] };
+    return [cutTo(placement, camera.move, span)];
+  }
+  if (camera.type === "over_shoulder") {
+    const cut = overShoulder(camera.subject, camera.other, camera.move, span, context);
+    if (cut) return [cut];
+  }
+  if (camera.type === "pov") {
+    const actor = context.actors.find(({ id }) => id === camera.subject);
+    if (actor) return [pointOfView(actor, span, context)];
+  }
+  if (camera.type === "medium" || camera.type === "close_up") {
+    return followConversation(camera, span, context);
+  }
+  return [film(viewFor(camera, span, context), camera.move, span, context)];
+}
 
 /**
- * Phase 2's only camera: square to the stage, wide enough for everyone's movement in the shot.
- * It can push in on the subject, or on the middle of the group. Phase 5 adds the other types.
+ * Films one person. If they're having a conversation, it cuts to whoever answers, so that nobody
+ * important speaks out of sight. If they only listen, it stays on them to show how they react.
  */
-export function planCamera(
-  camera: Camera,
-  shot: { start: number; end: number },
-  actors: ActorTrack[],
-  props: PropPlan[],
-  { environment }: World,
-  [width, height]: [number, number],
-): ShotPlan["camera"] {
-  const tanHalf = Math.tan((CAMERA_FOV * Math.PI) / 360) * (width / height);
-  const fit = (points: { x: number; z: number }[], nearest: number) => {
-    if (points.length === 0) points = [{ x: 0, z: 0 }];
-    const xs = points.map((p) => p.x);
-    const left = Math.min(...xs);
-    const right = Math.max(...xs);
-    const distance = ((right - left) / 2 + MARGIN) / tanHalf;
-    const front = Math.max(...points.map((p) => p.z));
-    const z = Math.min(MAX_DISTANCE[environment], front + Math.max(nearest, distance));
-    return { x: (left + right) / 2, z, front };
-  };
-
-  const path = [];
-  const steps = Math.max(1, Math.ceil((shot.end - shot.start) / 0.25));
-  for (let i = 0; i <= steps; i++) {
-    const t = shot.start + ((shot.end - shot.start) * i) / steps;
-    path.push(...actors.map((actor) => positionAt(actor, t)));
-  }
-  const wide = fit(path, MIN_DISTANCE);
-  const from: CameraPose = { position: [wide.x, 1.45, wide.z], target: [wide.x, 0.95, wide.front] };
-  if (camera.move !== "slow_push_in") return { from, to: from };
-
-  const subject = "subject" in camera ? camera.subject : undefined;
-  const prop = props.find(({ id }) => id === subject);
-  const focus = subject ? actors.filter((actor) => actor.id === subject) : actors;
-  const close = fit(
-    prop ? [prop] : focus.map((actor) => positionAt(actor, shot.end)),
-    CLOSE_DISTANCE,
+function followConversation(
+  camera: Extract<Camera, { type: "medium" | "close_up" }>,
+  span: Span,
+  context: CameraContext,
+): CameraCut[] {
+  const lines = context.speech.filter(
+    ({ start, actor }) => actor && start >= span.start - 0.01 && start < span.end,
   );
-  // "Push in" must never move backward, even when the group ends up spread out.
-  const z = Math.min(wide.z, close.z);
-  return {
-    from,
-    to: { position: [close.x, 1.3, z], target: [close.x, 0.98, close.front] },
+  const cuts: { start: number; subject: string }[] = [
+    { start: span.start, subject: camera.subject },
+  ];
+  if (lines.some(({ actor }) => actor === camera.subject)) {
+    for (const { actor, start } of lines) {
+      const last = cuts[cuts.length - 1]!;
+      if (actor === last.subject) continue;
+      // Each cut comes just before the line, so you see who is about to speak.
+      const at = Math.max(span.start, start - 0.25);
+      if (at - last.start < SHORTEST_CUT) last.subject = actor!;
+      else cuts.push({ start: at, subject: actor! });
+    }
+  }
+  return cuts.map(({ start, subject }, i) => {
+    const cut = { start, end: cuts[i + 1]?.start ?? span.end };
+    return film(viewFor({ ...camera, subject }, cut, context), camera.move, cut, context);
+  });
+}
+
+function cutTo(placement: Placement, move: Move, span: Span, people: string[] = []): CameraCut {
+  const step = move === "shake" ? 1 / 30 : KEY_STEP;
+  const count = move === "none" ? 1 : Math.ceil((span.end - span.start) / step);
+  const keys = Array.from({ length: count + 1 }, (_, i): CameraKey => {
+    const t = span.start + ((span.end - span.start) * i) / count;
+    return { t, ...applyMove(placement, move, i / count, t) };
+  });
+  return { ...span, people, keys };
+}
+
+function pointOf(id: string, t: number, { actors, props }: CameraContext): Vec3 | undefined {
+  const actor = actors.find((a) => a.id === id);
+  if (actor) return headAt(actor, t);
+  const prop = props.find((p) => p.id === id);
+  if (!prop) return undefined;
+  const { x, y, z } = firstStay(prop);
+  return [x, y + prop.bounds.max[1] / 2, z];
+}
+
+/** A direction that shows someone's face at an angle, but not from the side. */
+function flatteringAngle(actor: ActorTrack, { start, end }: Span, context: CameraContext): number {
+  const times = [0.2, 0.5, 0.8].map((u) => start + (end - start) * u);
+  const facing = times.map((t) => facingAt(actor, t, context));
+  const degrees =
+    (Math.atan2(mean(facing.map(Math.sin)), mean(facing.map(Math.cos))) * 180) / Math.PI;
+  // Comes a little way back toward the front. For someone facing forward, it picks a side.
+  const side = Math.abs(degrees) > 8 ? Math.sign(degrees) : hashText(actor.id) % 2 === 0 ? 1 : -1;
+  const angle = Math.abs(degrees) > 8 ? degrees - side * 18 : side * 14;
+  const limit = MAX_ANGLE[context.world.environment];
+  return clamp(angle, -limit, limit);
+}
+
+function viewFor(
+  camera: Exclude<Camera, { type: "auto" | "static_at" }>,
+  span: Span,
+  context: CameraContext,
+): View {
+  const { actors, props } = context;
+  if (camera.type === "two_shot") {
+    const people = actors.filter(({ id }) => id === camera.a || id === camera.b);
+    return { people, framing: "medium", angle: 0, height: 4, space: 1.06, track: true };
+  }
+
+  const subject = camera.subject;
+  const actor = actors.find(({ id }) => id === subject);
+  const prop = props.find(({ id }) => id === subject);
+  const group = groupView(span, context);
+  if (prop && camera.type !== "wide" && camera.type !== "establishing") {
+    const { x, y, z } = firstStay(prop);
+    const { min, max } = prop.bounds;
+    const points = [min[0], max[0]].flatMap((dx): Vec3[] => [
+      [x + dx, y, z + max[2]],
+      [x + dx, y + max[1], z + min[2]],
+    ]);
+    return { people: [], points, framing: "close", angle: 12, height: 14, space: 1.5 };
+  }
+  const people = actor ? [actor] : actors;
+  const angle = actor ? flatteringAngle(actor, span, context) : 0;
+  const single = (framing: Framing, height: number, extra: Partial<View> = {}): View => ({
+    people,
+    framing,
+    angle,
+    height,
+    track: true,
+    ...extra,
+  });
+
+  switch (camera.type) {
+    case "wide":
+      return group;
+    case "establishing":
+      return { ...group, height: 15, space: 1.65 };
+    case "top_down":
+      return { ...single("full", 68), angle: 0, space: 1.25 };
+    case "medium":
+    case "over_shoulder": // these two only get here if a person is missing
+    case "pov":
+      return single("medium", 2);
+    case "close_up":
+      return single("close", 1);
+    case "extreme_close_up":
+      return single("extreme", 0);
+    case "low_angle":
+      return single("medium", -9);
+    case "high_angle":
+      return single("medium", 26, { space: 1.1 });
+    case "orbit":
+      return single("medium", 5, { space: 1.1 });
+    case "tracking":
+      return single("full", 4, { space: 1.1 });
+    case "follow": {
+      const yaw = actor ? (yawAt(actor, (span.start + span.end) / 2) * 180) / Math.PI : 0;
+      const turn = { behind: 180, side: 90, front: 0 }[camera.side ?? "behind"];
+      return single("full", 12, { angle: yaw + turn, space: 1.15 });
+    }
+  }
+}
+
+function overShoulder(
+  subjectId: string,
+  otherId: string,
+  move: Move,
+  span: Span,
+  context: CameraContext,
+): CameraCut | undefined {
+  const subject = context.actors.find(({ id }) => id === subjectId);
+  const other = context.actors.find(({ id }) => id === otherId);
+  if (!subject || !other || subject === other) return undefined;
+  const t = (span.start + span.end) / 2;
+  const [sx, sy, sz] = headAt(subject, t);
+  const [ox, oy, oz] = headAt(other, t);
+  const gap = Math.max(0.3, Math.hypot(sx - ox, sz - oz));
+  const [dx, dz] = [(sx - ox) / gap, (sz - oz) / gap];
+  // Uses the shoulder that's nearer the audience, which keeps the set in the background.
+  const side = dx >= 0 ? -1 : 1;
+  const position: Vec3 = [
+    ox - dx * 1.15 + dz * 0.5 * side,
+    Math.max(oy, sy) + 0.16,
+    oz - dz * 1.15 - dx * 0.5 * side,
+  ];
+  // If that would show the back of the set, a normal medium shot looks better.
+  const angle = (Math.atan2(position[0] - sx, position[2] - sz) * 180) / Math.PI;
+  if (Math.abs(angle) > MAX_ANGLE[context.world.environment] + 12) return undefined;
+  if (blockage({ position, target: [sx, sy, sz] }, [], t, context) > 0) return undefined;
+  return cutTo({ position, target: [sx, sy - 0.1, sz] }, move, span, [subject.id]);
+}
+
+function pointOfView(actor: ActorTrack, span: Span, context: CameraContext): CameraCut {
+  const count = Math.max(2, Math.ceil((span.end - span.start) / KEY_STEP));
+  const keys = Array.from({ length: count + 1 }, (_, i): CameraKey => {
+    const t = span.start + ((span.end - span.start) * i) / count;
+    const [x, y, z] = headAt(actor, t);
+    const yaw = facingAt(actor, t, context);
+    const [dx, dz] = [Math.sin(yaw), Math.cos(yaw)];
+    return {
+      t,
+      position: [x + dx * 0.24, y + 0.03, z + dz * 0.24],
+      target: [x + dx * 3, y - 0.25, z + dz * 3],
+    };
+  });
+  return { ...span, people: [], keys };
+}
+
+// --- Automatic editing ----------------------------------------------------------------------------
+
+interface Beat extends Span {
+  view: "group" | "medium" | "close" | "reaction";
+  actor?: ActorTrack;
+}
+
+/**
+ * Edits a shot like a film editor would. It shows the group, then whoever is talking. Long lines
+ * also show someone listening. Whenever people move around, it goes back to the group.
+ */
+function planAuto(
+  camera: Extract<Camera, { type: "auto" }>,
+  span: Span,
+  context: CameraContext,
+): CameraCut[] {
+  const { actors } = context;
+  const beats: Beat[] = [];
+  const push = (beat: Beat) => {
+    if (beat.end - beat.start > 0.05) beats.push(beat);
   };
+  const lines = context.speech.filter(
+    (line) => line.start >= span.start - 0.01 && line.start < span.end && line.actor,
+  );
+  const busy = actors.flatMap((actor) =>
+    [...actor.moves, ...actor.clips.filter(({ clip }) => /^(sit|stand)_/.test(clip))].filter(
+      ({ start, end }) => start < span.end && end > span.start && end - start > 0.5,
+    ),
+  );
+  const isBusy = (a: number, b: number) =>
+    busy.some(({ start, end }) => Math.min(b, end) - Math.max(a, start) > (b - a) * 0.4);
+
+  let at = span.start;
+  const first = lines[0];
+  // A video starts with everyone, so that it's clear where they all are.
+  if (span.start === 0 && actors.length > 1 && first && first.start < 1 && first.end > 3) {
+    push({ start: 0, end: 1.8, view: "group" });
+    at = 1.8;
+  }
+  lines.forEach((line, i) => {
+    const speaker = actors.find(({ id }) => id === line.actor)!;
+    const next = lines[i + 1];
+    // Each cut comes just before the line, so you see who is about to speak.
+    const start = Math.max(at, line.start - 0.25);
+    const end = next ? Math.max(line.end, next.start - 0.25) : line.end + 0.35;
+    if (start - at >= SHORTEST_CUT) push({ start: at, end: start, view: "group" });
+    const from = start - at >= SHORTEST_CUT ? start : at;
+    const to = Math.min(span.end, end);
+
+    if (isBusy(from, to)) {
+      push({ start: from, end: to, view: "group" });
+    } else if (to - from > LONG_LINE && actors.length > 1) {
+      // Shows the speaker, then someone's reaction, and ends on the speaker.
+      const listener = pickListener(speaker, actors, line.start, context);
+      const a = from + (to - from) * 0.46;
+      const b = Math.min(a + 1.8, to - SHORTEST_CUT);
+      push({ start: from, end: a, view: "medium", actor: speaker });
+      push({ start: a, end: b, view: "reaction", actor: listener });
+      push({ start: b, end: to, view: "close", actor: speaker });
+    } else {
+      const view = beats.some((beat) => beat.actor === speaker) ? "close" : "medium";
+      push({ start: from, end: to, view, actor: speaker });
+    }
+    at = to;
+  });
+  if (span.end - at >= SHORTEST_CUT || beats.length === 0) {
+    push({ start: at, end: span.end, view: "group" });
+  } else {
+    beats[beats.length - 1]!.end = span.end;
+  }
+
+  return mergeBeats(beats).map((beat) => {
+    const cut = { start: beat.start, end: beat.end };
+    if (!beat.actor) {
+      // A script can choose how the group shots move. Otherwise, they drift in slowly.
+      const move = camera.move === "none" ? "slow_push_in" : camera.move;
+      return film(
+        groupView(cut, context),
+        isBusy(cut.start, cut.end) ? "none" : move,
+        cut,
+        context,
+      );
+    }
+    const framing = beat.view === "medium" ? "medium" : "close";
+    const angle = flatteringAngle(beat.actor, cut, context);
+    const view: View = { people: [beat.actor], framing, angle, height: 2, track: true };
+    return film(view, beat.view === "reaction" ? "none" : "slow_push_in", cut, context);
+  });
+}
+
+/** Whoever is looking at the speaker, or otherwise the nearest person. */
+function pickListener(
+  speaker: ActorTrack,
+  actors: readonly ActorTrack[],
+  t: number,
+  context: CameraContext,
+): ActorTrack {
+  const here = positionAt(speaker, t);
+  const score = (other: ActorTrack) => {
+    const there = positionAt(other, t);
+    const toward = Math.atan2(here.x - there.x, here.z - there.z);
+    const away = Math.abs(turnBetween(facingAt(other, t, context), toward));
+    return away + Math.hypot(here.x - there.x, here.z - there.z) * 0.2;
+  };
+  return actors
+    .filter((actor) => actor !== speaker)
+    .reduce((a, b) => (score(b) < score(a) ? b : a));
+}
+
+/** Joins cuts that are too short to follow to the one before, and any that look the same. */
+function mergeBeats(beats: readonly Beat[]): Beat[] {
+  const merged: Beat[] = [];
+  for (const beat of beats) {
+    const last = merged[merged.length - 1];
+    const same = last && last.view === beat.view && last.actor === beat.actor;
+    const tooShort = ({ start, end }: Beat) => end - start < SHORTEST_CUT * 0.6;
+    if (last && (same || tooShort(beat))) last.end = beat.end;
+    // Only the first one can still be too short here. It becomes part of the next.
+    else if (last && tooShort(last)) merged[merged.length - 1] = { ...beat, start: last.start };
+    else merged.push({ ...beat });
+  }
+  return merged;
 }

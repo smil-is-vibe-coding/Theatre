@@ -4,7 +4,62 @@ Every third-party asset must be listed here with its source and license (PLAN.md
 
 ## Third-party assets
 
-None.
+| Asset                         | Source                                          | License                   |
+| ----------------------------- | ----------------------------------------------- | ------------------------- |
+| Poppins ExtraBold (subtitles) | Indian Type Foundry, from `@fontsource/poppins` | SIL Open Font License 1.1 |
+
+The license allows commercial use. The studio includes its text, in `poppins-license.txt`. Keep a copy
+with anything that includes the font files.
+
+## Voices
+
+| Part                                         | License                                                 | Notes                                                           |
+| -------------------------------------------- | ------------------------------------------------------- | --------------------------------------------------------------- |
+| Kokoro-82M model and voices, and `kokoro-js` | Apache 2.0                                              | Downloaded from Hugging Face, and not stored in this repository |
+| `@huggingface/transformers`                  | Apache 2.0                                              | Runs the model                                                  |
+| `onnxruntime`                                | MIT                                                     | Used by the package above                                       |
+| `phonemizer`                                 | Apache 2.0, but **includes eSpeak NG, which is GPL v3** | Converts English text to sounds                                 |
+
+**Decide about eSpeak NG before launching.** The package that includes it says it is Apache 2.0, but
+eSpeak NG itself is GPL v3. Commercial use is allowed. However, the studio's HD voices send this
+code to every visitor, which counts as distributing it. That has conditions, such as providing
+its source code, and they may also apply to code that is combined with it. Ask a lawyer, or
+choose one of these:
+
+- Replace it with an English converter that has a permissive license. `kokoro-js` also includes
+  its own copy, so that would need to be replaced too.
+- Make the recordings on your own server instead, so visitors don't receive this code. Check that
+  this works for your situation too.
+- Publish the studio without HD voices.
+
+**Making Theatre open source isn't enough by itself.** GPL v3 also asks for the source of the eSpeak NG
+copy that we send, with its build scripts. We couldn't find these for `phonemizer` 1.2.1 (checked
+November 2026). Its repository, `xenova/phonemizer.js`, only has a compiled copy. It doesn't say
+which version of eSpeak NG that came from or how it was built, and doesn't mention the GPL. We
+found no version in the compiled copy either. A link to the main eSpeak NG project may not match
+it. We haven't checked where the copy inside `kokoro-js` came from. Before launching, do one of
+these:
+
+- Replace both copies with a converter that has a permissive license.
+- Build eSpeak NG from a known version, replace both copies with it, and publish that source and
+  the build scripts.
+- Get the matching source and build scripts from the packages' authors, for both copies.
+
+Videos only contain the recorded speech, and not this code. Our Hindi converter is our own work,
+but it uses `phonemizer` for any English words in a Hindi line.
+
+Gemini voices are only used with `--voices gemini`. Check Google's current terms before publishing
+them, including any rules about saying that they were made by AI.
+
+## Making videos in the browser
+
+| Part                                    | License | Notes                                            |
+| --------------------------------------- | ------- | ------------------------------------------------ |
+| `mediabunny`, `@mediabunny/aac-encoder` | MPL-2.0 | Makes the MP4. The studio sends both to visitors |
+
+MPL-2.0 allows commercial use, and doesn't affect our own code. Anyone who is sent these packages must
+be able to get their source code, including any changes. We use them unchanged, from npm. H.264 and
+AAC may also need patent licenses in some countries, so check this before launching.
 
 ## Made for this project
 

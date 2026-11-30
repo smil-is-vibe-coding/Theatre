@@ -6,3 +6,4 @@
 **/dist
 *.mp4
 apps/api/internal/compiler/compiler.js
+.cache

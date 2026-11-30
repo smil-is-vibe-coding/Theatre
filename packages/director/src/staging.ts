@@ -1,0 +1,96 @@
+import { blocks, covers, overlap, type Footprint, type Position } from "./footprint";
+import type { Area } from "./layout";
+import { firstStay, positionAt, sampleTimeline, type Timeline } from "./timeline";
+
+/** Things shorter than this don't hide anyone's face. */
+const BLOCKING_HEIGHT = 1.1;
+/** Closer than this, two people would overlap. A hug is a little farther apart. */
+const BUMP = 0.34;
+
+const secs = (t: number) => `${Number(t.toFixed(2))}s`;
+
+interface Options {
+  areas: { people: Area; props: Area };
+  /** Pairs of people and objects that are meant to touch, as "actor prop". */
+  contacts: ReadonlySet<string>;
+  /** Reports a problem with an entity. */
+  warn(id: string, message: string): void;
+}
+
+/** Looks for things that would play but look wrong. Each one is reported once. */
+export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Options): void {
+  const { actors, props, duration, shots } = timeline;
+  const reported = new Set<string>();
+  const once = (key: string, id: string, message: string) => {
+    if (reported.has(key)) return;
+    reported.add(key);
+    warn(id, message);
+  };
+  const checkArea = (id: string, { x, z }: Position, area: Area, when: string) => {
+    if (x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ) return;
+    once(
+      `${id} area`,
+      id,
+      `${id} is outside the set${when}. Keep x between ${area.minX} and ${area.maxX}, ` +
+        `and z between ${area.minZ} and ${area.maxZ}.`,
+    );
+  };
+
+  // Things that get picked up move around, so only check the ones that stay put.
+  const obstacles = props
+    .filter((prop) => prop.obstacle && prop.history.length === 1 && firstStay(prop).y === 0)
+    .map((prop): Footprint & { id: string } => ({
+      ...firstStay(prop),
+      id: prop.id,
+      bounds: prop.bounds,
+    }));
+  for (const prop of props) checkArea(prop.id, firstStay(prop), areas.props, "");
+  obstacles.forEach((a, i) => {
+    for (const b of obstacles.slice(i + 1)) {
+      if (overlap(a, b)) once(`${a.id} ${b.id}`, b.id, `${b.id} overlaps ${a.id}.`);
+    }
+  });
+
+  for (let t = 0; t <= duration; t += 0.1) {
+    const positions = actors.map((actor) => positionAt(actor, t));
+    actors.forEach(({ id }, i) => {
+      const a = positions[i]!;
+      checkArea(id, a, areas.people, ` at ${secs(t)}`);
+      for (const prop of obstacles) {
+        if (contacts.has(`${id} ${prop.id}`) || !covers(prop, a, 0.1)) continue;
+        once(`${id} ${prop.id}`, id, `${id} walks into ${prop.id} at ${secs(t)}.`);
+      }
+      for (let j = i + 1; j < actors.length; j++) {
+        const b = positions[j]!;
+        if (Math.hypot(a.x - b.x, a.z - b.z) > BUMP) continue;
+        const other = actors[j]!.id;
+        once(`${id} ${other}`, other, `${other} bumps into ${id} at ${secs(t)}.`);
+      }
+    });
+  }
+
+  const tall = obstacles.filter((prop) => prop.bounds.max[1] > BLOCKING_HEIGHT);
+  for (const cut of shots.flatMap((shot) => shot.cuts)) {
+    const t = (cut.start + cut.end) / 2;
+    const { position } = sampleTimeline(timeline, t).camera;
+    // From high up, the camera can see over things.
+    if (position[1] > 3) continue;
+    for (const actor of actors) {
+      // Only matters for the people who are meant to be in the picture.
+      if (!cut.people.includes(actor.id)) continue;
+      const place = positionAt(actor, t);
+      const blocker = tall.find(
+        (prop) =>
+          !contacts.has(`${actor.id} ${prop.id}`) &&
+          blocks(prop, { x: position[0], z: position[2] }, place),
+      );
+      if (!blocker) continue;
+      once(
+        `${blocker.id} view`,
+        blocker.id,
+        `${blocker.id} hides ${actor.id} from the camera at ${secs(t)}. ` +
+          `Move it to the side, or behind everyone (a smaller z).`,
+      );
+    }
+  }
+}

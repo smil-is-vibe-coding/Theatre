@@ -1,12 +1,17 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
+import { CAPTION_FONT_FILES } from "@theatre/engine/captions";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
 
 const ENTRY = fileURLToPath(new URL("../../engine/src/renderPage.ts", import.meta.url));
 const HUMANOID = new URL("../../../assets/shared/rigs/humanoid.glb", import.meta.url);
+
+// The fonts belong to the engine, so look for them from there.
+const engineRequire = createRequire(ENTRY);
 
 const HTML = `<!doctype html>
 <meta charset="utf-8">
@@ -42,6 +47,10 @@ export async function startPageServer(
     ["/", { type: "text/html", body: HTML }],
     ["/humanoid.glb", { type: "model/gltf-binary", body: await readFile(HUMANOID) }],
   ]);
+  for (const file of CAPTION_FONT_FILES) {
+    const font = engineRequire.resolve(`@fontsource/poppins/files/${file}`);
+    files.set(`/fonts/${file}`, { type: "font/woff2", body: await readFile(font) });
+  }
   for (const { path, contents } of bundle.outputFiles) {
     files.set(path, { type: "text/javascript", body: contents });
   }

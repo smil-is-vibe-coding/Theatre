@@ -124,3 +124,131 @@ These replace earlier notes that say there are no AI packages, that `api` is emp
 - **An access code and an hourly limit protect the API key.** The hourly limit covers everyone
   together, because limits for each address are easy to get around. Other websites can't use the
   API through a visitor's browser.
+
+## Phase 4, interaction and reels
+
+This also covers the interactions from Phase 6 (apart from physics), and the speech, lip sync and
+subtitles from Phase 10. They replace earlier notes that say paths are straight, gestures can't be
+layered, faces don't change, there is no speech, and shots need a duration.
+
+### Bodies and interaction
+
+- **`packages/rig` works out every pose.** It is plain math, so tests can check that hands really
+  touch. It takes the clips' poses, then adds posture, looking, and arms. It solves everyone
+  together, with arms last, because hands can only meet once shoulders have stopped moving.
+- **Each body part has its own list of changes.** Each change blends from the one before, so
+  `pose`, holding hands and carrying can all be added to walking or sitting. Short contacts, such
+  as hugs, go back to whatever came before.
+- **Contact depends on distance.** If people move apart, they let go instead of stretching.
+- **Sitting clips are made for one height of seat.** The rig moves the hips for other heights, and
+  keeps the feet on the floor.
+- **Faces move small bones** instead of using blendshapes, so they work in every style. `loving` and
+  `shy` were added to the list in section 7.1.
+- **Objects follow the hands that hold them.** There is no physics yet, so `drop` puts them down
+  gently, and `throw` isn't supported. Objects with a `grip` point are held there in one hand.
+- **Only people can act.** Animals can be carried, but can't move by themselves.
+
+### Layout and paths
+
+- **Paths are found with our own code,** not Recast. Recast uses WebAssembly, which the checker
+  can't run inside Go. Everything here is a rectangle on flat ground, so the shortest path only
+  turns at corners. That makes a small, exact search possible.
+- **Left and right are from the viewer's side,** looking at the front of the target. Section 8.1
+  only says "relative to target facing", and this is what people usually mean.
+- **`distance` is the gap between edges,** so a small value never makes things overlap.
+- **Exact positions are placed first,** and everything else keeps clear of them.
+- **`held_by` was added,** because AI often wanted a character to start out holding something.
+- **`scatter` uses named areas,** which never block the view. It doesn't need `archetype`, because
+  the entity already has one.
+
+### Timing
+
+- **`duration` is optional for shots.** A trial run measures how long the actions need, then
+  everything it changed is undone. It's a minimum for shots with speech, because recordings can
+  be longer than expected. Recording a line should never break a script that worked.
+- **Lines never overlap.** They wait their turn, so recordings of any length still work.
+
+### Speech and subtitles
+
+- **Videos use Kokoro, and the studio can too.** Gemini's free tier turned out to be 10 lines a
+  day on its main speech model, which is far too few for reels. Kokoro is free, has no limits, and
+  runs in both the browser and Node. Both use the 92 MB version, to keep their timing close.
+- **The browser's own voice is the default in the studio.** It's instant and downloads nothing.
+  It can't be saved, so videos always use Kokoro.
+- **We convert Hindi to sounds ourselves.** Kokoro has four Hindi voices, but its JavaScript package
+  only converts English. The main difficulty is the vowels that are written but silent. As a
+  check, the Whisper speech recognition model understood all six of our test sentences in both
+  voices that we tried. It made small mistakes, such as hearing "गर" for "घर".
+- **Kokoro can't act.** It doesn't follow style directions, so `style` only changes the speed. It
+  can't laugh or gasp either, so those are removed from what it reads.
+- **The voice engine's files come from our own site.** By default they come from a public CDN, which
+  would mean running another site's code. Only the model and voices come from Hugging Face.
+- **The voice engine is excluded from Vite's pre-bundling.** Otherwise, `pnpm dev` replaces the
+  addresses of its files with their contents, and HD voices can't start.
+- **Gemini voices are optional,** with `--voices gemini`, for other languages. Google doesn't label
+  its voices by gender, so we measured them: 189 to 250 Hz for the female voices, and 109 to
+  150 Hz for the male ones.
+- **Sarvam and Indic Parler-TTS aren't used.** Sarvam's site offers ₹100 of free credit once, and
+  then charges ₹3 for 1,000 characters (November 2026). It could still be added to
+  `internal/voice` for better Hindi or other Indian languages. Indic Parler-TTS has about 938M
+  parameters, which is too many for a small Go server.
+- **Word times are estimated.** The voices don't provide them. We share out the parts of a recording
+  that have sound by the length of each word, so subtitles pause when the speaker does. They can
+  still be slightly off.
+- **The mouth opens with the loudness of the speech.** It doesn't make the shape of each sound.
+- **Subtitles are drawn on a 2D canvas,** which the renderer adds to each frame. The studio uses the
+  same code. They use Poppins (OFL), which is included so that they look the same everywhere.
+- **There is no music yet.**
+
+### AI
+
+- **The debug log led to several changes.** Most of the AI's failed drafts broke rules that were
+  stricter than real life. Lines now take turns, people wait for others to arrive, a hug only
+  needs one free arm, and faces can change at any time. Turn on this log with `DEBUG=1`. It's off
+  by default, because it can include parts of people's scenes.
+- **The checker asks for more scenery** in new outdoor scenes that look empty.
+
+## Phase 5, cameras, living scenes and the new studio
+
+### Cameras
+
+- **`auto` is the default camera.** It edits like a film editor: the group, whoever is speaking, a
+  reaction during long lines, then the speaker again. Cameras are planned last, once it's known who
+  looks at whom, so that faces are filmed from the front.
+- **Framing uses people's real head positions,** including when they sit. It looks for an angle that
+  isn't blocked by objects or other people. Wide groups in tall videos show more sky than ground.
+- **`medium` and `close_up` cut to whoever answers.** The AI often kept the camera on one person while
+  someone else spoke. If the subject only listens, the camera stays on them for their reaction.
+- **`dissolve` fades in from black for now.** A real dissolve needs two scenes drawn at once.
+- **Not checked yet:** whether every camera stays clear of walls inside rooms.
+
+### Living scenes
+
+- **Fire, smoke, stars, clouds, petals and fireflies only depend on the time,** so every render is
+  identical. The sky is larger than the stars' distance, or it hides them when the camera is far away.
+- **Cups tip when people drink, and laptops rest on people's laps.** `lap` is a separate way of holding
+  something, which leaves both hands free. People pick the laptop up before they stand.
+- **Actions without a fixed time wait for conflicts to end,** such as a hug that someone else started.
+  Otherwise, a recording with a different length could break a scene that had worked.
+
+### Length and dialogue
+
+- **Speech estimates were about 18% too long.** They allowed too much for pauses. For 12 lines, they
+  now come to 63.7 seconds, and the HD recordings come to 62.3. Other voices and styles can differ.
+- **The length is fitted in code before asking the AI again.** Language models are bad at timing.
+- **Dialogue in quotes is checked in code.** Capitals and punctuation are ignored, and a line can be
+  split up. The old limit of 2,000 characters cut off long requests without saying so. It's now
+  12,000, and longer requests are refused instead of cut.
+
+### Studio
+
+- **There are three screens:** Create, Examples and Studio. The address uses `#`, so the Go server
+  doesn't need to know about them.
+- **Playing and downloading wait for HD voices.** Until then, the timing is only an estimate. You can
+  choose to watch without waiting, but not to download. If a line can't be recorded, both are
+  allowed, and that line is silent.
+- **MP4s are made in the browser with Mediabunny** and WebCodecs, so videos need no server and stay
+  private. This uses the same drawing, overlay and sound code as the renderer, but the browser's own
+  video encoder, so files aren't identical between computers. An AAC encoder is only downloaded if
+  the browser doesn't have one. Our test browser didn't, and made H.264 with AAC.
+- **`mp4-muxer` isn't used,** because it's deprecated in favour of Mediabunny.

@@ -25,11 +25,11 @@ func (f *fakeGenerator) GenerateJSON(_ context.Context, _, input string) (gemini
 }
 
 // fakeChecker finds an error for each "E" in a script, and a warning for each "W".
-type fakeChecker struct{ packs []*string }
+type fakeChecker struct{ briefs []compiler.Brief }
 
-func (f *fakeChecker) Check(script string, pack *string) (compiler.Report, error) {
-	f.packs = append(f.packs, pack)
-	report := compiler.Report{OK: !strings.Contains(script, "E")}
+func (f *fakeChecker) Check(script string, brief compiler.Brief) (compiler.Report, error) {
+	f.briefs = append(f.briefs, brief)
+	report := compiler.Report{Script: script, OK: !strings.Contains(script, "E")}
 	for range strings.Count(script, "E") {
 		report.Errors = append(report.Errors, "an error")
 	}
@@ -85,7 +85,7 @@ func TestCorrectionsIncludeEverything(t *testing.T) {
 
 func TestStyleIsFixedOnlyForNewScripts(t *testing.T) {
 	_, _, generator, checker := write(t, Request{Prompt: "hi", Pack: "anime"}, `{}`)
-	if checker.packs[0] == nil || *checker.packs[0] != "anime" {
+	if checker.briefs[0].Pack == nil || *checker.briefs[0].Pack != "anime" {
 		t.Error("a new script must use the chosen style")
 	}
 	if !strings.Contains(generator.inputs[0], `"anime"`) {
@@ -93,10 +93,22 @@ func TestStyleIsFixedOnlyForNewScripts(t *testing.T) {
 	}
 
 	_, _, generator, checker = write(t, Request{Prompt: "hi", Current: `{"old":1}`}, `{}`)
-	if checker.packs[0] != nil {
+	if checker.briefs[0].Pack != nil || checker.briefs[0].IsNew {
 		t.Error("a changed script can use any style")
 	}
 	if !strings.Contains(generator.inputs[0], `{"old":1}`) {
 		t.Error("the request doesn't include the current script")
+	}
+}
+
+func TestLengthAndFormat(t *testing.T) {
+	_, _, generator, checker := write(t, Request{Prompt: "hi", Duration: 60, Format: "vertical"}, `{}`)
+	for _, want := range []string{"60 seconds", "[1080, 1920]"} {
+		if !strings.Contains(generator.inputs[0], want) {
+			t.Errorf("the request is missing %q", want)
+		}
+	}
+	if brief := checker.briefs[0]; brief.Duration != 60 || len(brief.Resolution) != 2 || !brief.IsNew {
+		t.Errorf("got the wrong brief: %+v", brief)
 	}
 }

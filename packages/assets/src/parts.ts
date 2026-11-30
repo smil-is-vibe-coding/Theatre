@@ -19,11 +19,13 @@ export interface Part {
   paint?: boolean;
   /** Gives off its own light, like a lamp. */
   glow?: boolean;
+  /** Moves like a flame. */
+  flame?: boolean;
   /** 0 is invisible and 1, the default, is solid. */
   alpha?: number;
 }
 
-type Options = Pick<Part, "turn" | "paint" | "glow" | "alpha">;
+type Options = Pick<Part, "turn" | "paint" | "glow" | "flame" | "alpha">;
 
 const part =
   (shape: Shape) =>

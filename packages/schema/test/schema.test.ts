@@ -21,7 +21,7 @@ describe("parseScript", () => {
       meta: { fps: 30, resolution: [1920, 1080], seed: 0 },
       world: { environment: "stage" },
       entities: [],
-      shots: [{ camera: { type: "wide", move: "none" }, transition: "cut", actions: [] }],
+      shots: [{ camera: { type: "auto", move: "none" }, transition: "cut", actions: [] }],
     });
   });
 

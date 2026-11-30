@@ -1,4 +1,5 @@
-import { compileText, type Compiled, type Timeline } from "@theatre/director";
+import { compileText, type Compiled, type SpeechLibrary, type Timeline } from "@theatre/director";
+import { parseScript, type Script } from "@theatre/schema";
 import { useEffect, useState } from "react";
 import { template as makeTemplate, TEMPLATES, type Template } from "./templates";
 
@@ -60,26 +61,34 @@ interface Checked {
   result: Compiled & { input?: unknown };
   /** The newest version that works, which may be older than `text`. */
   timeline: Timeline;
+  /** The script that `timeline` was made from. */
+  script: Script;
 }
 
-function check(template: Template, text: string, previous?: Checked): Checked {
-  const result = compileText(text);
-  const timeline =
-    result.timeline ??
-    (previous?.templateId === template.id
-      ? previous.timeline
-      : // Tests check the examples, and the server checks AI scenes, so these always compile.
-        compileText(template.text).timeline!);
-  return { templateId: template.id, text, result, timeline };
+function check(
+  template: Template,
+  text: string,
+  library: SpeechLibrary,
+  previous?: Checked,
+): Checked {
+  const result = compileText(text, library);
+  if (result.timeline) {
+    const { script } = parseScript(result.input);
+    return { templateId: template.id, text, result, timeline: result.timeline, script: script! };
+  }
+  // Tests check the examples, and the server checks AI scenes, so a template always compiles.
+  const working =
+    previous?.templateId === template.id ? previous : check(template, template.text, library);
+  return { ...working, text, result };
 }
 
 /** The scenes, the chosen one, the user's edits to it, and the latest check of those edits. */
-export function useScript() {
+export function useScript(library: SpeechLibrary) {
   const [drafts, setDrafts] = useState(() => load(DRAFTS_KEY));
   const [scenes, setScenes] = useState(loadScenes);
   const [template, setTemplate] = useState(TEMPLATES[0]!);
   const text = drafts[template.id] ?? template.text;
-  const [checked, setChecked] = useState(() => check(template, text));
+  const [checked, setChecked] = useState(() => check(template, text, library));
   /** Changes when the text is replaced from outside the editor, which must then reload. */
   const [revision, setRevision] = useState(0);
   /** What an AI change replaced, and what it replaced it with. */
@@ -92,11 +101,11 @@ export function useScript() {
 
   useEffect(() => {
     const timer = setTimeout(
-      () => setChecked((previous) => check(template, text, previous)),
+      () => setChecked((previous) => check(template, text, library, previous)),
       TYPING_PAUSE,
     );
     return () => clearTimeout(timer);
-  }, [template, text]);
+  }, [template, text, library]);
 
   const edit = (next: string) => {
     setDrafts((all) =>
@@ -109,14 +118,14 @@ export function useScript() {
     // Changing something and then changing it back can leave different spacing behind.
     const next = sameContent(replacement, template.text) ? template.text : replacement;
     edit(next);
-    setChecked((previous) => check(template, next, previous));
+    setChecked((previous) => check(template, next, library, previous));
     setRevision((n) => n + 1);
     return next;
   };
 
   const choose = (next: Template) => {
     setTemplate(next);
-    setChecked(check(next, drafts[next.id] ?? next.text));
+    setChecked(check(next, drafts[next.id] ?? next.text, library));
   };
 
   return {

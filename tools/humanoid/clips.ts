@@ -1,22 +1,23 @@
 import {
-  add,
-  clamp01,
-  cross,
+  ANKLE_HEIGHT,
+  armAt,
+  BONES,
   deg,
-  dot,
-  fromAxes,
   lerp,
   mul,
-  normalize,
+  reachWith,
   rotate,
   rotX,
   rotY,
   rotZ,
-  scale,
+  slerp,
   smoothstep,
-} from "./math";
-import type { Quat, Vec3 } from "./math";
-import { ANKLE_HEIGHT, BONES, SHIN, THIGH, type Pose } from "./skeleton";
+  stepWith,
+  type Pose,
+  type Quat,
+  type Side,
+  type Vec3,
+} from "@theatre/rig";
 
 /** A moment that makes a sound. Keep these in step with the motion; the tests check them. */
 export interface Cue {
@@ -34,9 +35,10 @@ export interface Clip {
   strideLength?: number;
   pose: (t: number) => Pose;
   cues?: Cue[];
+  /** Needs the legs, so it can't be done while sitting or walking. */
+  legs?: boolean;
 }
 
-type Side = "Left" | "Right";
 const HIPS_REST = BONES.Hips!.offset;
 const HIP_JOINT_Y = BONES.LeftUpLeg!.offset[1];
 const TAU = Math.PI * 2;
@@ -45,35 +47,14 @@ const TAU = Math.PI * 2;
 
 /** Arm hanging at the side. Positive `swing` is forward; `spread` is away from the body. */
 function arm(side: Side, swing: number, spread: number, elbow: number): Record<string, Quat> {
-  const s = side === "Left" ? 1 : -1;
-  return {
-    [`${side}Arm`]: mul(rotX(-swing), rotZ(-s * (Math.PI / 2 - spread))),
-    [`${side}ForeArm`]: rotY(-s * elbow),
-  };
+  const { arm: upper, foreArm } = armAt(side, { forward: swing, out: spread, bend: elbow });
+  return { [`${side}Arm`]: upper, [`${side}ForeArm`]: foreArm };
 }
 
-const UPPER_ARM = Math.abs(BONES.LeftForeArm!.offset[0]);
-const FOREARM = Math.abs(BONES.LeftHand!.offset[0]);
-
-/** Arm IK: puts the wrist at `target`, relative to the shoulder joint, with the elbow low. */
+/** Puts the wrist at `target`, relative to the shoulder joint. */
 function reach(side: Side, target: Vec3): Record<string, Quat> {
-  const s = side === "Left" ? 1 : -1;
-  const length = Math.hypot(...target);
-  const d = Math.min(length, UPPER_ARM + FOREARM - 1e-4);
-  const dir = scale(target, 1 / length);
-  // The elbow drops straight down, as far as it can while staying square to the reach.
-  const drop = normalize(add([0, -1, 0], scale(dir, dir[1])));
-  const along = (UPPER_ARM ** 2 + d ** 2 - FOREARM ** 2) / (2 * d);
-  const elbow = add(scale(dir, along), scale(drop, Math.sqrt(UPPER_ARM ** 2 - along ** 2)));
-
-  const x = scale(normalize(elbow), s);
-  const fore = normalize(add(scale(dir, d), scale(elbow, -1)));
-  const cos = dot(fore, x);
-  const z = normalize(add(fore, scale(x, -cos)));
-  return {
-    [`${side}Arm`]: fromAxes(x, cross(z, x), z),
-    [`${side}ForeArm`]: rotY(-s * Math.acos(cos * s)),
-  };
+  const { arm: upper, foreArm } = reachWith(side, target);
+  return { [`${side}Arm`]: upper, [`${side}ForeArm`]: foreArm };
 }
 
 // --- Legs ---------------------------------------------------------------------------------
@@ -91,28 +72,17 @@ interface Foot {
 }
 
 /**
- * Two-bone leg IK. `hipsY` is the height of the Hips bone. `sway` is how far the hips have moved
+ * Places a foot. `hipsY` and `hipsZ` are where the hips are. `sway` is how far they have moved
  * toward +X, which the legs lean to undo so that the feet stay put.
  */
-function leg(side: Side, hipsY: number, foot: Foot, sway = 0): Record<string, Quat> {
+function leg(side: Side, hipsY: number, foot: Foot, sway = 0, hipsZ = 0): Record<string, Quat> {
   const pivot = foot.pitch > 0 ? BALL : HEEL;
   const turned = rotate(rotX(foot.pitch), pivot);
   const ankleY = foot.lift - turned[1];
   const ankleZ = foot.z + pivot[2] - turned[2];
-
-  const height = hipsY + HIP_JOINT_Y - ankleY;
-  const lean = Math.atan2(-sway, height);
-  const down = Math.hypot(sway, height);
-  const reach = Math.min(Math.hypot(down, ankleZ), THIGH + SHIN - 1e-4);
-  const cosHip = (THIGH ** 2 + reach ** 2 - SHIN ** 2) / (2 * THIGH * reach);
-  const cosKnee = (THIGH ** 2 + SHIN ** 2 - reach ** 2) / (2 * THIGH * SHIN);
-  const thigh = -(Math.atan2(ankleZ, down) + Math.acos(cosHip));
-  const knee = Math.PI - Math.acos(cosKnee);
-  return {
-    [`${side}UpLeg`]: mul(rotZ(lean), rotX(thigh)),
-    [`${side}Leg`]: rotX(knee),
-    [`${side}Foot`]: mul(rotX(-thigh - knee), rotZ(-lean), rotX(foot.pitch)),
-  };
+  const target: Vec3 = [-sway, ankleY - hipsY - HIP_JOINT_Y, ankleZ - hipsZ];
+  const { upLeg, leg: lower, foot: ankle } = stepWith(target, rotX(foot.pitch));
+  return { [`${side}UpLeg`]: upLeg, [`${side}Leg`]: lower, [`${side}Foot`]: ankle };
 }
 
 // --- Idle ---------------------------------------------------------------------------------
@@ -200,21 +170,6 @@ function walkPose(t: number): Pose {
 // --- Wave ---------------------------------------------------------------------------------
 
 const WAVE_DURATION = 2.1;
-
-function slerp(a: Quat, b: Quat, t: number): Quat {
-  const dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
-  const sign = dot < 0 ? -1 : 1;
-  const angle = Math.acos(clamp01(Math.abs(dot)));
-  if (angle < 1e-5) return a;
-  const wa = Math.sin((1 - t) * angle) / Math.sin(angle);
-  const wb = (sign * Math.sin(t * angle)) / Math.sin(angle);
-  return [
-    a[0] * wa + b[0] * wb,
-    a[1] * wa + b[1] * wb,
-    a[2] * wa + b[2] * wb,
-    a[3] * wa + b[3] * wb,
-  ];
-}
 
 /** Moves the idle pose toward other rotations. At `amount` 0 it is exactly the idle pose. */
 function gesture(t: number, amount: number, target: Record<string, Quat>): Pose {
@@ -377,6 +332,216 @@ function withLegs(pose: Pose, hips: Vec3, foot: Foot): Pose {
   };
 }
 
+// --- Running ------------------------------------------------------------------------------
+
+export const RUN = { duration: 0.66, strideLength: 2.1, stance: 0.29 };
+
+function runFoot(phase: number): Foot {
+  const half = (RUN.strideLength * RUN.stance) / 2;
+  if (phase < RUN.stance) {
+    const u = phase / RUN.stance;
+    const pitch = lerp(deg(-8), 0, smoothstep(0, 0.25, u)) + deg(42) * smoothstep(0.4, 1, u);
+    return { z: lerp(half, -half, u), lift: 0, pitch };
+  }
+  // Both feet are off the ground between steps, and the heel kicks up behind.
+  const u = (phase - RUN.stance) / (1 - RUN.stance);
+  const m = -RUN.strideLength * (1 - RUN.stance) * 0.35;
+  const z =
+    (2 * u ** 3 - 3 * u ** 2 + 1) * -half +
+    (u ** 3 - 2 * u ** 2 + u) * m +
+    (-2 * u ** 3 + 3 * u ** 2) * half +
+    (u ** 3 - u ** 2) * m;
+  return {
+    z,
+    lift: 0.3 * Math.sin(Math.PI * u) ** 2 * (1.25 - 0.5 * u),
+    pitch: lerp(deg(42), deg(-8), smoothstep(0.1, 0.9, u)) + deg(22) * Math.sin(Math.PI * u),
+  };
+}
+
+function runPose(t: number): Pose {
+  const phase = (((t / RUN.duration) % 1) + 1) % 1;
+  // Lowest in the middle of each step, and highest while both feet are off the ground.
+  const hipsY = HIPS_REST[1] - 0.085 - 0.035 * Math.cos(2 * TAU * (phase - RUN.stance / 2));
+  const swing = Math.cos(TAU * phase);
+  return {
+    hips: [0, hipsY, 0],
+    rotations: {
+      ...leg("Left", hipsY, runFoot(phase)),
+      ...leg("Right", hipsY, runFoot((phase + 0.5) % 1)),
+      Spine: mul(rotY(deg(4 * swing)), rotX(deg(9))),
+      Spine1: mul(rotY(deg(4 * swing)), rotX(deg(4))),
+      Spine2: rotY(deg(4 * swing)),
+      Neck: rotY(deg(-6 * swing)),
+      Head: mul(rotY(deg(-6 * swing)), rotX(deg(-10))),
+      ...arm("Left", deg(-4 - 44 * swing), deg(12), deg(88)),
+      ...arm("Right", deg(-4 + 44 * swing), deg(12), deg(88)),
+    },
+  };
+}
+
+// --- Sitting ------------------------------------------------------------------------------
+
+/** The sitting clips are made for this seat height. The rig adjusts them for other seats. */
+export const SEAT = { height: 0.45, hipsAbove: 0.13, back: 0.4 };
+const SIT_DURATION = 1.3;
+
+/** `down` goes from 0, standing, to 1, sitting. The feet never move. */
+function sitPose(t: number, down: number): Pose {
+  const standing = idlePose(0);
+  const breath = Math.sin((TAU * t) / IDLE_DURATION) * down;
+  const hipsY = lerp(standing.hips[1], SEAT.height + SEAT.hipsAbove, down) + 0.002 * breath;
+  // The hips move back before they drop, which keeps the weight over the feet.
+  const hipsZ = -SEAT.back * smoothstep(0, 0.9, down);
+  const flat: Foot = { z: 0, lift: 0, pitch: 0 };
+  const rotations: Record<string, Quat> = {
+    ...standing.rotations,
+    ...leg("Left", hipsY, flat, 0, hipsZ),
+    ...leg("Right", hipsY, flat, 0, hipsZ),
+    Spine: rotX(deg(30 * Math.sin(Math.PI * down) + 2 * down)),
+    Spine1: rotX(deg(0.8 * breath)),
+    Spine2: rotX(deg(12 * Math.sin(Math.PI * down) - 1.4 * breath)),
+    Head: rotX(deg(-16 * Math.sin(Math.PI * down) + 0.8 * breath)),
+  };
+  // Hands end up resting on the thighs.
+  for (const [side, s] of [
+    ["Left", 1],
+    ["Right", -1],
+  ] as const) {
+    for (const [name, q] of Object.entries(reach(side, [-s * 0.06, -0.33, 0.27]))) {
+      rotations[name] = slerp(rotations[name]!, q, smoothstep(0.35, 1, down));
+    }
+  }
+  return { hips: [0, hipsY, hipsZ], rotations };
+}
+
+// --- Expressive gestures --------------------------------------------------------------------
+
+const TALK_DURATION = 3.6;
+/** Loose hand movements for speaking. Each hand moves at its own pace, so it looks natural. */
+function talkPose(t: number): Pose {
+  const wave = (cycles: number, offset = 0) =>
+    Math.sin((TAU * cycles * t) / TALK_DURATION + offset);
+  const base = idlePose(0);
+  return {
+    hips: base.hips,
+    rotations: {
+      ...base.rotations,
+      Spine2: mul(rotY(deg(3 * wave(1))), rotX(deg(1 + wave(2)))),
+      Head: mul(rotY(deg(5 * wave(1, 0.6))), rotX(deg(3 * wave(3))), rotZ(deg(3 * wave(2)))),
+      ...arm("Left", deg(16 + 7 * wave(2)), deg(15 + 4 * wave(1)), deg(66 + 16 * wave(3, 1))),
+      ...arm("Right", deg(24 + 10 * wave(3)), deg(17 + 6 * wave(2)), deg(78 + 20 * wave(2, 2))),
+      LeftHand: rotX(deg(-30 + 12 * wave(2))),
+      RightHand: rotX(deg(-40 + 18 * wave(3, 1))),
+    },
+  };
+}
+
+const LAUGH_DURATION = 2.4;
+function laughPose(t: number): Pose {
+  const shake = Math.sin((TAU * t) / 0.24);
+  return gesture(t, envelope(t, LAUGH_DURATION, 0.35, 0.6), {
+    Spine1: rotX(deg(-5 + 1.5 * shake)),
+    Spine2: rotX(deg(-5 + 2.5 * shake)),
+    Head: mul(rotX(deg(-13 + 3 * shake)), rotZ(deg(4))),
+    ...reach("Right", [0.12, -0.27, 0.19]),
+    ...arm("Left", deg(10), deg(20), deg(50 + 4 * shake)),
+  });
+}
+
+const CRY_DURATION = 3;
+function cryPose(t: number): Pose {
+  const sob = Math.max(0, Math.sin((TAU * t) / 0.6)) ** 2;
+  return gesture(t, envelope(t, CRY_DURATION, 0.6, 0.7), {
+    Spine1: rotX(deg(9 + 3 * sob)),
+    Spine2: rotX(deg(11 + 3 * sob)),
+    Head: rotX(deg(21 - 4 * sob)),
+    ...reach("Left", [-0.11, 0.12, 0.23]),
+    ...reach("Right", [0.11, 0.12, 0.23]),
+  });
+}
+
+const THINK_DURATION = 3;
+function thinkPose(t: number): Pose {
+  const tap = Math.sin((TAU * t) / 0.75);
+  return gesture(t, envelope(t, THINK_DURATION, 0.6, 0.6), {
+    Head: mul(rotZ(deg(9)), rotY(deg(10)), rotX(deg(-5 + tap))),
+    ...reach("Right", [0.1, 0.06, 0.22]),
+    ...reach("Left", [-0.17, -0.24, 0.2]),
+  });
+}
+
+const WARM_DURATION = 3.6;
+/** Holds both hands out toward a fire, and rubs them together now and then. */
+function warmHandsPose(t: number): Pose {
+  const wave = (cycles: number) => Math.sin((TAU * cycles * t) / WARM_DURATION);
+  const rub = Math.max(0, wave(1)) ** 2;
+  const base = idlePose(0);
+  const near = lerp(0.1, 0.145, rub);
+  return {
+    hips: base.hips,
+    rotations: {
+      ...base.rotations,
+      Spine: rotX(deg(5)),
+      Spine2: rotX(deg(4 + wave(1))),
+      Head: rotX(deg(7 + 2 * wave(1))),
+      ...reach("Left", [-near, -0.2 + 0.012 * rub * wave(9), 0.35]),
+      ...reach("Right", [near, -0.2 - 0.012 * rub * wave(9), 0.35]),
+    },
+  };
+}
+
+const SHRUG_DURATION = 1.8;
+function shrugPose(t: number): Pose {
+  return gesture(t, envelope(t, SHRUG_DURATION, 0.35, 0.5), {
+    LeftShoulder: rotZ(deg(14)),
+    RightShoulder: rotZ(deg(-14)),
+    Head: mul(rotZ(deg(9)), rotX(deg(3))),
+    ...arm("Left", deg(22), deg(26), deg(88)),
+    ...arm("Right", deg(22), deg(26), deg(88)),
+    LeftHand: rotX(deg(60)),
+    RightHand: rotX(deg(60)),
+  });
+}
+
+const LISTEN_DURATION = 4;
+/** Small nods and shifts, for someone who is paying attention. */
+function listenPose(t: number): Pose {
+  const wave = (cycles: number, offset = 0) =>
+    Math.sin((TAU * cycles * t) / LISTEN_DURATION + offset);
+  const nod = Math.max(0, wave(1)) ** 3 * (0.5 - 0.5 * Math.cos((TAU * 4 * t) / LISTEN_DURATION));
+  const base = idlePose(0);
+  return {
+    hips: base.hips,
+    rotations: {
+      ...base.rotations,
+      Spine1: rotX(deg(2 + wave(1))),
+      Spine2: mul(rotY(deg(2 * wave(1, 1))), rotX(deg(2))),
+      Head: mul(rotX(deg(9 * nod)), rotZ(deg(3 + 2 * wave(1, 2)))),
+    },
+  };
+}
+
+const POINT_DURATION = 2;
+function pointPose(t: number): Pose {
+  return gesture(t, envelope(t, POINT_DURATION, 0.4, 0.5), {
+    Spine2: rotY(deg(8)),
+    ...reach("Right", [0.02, 0, 0.47]),
+  });
+}
+
+const KISS_DURATION = 2.2;
+/** The hand goes to the lips, then sweeps out toward whoever the kiss is for. */
+function blowKissPose(t: number): Pose {
+  const out = smoothstep(0.85, 1.35, t);
+  const hand: Vec3 = [lerp(0.13, -0.05, out), lerp(0.12, 0.08, out), lerp(0.2, 0.43, out)];
+  return gesture(t, envelope(t, KISS_DURATION, 0.5, 0.55), {
+    Spine2: rotX(deg(7 * out)),
+    Head: mul(rotX(deg(4 - 7 * out)), rotZ(deg(6))),
+    ...reach("Right", hand),
+    RightHand: rotX(deg(-70 * out)),
+  });
+}
+
 export const CLIPS: Record<string, Clip> = {
   idle: { duration: IDLE_DURATION, loop: true, pose: idlePose },
   walk: {
@@ -389,6 +554,55 @@ export const CLIPS: Record<string, Clip> = {
       { at: 0, sound: "footstep", volume: 0.8 },
       { at: 0.5, sound: "footstep", volume: 0.8 },
     ],
+  },
+  run: {
+    duration: RUN.duration,
+    loop: true,
+    strideLength: RUN.strideLength,
+    pose: runPose,
+    cues: [
+      { at: 0, sound: "footstep", volume: 1 },
+      { at: 0.5, sound: "footstep", volume: 1 },
+    ],
+  },
+  sit_down: {
+    duration: SIT_DURATION,
+    loop: false,
+    legs: true,
+    pose: (t) => sitPose(0, smoothstep(0, SIT_DURATION, t)),
+    cues: [{ at: 0.82, sound: "swish", volume: 0.7 }],
+  },
+  sit_idle: { duration: IDLE_DURATION, loop: true, legs: true, pose: (t) => sitPose(t, 1) },
+  stand_up: {
+    duration: SIT_DURATION,
+    loop: false,
+    legs: true,
+    pose: (t) => sitPose(0, 1 - smoothstep(0, SIT_DURATION, t)),
+    cues: [{ at: 0.2, sound: "swish", volume: 0.6 }],
+  },
+  talk: { duration: TALK_DURATION, loop: true, pose: talkPose },
+  warm_hands: { duration: WARM_DURATION, loop: true, pose: warmHandsPose },
+  shrug: {
+    duration: SHRUG_DURATION,
+    loop: false,
+    pose: shrugPose,
+    cues: [{ at: 0.1, sound: "swish", volume: 0.4 }],
+  },
+  listen: { duration: LISTEN_DURATION, loop: true, pose: listenPose },
+  laugh: { duration: LAUGH_DURATION, loop: false, pose: laughPose },
+  cry: { duration: CRY_DURATION, loop: false, pose: cryPose },
+  think: { duration: THINK_DURATION, loop: false, pose: thinkPose },
+  point: {
+    duration: POINT_DURATION,
+    loop: false,
+    pose: pointPose,
+    cues: [{ at: 0.1, sound: "swish", volume: 0.5 }],
+  },
+  blow_kiss: {
+    duration: KISS_DURATION,
+    loop: false,
+    pose: blowKissPose,
+    cues: [{ at: 0.42, sound: "swish", volume: 0.5 }],
   },
   wave: {
     duration: WAVE_DURATION,
@@ -425,6 +639,7 @@ export const CLIPS: Record<string, Clip> = {
   jump: {
     duration: JUMP.duration,
     loop: false,
+    legs: true,
     pose: jumpPose,
     cues: [
       { at: JUMP.takeoff / JUMP.duration, sound: "jump", volume: 0.8 },
@@ -434,6 +649,7 @@ export const CLIPS: Record<string, Clip> = {
   dance: {
     duration: DANCE_DURATION,
     loop: true,
+    legs: true,
     pose: dancePose,
     // A heel comes down every half second.
     cues: Array.from({ length: DANCE_DURATION * 2 }, (_, i) => ({

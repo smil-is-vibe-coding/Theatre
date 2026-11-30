@@ -41,7 +41,7 @@ export function soundEvents(timeline: Timeline): SoundEvent[] {
   };
 
   for (const actor of timeline.actors) {
-    for (const segment of actor.clips) {
+    for (const segment of [...actor.clips, ...actor.gestures]) {
       for (const { time, cue } of cueTimes(segment)) {
         add(time, cue.sound, cue.volume, positionAt(actor, time).x);
       }

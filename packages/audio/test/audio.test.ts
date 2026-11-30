@@ -1,8 +1,8 @@
-import { compileScript, type Timeline } from "@theatre/director";
+import { compileScript, missingSpeech, type Timeline } from "@theatre/director";
 import { SFX } from "@theatre/schema";
 import { describe, expect, it } from "vitest";
-import { encodeWav, mixTimeline, soundEvents } from "../src/index";
-import { synthesize, synthesizeAmbience } from "../src/synth";
+import { decodeSpeech, encodeWav, mixTimeline, soundEvents } from "../src/index";
+import { synthesize, synthesizeAmbience, synthesizeFire } from "../src/synth";
 
 function compile(actions: object[], extra: object = {}): Timeline {
   const { timeline, issues } = compileScript({
@@ -109,8 +109,27 @@ describe("mixTimeline", () => {
     const actions = Array.from({ length: 30 }, () => ({ t: 1, do: "sfx", sound: "thud" }));
     const { left } = mixTimeline(compile(actions));
     const peak = left.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
-    expect(peak).toBeGreaterThan(0.9);
-    expect(peak).toBeLessThanOrEqual(1);
+    expect(peak).toBeGreaterThan(0.8);
+    expect(peak).toBeLessThanOrEqual(0.9);
+  });
+});
+
+describe("fire", () => {
+  it("crackles for a campfire, but not for a candle", () => {
+    const loudness = (archetype: string) => {
+      const entities = [{ id: "x", archetype, place: { type: "center" } }];
+      return energy(mixTimeline(compile([], { entities })).left);
+    };
+    expect(loudness("campfire")).toBeGreaterThan(1);
+    expect(loudness("candle")).toBe(0);
+  });
+
+  it("is clean, has loud pops, and always sounds the same", () => {
+    const fire = synthesizeFire(4, 1);
+    expect(fire.every(Number.isFinite)).toBe(true);
+    const average = Math.sqrt(energy(fire) / fire.length);
+    expect(fire.reduce((max, v) => Math.max(max, Math.abs(v)), 0)).toBeGreaterThan(average * 5);
+    expect(synthesizeFire(4, 1)).toEqual(fire);
   });
 });
 
@@ -140,5 +159,76 @@ describe("synthesis", () => {
       }
       expect(Math.abs(loop[0]! - loop.at(-1)!)).toBeLessThanOrEqual(largest);
     }
+  });
+});
+
+describe("speech", () => {
+  /** A WAV file with half a second of silence, some sound, and half a second more silence. */
+  function recording(seconds: number, loudness: number, float = false): ArrayBuffer {
+    const rate = 24_000;
+    const bytes = float ? 4 : 2;
+    const count = Math.round((seconds + 1) * rate);
+    const view = new DataView(new ArrayBuffer(44 + count * bytes));
+    const text = (at: number, value: string) =>
+      [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+    text(0, "RIFF");
+    text(8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, float ? 3 : 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true);
+    view.setUint16(34, bytes * 8, true);
+    text(36, "data");
+    view.setUint32(40, count * bytes, true);
+    for (let i = 0; i < count; i++) {
+      const t = i / rate - 0.5;
+      const on = t > 0 && t < seconds;
+      const value = on ? Math.sin(t * 1400) * loudness : 0;
+      if (float) view.setFloat32(44 + i * 4, value, true);
+      else view.setInt16(44 + i * 2, value * 32767, true);
+    }
+    return view.buffer;
+  }
+
+  it("trims silence, and makes quiet and loud recordings match", () => {
+    const quiet = decodeSpeech(recording(2, 0.05));
+    const loud = decodeSpeech(recording(2, 0.9));
+    expect(quiet.clip.duration).toBeGreaterThan(1.98);
+    expect(quiet.clip.duration).toBeLessThan(2.25);
+    expect(quiet.clip.levels.length).toBeCloseTo(quiet.clip.duration * 50, -1);
+    expect(Math.max(...quiet.clip.levels)).toBe(1);
+    expect(energy(quiet.samples) / energy(loud.samples)).toBeCloseTo(1, 1);
+  });
+
+  it("reads Kokoro's 32-bit files just like Gemini's 16-bit ones", () => {
+    const small = decodeSpeech(recording(1, 0.5));
+    const large = decodeSpeech(recording(1, 0.5, true));
+    expect(large.clip).toEqual(small.clip);
+    expect(energy(large.samples) / energy(small.samples)).toBeCloseTo(1, 2);
+  });
+
+  it("rejects files that it can't use", () => {
+    expect(() => decodeSpeech(new ArrayBuffer(100))).toThrow(/isn't a WAV/);
+    expect(() => decodeSpeech(recording(1, 0))).toThrow(/silent/);
+  });
+
+  it("adds recorded lines, and turns down other sounds under them", () => {
+    const world = { world: { environment: "outdoor" } };
+    const timeline = compile([{ t: 2, actor: "a", do: "say", text: "Hello there." }], world);
+    const [line] = missingSpeech(timeline);
+    const { samples } = decodeSpeech(recording(1, 0.5));
+    const without = mixTimeline(timeline).left;
+    const spoken = mixTimeline(timeline, new Map([[line!.key, samples]])).left;
+    expect(energy(between(spoken, 2.1, 2.6))).toBeGreaterThan(
+      energy(between(without, 2.1, 2.6)) * 4,
+    );
+    expect(energy(between(spoken, 0, 1.5))).toBeCloseTo(energy(between(without, 0, 1.5)), 5);
+
+    const hushed = mixTimeline(timeline, new Map([[line!.key, new Float32Array(48_000)]])).left;
+    expect(energy(between(hushed, 2.1, 2.5))).toBeLessThan(energy(between(without, 2.1, 2.5)) / 3);
+
+    timeline.audio.speech = 0;
+    const off = mixTimeline(timeline, new Map([[line!.key, samples]])).left;
+    expect(energy(off)).toBeCloseTo(energy(without), 5);
   });
 });

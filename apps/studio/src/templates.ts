@@ -1,3 +1,5 @@
+import campfire from "../../../examples/scripts/campfire.json?raw";
+import theGift from "../../../examples/scripts/the-gift.json?raw";
 import blank from "../../../examples/scripts/blank.json?raw";
 import cherryBlossoms from "../../../examples/scripts/cherry-blossoms.json?raw";
 import cityNights from "../../../examples/scripts/city-nights.json?raw";
@@ -29,10 +31,12 @@ export function template(id: string, text: string, custom?: boolean): Template {
 
 /** The example scripts, in the order the studio shows them. */
 export const TEMPLATES: readonly Template[] = [
+  template("cherry-blossoms", cherryBlossoms),
+  template("the-gift", theGift),
+  template("campfire", campfire),
   template("hello", hello),
   template("picnic", picnic),
   template("treasure-hunt", treasureHunt),
-  template("cherry-blossoms", cherryBlossoms),
   template("city-nights", cityNights),
   template("winners-podium", winnersPodium),
   template("dance-party", danceParty),

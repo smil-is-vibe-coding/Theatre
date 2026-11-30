@@ -5,9 +5,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { Document, NodeIO, type Accessor, type Material, type Node } from "@gltf-transform/core";
 import { CLIPS } from "./clips";
-import { IDENTITY } from "./math";
 import { buildParts } from "./mesh";
-import { BONES, BONE_NAMES, restPosition } from "./skeleton";
+import { BONES, BONE_NAMES, FACE_BONE_NAMES, IDENTITY, restPosition } from "@theatre/rig";
 
 const SAMPLE_RATE = 60;
 const OUT = new URL("../../assets/shared/rigs/", import.meta.url);
@@ -110,15 +109,16 @@ for (const [name, clip] of Object.entries(CLIPS)) {
   track("Hips", "translation", accessor("VEC3", new Float32Array(poses.flatMap((p) => p.hips))));
   // Every clip keys every bone, so blending never mixes in a stale pose.
   for (const bone of BONE_NAMES) {
+    if (FACE_BONE_NAMES.includes(bone)) continue; // expressions move these
     const values = poses.flatMap((p) => p.rotations[bone] ?? IDENTITY);
     track(bone, "rotation", accessor("VEC4", new Float32Array(values)));
   }
 }
 
 const info = Object.fromEntries(
-  Object.entries(CLIPS).map(([name, { duration, loop, strideLength, cues }]) => [
+  Object.entries(CLIPS).map(([name, { duration, loop, strideLength, cues, legs }]) => [
     name,
-    { duration, loop, strideLength, cues },
+    { duration, loop, strideLength, cues, legs },
   ]),
 );
 

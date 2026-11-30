@@ -1,4 +1,4 @@
-import { mixTimeline } from "@theatre/audio";
+import { mixTimeline, type Voices } from "@theatre/audio";
 import type { Timeline } from "@theatre/director";
 
 /**
@@ -27,9 +27,9 @@ export class Soundtrack {
   }
 
   /** Switches to another timeline. This stops any sound, so call `play` to carry on. */
-  load(timeline: Timeline): void {
+  load(timeline: Timeline, voices: Voices): void {
     this.stop();
-    const { sampleRate, left, right } = mixTimeline(timeline);
+    const { sampleRate, left, right } = mixTimeline(timeline, voices);
     this.buffer = this.context.createBuffer(2, left.length, sampleRate);
     this.buffer.copyToChannel(left, 0);
     this.buffer.copyToChannel(right, 1);

@@ -1,35 +1,42 @@
-import { CATALOG, HUMANOID_CLIPS, resolveModel, variantsOf } from "@theatre/assets";
+import { CATALOG, resolveModel, variantsOf } from "@theatre/assets";
 import {
   COLORS,
   didYouMean,
+  MAX_DURATION,
+  MAX_SHOT,
   parseScript,
-  SPEEDS,
-  type Action,
   type Entity,
   type Issue,
   type Look,
-  type Placement,
   type Script,
   type Shot,
+  type Subtitles,
+  type VoiceName,
 } from "@theatre/schema";
 import { planCamera } from "./camera";
-import { walkDuration } from "./easing";
-import { blocks, covers, overlap, stoppingDistance } from "./footprint";
+import { hashText } from "./random";
+import { PERSON_BOUNDS, solveLayout, type Area, type LayoutItem } from "./layout";
 import {
-  positionAt,
-  sampleTimeline,
-  yawAt,
-  type ActorLook,
-  type ActorTrack,
-  type ClipSegment,
-  type MoveSegment,
-  type Position,
-  type PropPlan,
-  type SfxPlan,
-  type ShotPlan,
-  type Sky,
-  type Timeline,
-  type World,
+  AUDIENCE,
+  isCarryable,
+  scheduleShot,
+  startHolding,
+  startSeated,
+  type Context,
+} from "./schedule";
+import { Scene } from "./scene";
+import { splitCaptions, timeWords, type SpeechLibrary, type SpeechRequest } from "./speech";
+import { checkStaging } from "./staging";
+import type {
+  ActorLook,
+  ActorTrack,
+  Caption,
+  PropPlan,
+  ShotPlan,
+  Sky,
+  SpeechLine,
+  Timeline,
+  World,
 } from "./timeline";
 
 export interface Compiled {
@@ -40,18 +47,16 @@ export interface Compiled {
 
 const SKIN_TONES = ["#f6d3b8", "#e8b48c", "#d99a6c", "#b47647", "#8a5532", "#5c3822"];
 
-/** The walk clip looks wrong outside this range, in meters per second. */
-const WALK_SPEED = { min: 0.3, max: 2 };
-const TURN_SPEED = (300 * Math.PI) / 180;
-const MIN_TURN = 0.2;
-/** How far from a character to stop by default. */
-const PERSONAL_SPACE = 0.8;
-interface Area {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
+/** Voices for characters that don't have one, in order. They alternate, to sound different. */
+const DEFAULT_VOICES: readonly VoiceName[] = [
+  "female_warm",
+  "male_friendly",
+  "female_bright",
+  "male_upbeat",
+  "female_gentle",
+  "male_gravelly",
+  "female_breezy",
+];
 
 /**
  * Where things can go and still be lit and filmed. On stage, that's in front of the curtain.
@@ -71,21 +76,25 @@ export const AREAS: Record<World["environment"], { people: Area; props: Area }> 
 /** Parts of the script format that can be used so far. */
 export const GROUNDS = ["grass", "dirt", "sand", "snow", "stone", "road_asphalt"] as const;
 export const SKIES = ["day_clear", "day_cloudy", "sunset", "night"] as const;
-/** Things shorter than this don't hide anyone's face. */
-const BLOCKING_HEIGHT = 1.1;
-const EPSILON = 1e-3;
 
-const radians = (degrees: number) => (degrees * Math.PI) / 180;
-const secs = (t: number) => `${Number(t.toFixed(2))}s`;
+/** A shot with no set duration is at least this long, and ends with a short pause. */
+const SHORTEST_SHOT = 2;
+const SHOT_PAUSE = 0.5;
 
-/** Checks a script and turns it into a timeline. Accepts any parsed JSON. */
-export function compileScript(input: unknown): Compiled {
+/**
+ * Checks a script and turns it into a timeline. Accepts any parsed JSON. Lines that are in
+ * `library` use their real timing, and the rest are estimated.
+ */
+export function compileScript(input: unknown, library: SpeechLibrary = {}): Compiled {
   const { script, issues } = parseScript(input);
-  return script ? new Compiler(script).run() : { issues };
+  return script ? new Compiler(script, library).run() : { issues };
 }
 
 /** Like `compileScript`, but for JSON text. Also returns the parsed value, if it is JSON. */
-export function compileText(text: string): Compiled & { input?: unknown } {
+export function compileText(
+  text: string,
+  library: SpeechLibrary = {},
+): Compiled & { input?: unknown } {
   let input: unknown;
   try {
     input = JSON.parse(text);
@@ -93,130 +102,230 @@ export function compileText(text: string): Compiled & { input?: unknown } {
     const message = `This isn't valid JSON: ${(error as Error).message}`;
     return { issues: [{ severity: "error", path: [], message }] };
   }
-  return { input, ...compileScript(input) };
+  return { input, ...compileScript(input, library) };
+}
+
+/** The lines in a timeline that still need to be recorded. Each is listed once. */
+export function missingSpeech({ speech, audio }: Timeline): (SpeechRequest & { key: string })[] {
+  const missing = new Map<string, SpeechRequest & { key: string }>();
+  for (const { key, text, voice, style, levels } of speech) {
+    if (levels) continue;
+    // Left out at the normal pace.
+    const pace = audio.pace === 1 ? {} : { pace: audio.pace };
+    missing.set(key, { key, text, voice, style, ...pace });
+  }
+  return [...missing.values()];
 }
 
 type Path = Issue["path"];
-type Channel = "legs" | "turn" | "body";
 
-/** An action that has been given a place in its actor's schedule. */
-interface Booking {
-  index: number;
-  start: number;
-  end: number;
-  parallel: boolean;
-  /** What it controls. Only one action can control each at a time. */
-  uses: Channel[];
-}
-
-interface Queue {
-  actor: ActorTrack;
-  items: { action: Action; index: number }[];
-  bookings: Booking[];
-  /** When the latest action in sequence starts and ends, in seconds from the shot's start. */
-  last: { index: number; start: number; end: number; loops: boolean };
+/** An entity from the script. `around` and `scatter` can make several copies of one. */
+interface Member {
+  entity: Entity;
+  path: Path;
+  copy: number;
+  copies: number;
 }
 
 class Compiler {
   private readonly issues: Issue[] = [];
-  private readonly spots = new Map<string, Position>();
-  private readonly actors = new Map<string, ActorTrack>();
-  private readonly props = new Map<string, PropPlan>();
-  private readonly sfx: SfxPlan[] = [];
-  private readonly entityIds: Set<string>;
-  private readonly spotIds: Set<string>;
+  private readonly scene = new Scene();
+  private readonly members: Member[];
+  private readonly ids: { entities: Set<string>; spots: Set<string> };
+  /** Turned off during a trial run, which would repeat every problem. */
+  private reporting = true;
 
-  constructor(private readonly script: Script) {
-    this.entityIds = new Set(script.entities.map((e) => e.id));
-    this.spotIds = new Set(script.spots.map((s) => s.id));
+  constructor(
+    private readonly script: Script,
+    private readonly library: SpeechLibrary,
+  ) {
+    this.members = script.entities.flatMap((entity, i) => expand(entity, ["entities", i]));
+    this.ids = {
+      entities: new Set(this.members.map(({ entity }) => entity.id)),
+      spots: new Set(script.spots.map(({ id }) => id)),
+    };
   }
 
   run(): Compiled {
-    const { meta, audio, spots, entities, shots } = this.script;
-    this.checkUniqueIds();
-    const set = this.resolveWorld();
+    const { meta, audio, narrator, shots } = this.script;
+    this.checkIds();
+    const world = this.resolveWorld();
+    this.placeEverything(world);
 
-    spots.forEach((spot, i) => {
-      const position = this.place(spot.relation, ["spots", i, "relation"], false);
-      if (position) this.spots.set(spot.id, position);
-    });
-    entities.forEach((entity, i) => this.addEntity(entity, ["entities", i]));
-    // Facing needs everyone to be in place first.
-    entities.forEach((entity, i) => this.setFacing(entity, ["entities", i, "facing"]));
-
+    const context: Context = {
+      scene: this.scene,
+      library: this.library,
+      narrator,
+      pace: audio.pace,
+      checkId: (id, kind, path) => this.checkId(id, kind, path),
+      report: (severity, path, message) => this.report(severity, path, message),
+    };
     let start = 0;
-    const plans: ShotPlan[] = [];
+    const spans: { shot: Shot; start: number; end: number }[] = [];
     shots.forEach((shot, i) => {
-      const end = start + shot.duration;
-      this.compileShot(shot, start, ["shots", i]);
-      const cast = [...this.actors.values()];
-      const props = [...this.props.values()];
-      const camera = planCamera(shot.camera, { start, end }, cast, props, set, meta.resolution);
-      plans.push({ id: shot.id, start, end, camera });
+      const path = ["shots", i];
+      this.checkCamera(shot, path);
+      // Recordings can be longer than expected, so a shot with speech always has room for them.
+      const speaks = shot.actions.some((action) => action.do === "say");
+      const duration =
+        shot.duration === undefined || speaks
+          ? Math.max(shot.duration ?? 0, this.measure(context, shot, start, path))
+          : shot.duration;
+      const end = start + duration;
+      scheduleShot(context, shot, start, duration, path);
+      spans.push({ shot, start, end });
       start = end;
     });
-
+    if (start > MAX_DURATION) {
+      this.error(
+        ["shots"],
+        `A video can be up to ${MAX_DURATION} seconds long, and this is ${Math.round(start)}.`,
+      );
+    }
     if (this.issues.some((issue) => issue.severity === "error")) return { issues: this.issues };
 
+    const speech = this.scene.speech.sort((a, b) => a.start - b.start);
+    const actors = [...this.scene.actors.values()];
+    planAttention(actors, speech);
+    // Cameras come last, because they depend on where everyone is and what they're looking at.
+    const filming = {
+      actors,
+      props: [...this.scene.props.values()],
+      speech,
+      world,
+      resolution: meta.resolution,
+    };
+    const plans = spans.map(({ shot, ...span }): ShotPlan => ({
+      id: shot.id,
+      ...span,
+      cuts: planCamera(shot.camera, span, filming),
+      fadeIn: shot.transition !== "cut",
+      fadeOut: shot.fade_out,
+    }));
+    const subtitles = resolveSubtitles(this.script.subtitles);
     const timeline: Timeline = {
       fps: meta.fps,
       duration: start,
       resolution: meta.resolution,
       seed: meta.seed,
       pack: meta.pack,
-      world: set,
+      world,
       audio,
-      props: [...this.props.values()],
-      sfx: this.sfx.sort((a, b) => a.time - b.time),
+      subtitles,
+      captions: planCaptions(speech, subtitles, meta.resolution),
+      titles: this.scene.titles.sort((a, b) => a.start - b.start),
+      speech,
+      props: [...this.scene.props.values()].map(
+        ({ id, parts, bounds, obstacle, life, gripHeight, history }): PropPlan => ({
+          id,
+          parts,
+          bounds,
+          obstacle,
+          life,
+          gripHeight,
+          history,
+        }),
+      ),
+      sfx: this.scene.sfx.sort((a, b) => a.time - b.time),
       // Tape belongs on a stage, not on grass.
-      marks: set.environment === "stage" ? [...this.spots.values()] : [],
-      actors: [...this.actors.values()],
+      marks: world.environment === "stage" ? [...this.scene.spots.values()] : [],
+      actors: [...this.scene.actors.values()],
       shots: plans,
     };
-    this.checkStaging(timeline);
+    checkStaging(timeline, {
+      areas: AREAS[world.environment],
+      contacts: this.scene.contacts,
+      warn: (id, message) => {
+        const member = this.members.find(({ entity }) => entity.id === id);
+        this.report("warning", member?.path ?? ["entities"], message);
+      },
+    });
     return { timeline, issues: this.issues };
+  }
+
+  /** Tries a shot with plenty of time, to see how much it needs. Then undoes everything. */
+  private measure(context: Context, shot: Shot, start: number, path: Path): number {
+    const restore = this.scene.save();
+    this.reporting = false;
+    const needed = scheduleShot(context, shot, start, MAX_SHOT, path);
+    this.reporting = true;
+    restore();
+    const duration = Math.max(SHORTEST_SHOT, Math.ceil((needed + SHOT_PAUSE) * 10) / 10);
+    return Math.min(MAX_SHOT, duration);
   }
 
   // --- Reporting --------------------------------------------------------------------------
 
+  private report(severity: Issue["severity"], path: Path, message: string): void {
+    if (this.reporting) this.issues.push({ severity, path, message });
+  }
+
   private error(path: Path, message: string): void {
-    this.issues.push({ severity: "error", path, message });
+    this.report("error", path, message);
   }
 
   private warn(path: Path, message: string): void {
-    this.issues.push({ severity: "warning", path, message });
+    this.report("warning", path, message);
   }
 
-  private unsupported(path: Path, subject: string): void {
-    this.error(path, `${subject} supported yet. Remove this line for now.`);
-  }
-
-  private checkUniqueIds(): void {
-    const check = (list: { id: string }[], key: string, seen = new Set<string>()) => {
-      list.forEach(({ id }, i) => {
-        if (seen.has(id)) this.error([key, i, "id"], `The id "${id}" is already in use`);
+  private checkIds(): void {
+    const { spots, shots } = this.script;
+    const check = (items: { id: string; path: Path }[], seen = new Set<string>()) => {
+      for (const { id, path } of items) {
+        if (seen.has(id)) this.error([...path, "id"], `The id "${id}" is already in use`);
+        if (id === AUDIENCE) this.error([...path, "id"], `"${id}" always means the audience`);
         seen.add(id);
-      });
-      return seen;
+      }
     };
     // Actions can target both spots and entities, so those share one set of names.
-    check(this.script.entities, "entities", check(this.script.spots, "spots"));
-    check(this.script.shots, "shots");
+    check([
+      ...spots.map(({ id }, i) => ({ id, path: ["spots", i] })),
+      ...this.members.map(({ entity, path }) => ({ id: entity.id, path })),
+    ]);
+    check(shots.map(({ id }, i) => ({ id, path: ["shots", i] })));
   }
 
-  /** Reports an id that doesn't exist, suggesting a similar one. */
-  private checkId(id: string, kind: "actor" | "spot" | "target", path: Path): boolean {
-    if (kind === "actor" && this.props.has(id)) {
+  /** Reports an id that doesn't exist or is the wrong kind, suggesting a similar one. */
+  private checkId(id: string, kind: "actor" | "target" | "prop", path: Path): boolean {
+    const actors = this.members
+      .filter(({ entity }) => entity.archetype === "character")
+      .map(({ entity }) => entity.id);
+    const props = [...this.ids.entities].filter((other) => !actors.includes(other));
+    if (kind === "actor" && props.includes(id)) {
       this.error(path, `"${id}" can't do anything yet. Only characters can.`);
       return false;
     }
-    const entities = [...this.entityIds].filter((e) => kind !== "actor" || !this.props.has(e));
-    const known = [...(kind === "spot" ? [] : entities), ...(kind === "actor" ? [] : this.spotIds)];
+    if (kind === "prop" && (actors.includes(id) || this.ids.spots.has(id))) {
+      this.error(path, `This needs an object, and "${id}" isn't one.`);
+      return false;
+    }
+    const known = { actor: actors, prop: props, target: [...this.ids.entities, ...this.ids.spots] }[
+      kind
+    ];
     if (known.includes(id)) return true;
-    const noun = { actor: "character", spot: "spot", target: "character, object or spot" }[kind];
-    const hint = didYouMean(id, known) || (known.length ? ` Known: ${known.join(", ")}` : "");
+    const noun = { actor: "character", prop: "object", target: "character, object or spot" }[kind];
+    const copies = known.filter((other) => other.startsWith(`${id}_`));
+    const hint = copies.length
+      ? ` There are several copies. Use one of: ${copies.join(", ")}`
+      : didYouMean(id, known) || (known.length ? ` Known: ${known.join(", ")}` : "");
     this.error(path, `There is no ${noun} called "${id}".${hint}`);
     return false;
+  }
+
+  private checkCamera({ camera, transition }: Shot, path: Path): void {
+    for (const key of ["subject", "other", "a", "b"] as const) {
+      const id = (camera as Partial<Record<typeof key, string>>)[key];
+      if (id !== undefined) this.checkId(id, "target", [...path, "camera", key]);
+    }
+    if (camera.type === "static_at" && typeof camera.look_at === "string") {
+      this.checkId(camera.look_at, "target", [...path, "camera", "look_at"]);
+    }
+    if (transition === "dissolve") {
+      this.warn(
+        [...path, "transition"],
+        `"dissolve" isn't ready yet, so this shot fades in from black instead.`,
+      );
+    }
   }
 
   // --- The world --------------------------------------------------------------------------
@@ -265,510 +374,193 @@ class Compiler {
 
   // --- Setting the scene ------------------------------------------------------------------
 
-  private place(place: Placement, path: Path, allowSpot: boolean): Position | undefined {
-    if (place.type === "center") return { x: 0, z: 0 };
-    if (place.type === "at" && place.x !== undefined && place.z !== undefined) {
-      return { x: place.x, z: place.z };
-    }
-    if (place.type === "at_spot" && allowSpot) {
-      this.checkId(place.spot, "spot", [...path, "spot"]);
-      return this.spots.get(place.spot);
-    }
-    const name = place.type === "at" ? 'Placing "at" a target' : `"${place.type}" here`;
-    const options = allowSpot ? "center, at (x and z) or at_spot" : "center or at (x and z)";
-    this.error([...path, "type"], `${name} isn't supported yet. Use ${options} for now.`);
-    return undefined;
-  }
-
-  private addEntity(entity: Entity, path: Path): void {
-    if (entity.archetype === "character") this.addActor(entity, path);
-    else this.addProp(entity, path);
-  }
-
-  private addProp(entity: Entity, path: Path): void {
-    const { id, archetype, variant } = entity;
-    const model = resolveModel(archetype, this.script.meta.pack, variant);
-    if (!model) {
-      const hint = didYouMean(archetype, ["character", ...CATALOG.keys()]);
-      this.error([...path, "archetype"], `There is no "${archetype}".${hint}`);
-      // Register a stand-in, so that this entity's other uses aren't reported too.
-    }
-    if (model?.fallback) this.warn([...path, "archetype"], model.fallback);
-    if (model && variant !== undefined) {
-      const variants = variantsOf(CATALOG.get(archetype)!);
-      if (!variants.includes(variant)) {
-        const options = variants.length
-          ? didYouMean(variant, variants) || ` Use one of: ${variants.join(", ")}`
-          : " It only comes in one form.";
-        this.error([...path, "variant"], `"${archetype}" has no "${variant}" variant.${options}`);
+  private placeEverything({ environment }: World): void {
+    const { meta, spots } = this.script;
+    const items: LayoutItem[] = [];
+    spots.forEach(({ id, relation }, i) => {
+      const path = ["spots", i, "relation"];
+      if (relation.type === "around" || relation.type === "scatter") {
+        this.error([...path, "type"], `"${relation.type}" is for entities, not spots.`);
+        return;
       }
+      items.push({
+        id,
+        kind: "spot",
+        place: relation,
+        path,
+        // Leaves enough room for someone to stand there.
+        bounds: PERSON_BOUNDS,
+        obstacle: true,
+        attach: {},
+        copy: 0,
+        copies: 1,
+      });
+    });
+    const models = new Map<string, ReturnType<typeof resolveModel>>();
+    for (const { entity, path, copy, copies } of this.members) {
+      const { id, archetype, place, facing } = entity;
+      const person = archetype === "character";
+      const model = person ? undefined : this.checkProp(entity, path);
+      if (person) this.checkActor(entity, path);
+      models.set(id, model);
+      if (facing === id) this.error([...path, "facing"], `"${id}" can't face itself`);
+      else if (typeof facing === "string" && facing !== AUDIENCE) {
+        this.checkId(facing, "target", [...path, "facing"]);
+      }
+      items.push({
+        id,
+        kind: person ? "actor" : "prop",
+        place,
+        path: [...path, "place"],
+        facing: facing === AUDIENCE ? 0 : facing,
+        bounds: person ? PERSON_BOUNDS : (model?.bounds ?? NO_BOUNDS),
+        archetype: person ? undefined : archetype,
+        obstacle: person || (model?.obstacle ?? false),
+        attach: model?.attach ?? {},
+        copy,
+        copies,
+      });
     }
-    for (const key of ["body", "outfit", "look"] as const) {
+
+    const placed = solveLayout(items, {
+      seed: meta.seed,
+      environment,
+      areas: AREAS[environment],
+      report: (severity, path, message) => this.report(severity, path, message),
+    });
+    for (const { id } of spots) {
+      const spot = placed.get(id);
+      if (spot) this.scene.spots.set(id, { x: spot.x, z: spot.z });
+    }
+    for (const { entity } of this.members) {
+      const { id, archetype, look, voice } = entity;
+      const { x, y, z, yaw, seat } = placed.get(id)!;
+      if (archetype === "character") {
+        const index = this.scene.actors.size;
+        this.scene.voices.set(id, voice ?? DEFAULT_VOICES[index % DEFAULT_VOICES.length]!);
+        this.scene.actors.set(id, {
+          id,
+          look: resolveLook(look),
+          start: { x, z, yaw },
+          moves: [],
+          turns: [],
+          clips: [],
+          gestures: [],
+          seats: [],
+          parts: {},
+          faces: [],
+          lines: [],
+          attention: [],
+          sips: [],
+          idleOffset: index * 0.7,
+        });
+        if (seat) startSeated(this.scene, this.scene.actors.get(id)!, seat);
+        continue;
+      }
+      const model = models.get(id);
+      const bounds = model?.bounds ?? NO_BOUNDS;
+      const attach = model?.attach ?? {};
+      this.scene.props.set(id, {
+        id,
+        parts: model?.parts ?? [],
+        bounds,
+        // Small things can be stepped around or picked up, and never block the way.
+        obstacle:
+          (model?.obstacle ?? false) &&
+          y === 0 &&
+          !(isCarryable({ bounds, attach }) && this.isCarried(id)),
+        life: model?.life ?? {},
+        gripHeight: attach.grip?.[1] ?? (bounds.min[1] + bounds.max[1]) / 2,
+        attach,
+        history: [{ start: 0, x, y, z, yaw }],
+      });
+    }
+    for (const member of this.members) this.placeInHands(member);
+  }
+
+  private placeInHands({ entity: { id, place }, path }: Member): void {
+    if (place.type !== "held_by") return;
+    const targetPath = [...path, "place", "target"];
+    const prop = this.scene.props.get(id);
+    const actor = this.scene.actors.get(place.target);
+    const held = this.scene.holding.get(place.target);
+    if (!prop) this.error([...path, "place", "type"], "Only objects can be held.");
+    else if (!actor) this.error(targetPath, `Only characters can hold things.`);
+    else if (!isCarryable(prop)) this.error(targetPath, `"${id}" is too big to hold.`);
+    else if (held) this.error(targetPath, `${actor.id} is already holding "${held.prop}".`);
+    else startHolding(this.scene, actor, prop);
+  }
+
+  private isCarried(id: string): boolean {
+    const member = this.members.find(({ entity }) => entity.id === id);
+    if (member?.entity.place.type === "held_by") return true;
+    return this.script.shots.some((shot) =>
+      shot.actions.some((action) => action.do === "pick_up" && action.target === id),
+    );
+  }
+
+  private checkProp(
+    { archetype, variant, ...entity }: Entity,
+    path: Path,
+  ): ReturnType<typeof resolveModel> {
+    for (const key of ["body", "outfit", "look", "voice"] as const) {
       if (entity[key] === undefined) continue;
       const fix = key === "look" ? 'Use "variant" to change its color.' : "Remove this line.";
       this.error([...path, key], `Only characters have this. ${fix}`);
     }
-    const position = this.place(entity.place, [...path, "place"], true);
-    this.props.set(id, {
-      id,
-      x: 0,
-      z: 0,
-      ...position,
-      yaw: 0,
-      parts: model?.parts ?? [],
-      bounds: model?.bounds ?? { min: [0, 0, 0], max: [0, 0, 0] },
-      obstacle: model?.obstacle ?? false,
-    });
-  }
-
-  private addActor(entity: Entity, path: Path): void {
-    if (entity.body) this.unsupported([...path, "body"], "Body types aren't");
-    if (entity.variant) this.unsupported([...path, "variant"], "Variants aren't");
-    if (entity.outfit && entity.outfit !== "casual") {
-      this.error([...path, "outfit"], 'Only the "casual" outfit is supported for now.');
-    }
-    if (entity.look?.hair && entity.look.hair !== "short") {
-      this.error([...path, "look", "hair"], 'Only "short" hair is supported for now.');
-    }
-
-    const position = this.place(entity.place, [...path, "place"], true);
-    // A stand-in position lets us go on to check the rest of the script.
-    this.actors.set(entity.id, {
-      id: entity.id,
-      look: resolveLook(entity.look),
-      start: { x: 0, z: 0, ...position, yaw: 0 },
-      moves: [],
-      turns: [],
-      clips: [],
-      idleOffset: this.actors.size * 0.7,
-    });
-  }
-
-  private setFacing({ id, facing }: Entity, path: Path): void {
-    const self = this.actors.get(id)?.start ?? this.props.get(id);
-    if (!self || facing === undefined) return;
-    if (typeof facing === "number") {
-      self.yaw = radians(facing);
-    } else if (facing === id) {
-      this.error(path, `"${id}" can't face itself`);
-    } else if (this.checkId(facing, "target", path)) {
-      const target = this.locate(facing, 0);
-      if (target) self.yaw = heading(self, target) ?? 0;
-    }
-  }
-
-  /** Where something is at a moment, if we were able to place it. */
-  private locate(id: string, t: number): Position | undefined {
-    const actor = this.actors.get(id);
-    return actor ? positionAt(actor, t) : (this.props.get(id) ?? this.spots.get(id));
-  }
-
-  // --- Shots ------------------------------------------------------------------------------
-
-  private compileShot(shot: Shot, shotStart: number, path: Path): void {
-    this.checkCamera(shot, path);
-
-    const queues = new Map<string, Queue>();
-    shot.actions.forEach((action, index) => {
-      const actionPath = [...path, "actions", index];
-      if (action.actor !== undefined) {
-        if (!this.checkId(action.actor, "actor", [...actionPath, "actor"])) return;
-      }
-      if (!isSupported(action)) {
-        this.error(
-          [...actionPath, "do"],
-          `"${action.do}" isn't supported yet. Use ${SUPPORTED.join(", ")} for now.`,
-        );
-        return;
-      }
-      if (action.do === "sfx") {
-        this.addSfx(action, shot, shotStart, actionPath);
-        return;
-      }
-      const actor = this.actors.get(action.actor);
-      if (!actor) return; // checkId() has already reported this
-      const queue = queues.get(actor.id) ?? {
-        actor,
-        items: [],
-        bookings: [],
-        last: { index: -1, start: 0, end: 0, loops: false },
-      };
-      queue.items.push({ action, index });
-      queues.set(actor.id, queue);
-    });
-
-    // Work in time order across the whole cast. By the time one character heads for another,
-    // we already know where that other character is.
-    for (;;) {
-      const next = [...queues.values()]
-        .filter((queue) => queue.items.length > 0)
-        .map((queue) => ({ queue, start: nextStart(queue) }))
-        .sort((a, b) => a.start - b.start)[0];
-      if (!next) break;
-      const { action, index } = next.queue.items.shift()!;
-      this.schedule(next.queue, action, index, next.start, shot, shotStart, [
-        ...path,
-        "actions",
-        index,
-      ]);
-    }
-  }
-
-  /** Sounds don't keep anyone busy, so they aren't part of a character's schedule. */
-  private addSfx(
-    { t = 0, sound, volume = 1, actor }: Extract<Action, { do: "sfx" }>,
-    shot: Shot,
-    shotStart: number,
-    path: Path,
-  ): void {
-    if (t >= shot.duration - EPSILON) {
-      this.error(
-        [...path, "t"],
-        `This would play at ${secs(t)}, but the shot ends at ${secs(shot.duration)}.`,
-      );
-      return;
-    }
-    this.sfx.push({ time: shotStart + t, sound, volume, actor });
-  }
-
-  private checkCamera({ camera, transition }: Shot, path: Path): void {
-    for (const key of ["subject", "other", "a", "b"] as const) {
-      const id = (camera as Partial<Record<typeof key, string>>)[key];
-      if (id !== undefined) this.checkId(id, "target", [...path, "camera", key]);
-    }
-    if (camera.type === "static_at" && typeof camera.look_at === "string") {
-      this.checkId(camera.look_at, "target", [...path, "camera", "look_at"]);
-    }
-    if (camera.type !== "wide") {
-      this.warn(
-        [...path, "camera", "type"],
-        `The "${camera.type}" camera isn't ready yet, so this shot uses "wide".`,
-      );
-    }
-    if (camera.move !== "none" && camera.move !== "slow_push_in") {
-      this.warn(
-        [...path, "camera", "move"],
-        `The "${camera.move}" move isn't ready yet, so the camera stays still.`,
-      );
-    }
-    if (transition !== "cut") {
-      this.warn(
-        [...path, "transition"],
-        `The "${transition}" transition isn't ready yet, so this shot starts with a cut.`,
-      );
-    }
-  }
-
-  private schedule(
-    queue: Queue,
-    action: Action,
-    index: number,
-    start: number,
-    shot: Shot,
-    shotStart: number,
-    path: Path,
-  ): void {
-    const { actor, last } = queue;
-    const parallel = action.parallel ?? false;
-    const timePath = action.t === undefined ? path : [...path, "t"];
-
-    if (!parallel && start < last.start - EPSILON) {
-      this.error(timePath, `List ${actor.id}'s actions in the order they happen.`);
-      return;
-    }
-    if (!parallel && start < last.end - EPSILON) {
-      this.error(
-        timePath,
-        `This starts at ${secs(start)}, but ${actor.id} is busy with action ${last.index + 1} ` +
-          `until ${secs(last.end)}. Remove "t" to start right after it, or use a later time.`,
-      );
-      return;
-    }
-    if (start >= shot.duration - EPSILON) {
-      this.error(
-        timePath,
-        action.t === undefined && last.loops
-          ? `This never starts, because action ${last.index + 1} loops until the shot ends. ` +
-              `Give this action a "t" to say when the loop should stop.`
-          : `This would start at ${secs(start)}, but the shot ends at ${secs(shot.duration)}. ` +
-              `Make the shot longer or start this sooner.`,
-      );
-      return;
-    }
-
-    const loops = action.do === "play" && action.loop === true;
-    // A loop runs until the actor's next action that has a set time.
-    const following = queue.items.find((item) => !item.action.parallel)?.action;
-    const loopEnd = Math.min(shot.duration, Math.max(start, following?.t ?? shot.duration));
-    const planned = this.plan(actor, action, shotStart + start, shotStart + loopEnd, path);
-    if (!planned) return;
-
-    const booking: Booking = {
-      index,
-      start,
-      end: planned.end - shotStart,
-      parallel,
-      uses: planned.uses,
-    };
-    for (const other of queue.bookings) {
-      const overlaps = booking.start < other.end - EPSILON && other.start < booking.end - EPSILON;
-      if (!overlaps || !booking.uses.some((use) => other.uses.includes(use))) continue;
-      this.error(
-        path,
-        `This can't run at the same time as action ${other.index + 1}, ` +
-          `because both control how ${actor.id} moves.`,
-      );
-      return;
-    }
-    if (booking.end > shot.duration + EPSILON) {
-      this.warn(
-        path,
-        `This needs until ${secs(booking.end)}, but the shot ends at ${secs(shot.duration)}, ` +
-          `so it gets cut off.`,
-      );
-    }
-
-    planned.commit(shotStart + shot.duration);
-    queue.bookings.push(booking);
-    if (!parallel) queue.last = { index, start, end: booking.end, loops };
-  }
-
-  /** Works out what an action does. Nothing changes until `commit` is called. */
-  private plan(
-    actor: ActorTrack,
-    action: Action,
-    start: number,
-    loopEnd: number,
-    path: Path,
-  ): { end: number; uses: Channel[]; commit(cutoff: number): void } | undefined {
-    switch (action.do) {
-      case "wait":
-        return { end: start + action.duration, uses: [], commit() {} };
-
-      case "emote":
-        this.warn([...path, "face"], "Faces don't change yet, so this has no effect.");
-        return { end: start, uses: [], commit() {} };
-
-      case "play": {
-        // Plain objects inherit names like "constructor", so check that this one is ours.
-        const info = Object.hasOwn(HUMANOID_CLIPS, action.clip)
-          ? HUMANOID_CLIPS[action.clip]
-          : undefined;
-        if (!info || info.strideLength !== undefined) {
-          const names = Object.keys(HUMANOID_CLIPS).filter(
-            (name) => HUMANOID_CLIPS[name]!.strideLength === undefined,
-          );
-          this.error(
-            [...path, "clip"],
-            info
-              ? `"${action.clip}" only works while moving. Use "walk_to" instead.`
-              : `Unknown clip "${action.clip}".` +
-                  (didYouMean(action.clip, names) || ` Use one of: ${names.join(", ")}`),
-          );
-          return undefined;
-        }
-        const end = action.loop ? loopEnd : start + info.duration * (action.times ?? 1);
-        return {
-          end,
-          uses: ["legs", "body"],
-          commit: (cutoff) =>
-            insert(actor.clips, { clip: action.clip, start, end: Math.min(end, cutoff) }),
-        };
-      }
-
-      case "face": {
-        const yaw =
-          action.angle !== undefined
-            ? radians(action.angle)
-            : this.headingTo(actor, action.target!, start, [...path, "target"]);
-        if (yaw === undefined) return undefined;
-        const turn = planTurn(actor, yaw, start);
-        return { end: turn.end, uses: ["turn"], commit: turn.commit };
-      }
-
-      case "walk_to": {
-        const speed =
-          typeof action.speed === "number" ? action.speed : SPEEDS[action.speed ?? "walk"];
-        if (speed < WALK_SPEED.min || speed > WALK_SPEED.max) {
-          this.error(
-            [...path, "speed"],
-            `Walking works from ${WALK_SPEED.min} to ${WALK_SPEED.max} m/s, and this is ` +
-              `${speed} m/s. Use slow, walk, brisk, or a number in that range.`,
-          );
-          return undefined;
-        }
-        const yaw = this.headingTo(actor, action.target, start, [...path, "target"]);
-        if (yaw === undefined) return undefined;
-
-        const from = positionAt(actor, start);
-        const target = this.locate(action.target, start)!;
-        const gap = Math.hypot(target.x - from.x, target.z - from.z);
-        const prop = this.props.get(action.target);
-        const natural = prop?.obstacle
-          ? stoppingDistance(prop, from)
-          : this.actors.has(action.target)
-            ? PERSONAL_SPACE
-            : 0;
-        const stop = action.stop_distance ?? natural;
-        const distance = gap - stop;
-        const turn = planTurn(actor, yaw, start);
-        if (distance < 0.01) return { end: turn.end, uses: ["turn"], commit: turn.commit };
-
-        const end = turn.end + walkDuration(distance, speed);
-        const to = {
-          x: from.x + ((target.x - from.x) * distance) / gap,
-          z: from.z + ((target.z - from.z) * distance) / gap,
-        };
-        return {
-          end,
-          uses: ["legs", "turn", "body"],
-          commit: (cutoff) => {
-            turn.commit(cutoff);
-            if (turn.end >= cutoff) return;
-            const move: MoveSegment = {
-              start: turn.end,
-              end: Math.min(end, cutoff),
-              from,
-              to,
-              distance,
-              speed,
-            };
-            const clip: ClipSegment = { clip: "walk", start: move.start, end: move.end, move };
-            insert(actor.moves, move);
-            insert(actor.clips, clip);
-          },
-        };
-      }
-
-      default:
-        return undefined; // isSupported() has already filtered these out
-    }
-  }
-
-  /** The yaw that faces a target. Keeps the current yaw when standing right on top of it. */
-  private headingTo(actor: ActorTrack, target: string, t: number, path: Path): number | undefined {
-    if (target === actor.id) {
-      this.error(path, `"${actor.id}" can't be their own target`);
+    const model = resolveModel(archetype, this.script.meta.pack, variant);
+    if (!model) {
+      const hint = didYouMean(archetype, ["character", ...CATALOG.keys()]);
+      this.error([...path, "archetype"], `There is no "${archetype}".${hint}`);
       return undefined;
     }
-    if (!this.checkId(target, "target", path)) return undefined;
-    const position = this.locate(target, t);
-    if (!position) return undefined; // its own error has already been reported
-    return heading(positionAt(actor, t), position) ?? yawAt(actor, t);
+    if (model.fallback) this.warn([...path, "archetype"], model.fallback);
+    const variants = variantsOf(CATALOG.get(archetype)!);
+    if (variant !== undefined && !variants.includes(variant)) {
+      const options = variants.length
+        ? didYouMean(variant, variants) || ` Use one of: ${variants.join(", ")}`
+        : " It only comes in one form.";
+      this.error([...path, "variant"], `"${archetype}" has no "${variant}" variant.${options}`);
+    }
+    return model;
   }
 
-  // --- Staging ----------------------------------------------------------------------------
-
-  /** Warns about things that would play but look wrong. Each is reported once. */
-  private checkStaging(timeline: Timeline): void {
-    const { actors, props, duration, shots, world } = timeline;
-    const { people, props: scenery } = AREAS[world.environment];
-    const reported = new Set<string>();
-    const once = (key: string, id: string, message: string) => {
-      if (reported.has(key)) return;
-      reported.add(key);
-      this.warn(["entities", this.script.entities.findIndex((e) => e.id === id)], message);
-    };
-    const checkArea = (id: string, { x, z }: Position, area: Area, when: string) => {
-      if (x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ) return;
-      once(
-        `${id} area`,
-        id,
-        `${id} is outside the set${when}. Keep x between ${area.minX} and ${area.maxX}, ` +
-          `and z between ${area.minZ} and ${area.maxZ}.`,
-      );
-    };
-
-    const obstacles = props.filter((prop) => prop.obstacle);
-    for (const prop of props) checkArea(prop.id, prop, scenery, "");
-    obstacles.forEach((a, i) => {
-      for (const b of obstacles.slice(i + 1)) {
-        if (overlap(a, b)) once(`${a.id} ${b.id}`, b.id, `${b.id} overlaps ${a.id}.`);
-      }
-    });
-
-    for (let t = 0; t <= duration; t += 0.1) {
-      const positions = actors.map((actor) => positionAt(actor, t));
-      actors.forEach(({ id }, i) => {
-        const a = positions[i]!;
-        checkArea(id, a, people, ` at ${secs(t)}`);
-        for (const prop of obstacles) {
-          if (!covers(prop, a, 0.1)) continue;
-          once(`${id} ${prop.id}`, id, `${id} walks into ${prop.id} at ${secs(t)}.`);
-        }
-        for (let j = i + 1; j < actors.length; j++) {
-          const b = positions[j]!;
-          if (Math.hypot(a.x - b.x, a.z - b.z) > 0.35) continue;
-          const other = actors[j]!.id;
-          once(`${id} ${other}`, other, `${other} bumps into ${id} at ${secs(t)}.`);
-        }
-      });
+  private checkActor({ body, variant, outfit, look }: Entity, path: Path): void {
+    const unsupported = (key: string, subject: string) =>
+      this.error([...path, key], `${subject} supported yet. Remove this line for now.`);
+    if (body) unsupported("body", "Body types aren't");
+    if (variant) unsupported("variant", "Variants aren't");
+    if (outfit && outfit !== "casual") {
+      this.error([...path, "outfit"], 'Only the "casual" outfit is supported for now.');
     }
-
-    const tall = obstacles.filter((prop) => prop.bounds.max[1] > BLOCKING_HEIGHT);
-    for (const shot of shots) {
-      for (const u of [0, 0.5, 0.99]) {
-        const t = shot.start + (shot.end - shot.start) * u;
-        const { camera } = sampleTimeline(timeline, t);
-        const eye = { x: camera.position[0], z: camera.position[2] };
-        for (const actor of actors) {
-          const blocker = tall.find((prop) => blocks(prop, eye, positionAt(actor, t)));
-          if (!blocker) continue;
-          once(
-            `${blocker.id} view`,
-            blocker.id,
-            `${blocker.id} hides ${actor.id} from the camera at ${secs(t)}. ` +
-              `Move it to the side, or behind everyone (a smaller z).`,
-          );
-        }
-      }
+    if (look?.hair && look.hair !== "short") {
+      this.error([...path, "look", "hair"], 'Only "short" hair is supported for now.');
     }
   }
 }
 
-/** The actions that can be played so far. */
-export const SUPPORTED = ["walk_to", "face", "play", "wait", "emote", "sfx"] as const;
-type SupportedAction = Extract<Action, { do: (typeof SUPPORTED)[number] }>;
+const NO_BOUNDS: LayoutItem["bounds"] = { min: [0, 0, 0], max: [0, 0, 0] };
 
-function isSupported(action: Action): action is SupportedAction {
-  return (SUPPORTED as readonly string[]).includes(action.do);
+/** Makes the copies for `around` and `scatter`, named tree_1, tree_2 and so on. */
+function expand(entity: Entity, path: Path): Member[] {
+  const { place, id } = entity;
+  const copies =
+    place.type === "scatter" ? place.count : place.type === "around" ? (place.count ?? 1) : 1;
+  if (copies === 1) return [{ entity, path, copy: 0, copies }];
+  return Array.from({ length: copies }, (_, copy) => ({
+    entity: { ...entity, id: `${id}_${copy + 1}` },
+    path,
+    copy,
+    copies,
+  }));
 }
 
-/** When a character's next action begins, in seconds from the shot's start. */
-function nextStart({ items, last }: Queue): number {
-  const { t, parallel } = items[0]!.action;
-  return t ?? (parallel ? last.start : last.end);
-}
-
-/** Keeps segments in time order. Parallel actions can be scheduled out of order. */
-function insert<T extends { start: number }>(segments: T[], segment: T): void {
-  segments.push(segment);
-  segments.sort((a, b) => a.start - b.start);
-}
-
-function heading(from: Position, to: Position): number | undefined {
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  return Math.hypot(dx, dz) < 0.01 ? undefined : Math.atan2(dx, dz);
-}
-
-function planTurn(actor: ActorTrack, yaw: number, start: number) {
-  const from = yawAt(actor, start);
-  const by = Math.atan2(Math.sin(yaw - from), Math.cos(yaw - from)); // the shorter way round
-  const needed = Math.abs(by) > radians(1);
-  const duration = needed ? Math.max(MIN_TURN, Math.abs(by) / TURN_SPEED) : 0;
-  const end = start + duration;
-  return {
-    end,
-    commit(cutoff: number) {
-      if (needed) insert(actor.turns, { start, end: Math.min(end, cutoff), from, by, duration });
-    },
-  };
+function toHex(color: string): string {
+  return Object.hasOwn(COLORS, color) ? COLORS[color as keyof typeof COLORS] : color;
 }
 
 function resolveLook(look: Look = {}): ActorLook {
-  const hex = (color?: string) =>
-    color && Object.hasOwn(COLORS, color) ? COLORS[color as keyof typeof COLORS] : color;
+  const hex = (color?: string) => color && toHex(color);
   return {
     skin: look.skin_tone === undefined ? undefined : SKIN_TONES[look.skin_tone - 1],
     hair: hex(look.hair_color),
@@ -776,4 +568,68 @@ function resolveLook(look: Look = {}): ActorLook {
     bottom: hex(look.bottom_color),
     shoes: hex(look.shoe_color),
   };
+}
+
+function resolveSubtitles(subtitles: Subtitles): Subtitles {
+  return {
+    ...subtitles,
+    color: toHex(subtitles.color),
+    highlight: toHex(subtitles.highlight),
+  };
+}
+
+/**
+ * Makes people look at whoever is talking, and makes the speaker look at whoever spoke before
+ * them. Anything that the script says about where to look comes first.
+ */
+function planAttention(actors: readonly ActorTrack[], speech: readonly SpeechLine[]): void {
+  const spoken = speech.filter((line) => line.actor !== undefined);
+  for (const actor of actors) {
+    let previous: string | undefined;
+    for (const [i, { actor: speaker, start, end }] of spoken.entries()) {
+      const other = actors.find(({ id }) => id !== actor.id)?.id;
+      const of = speaker === actor.id ? (previous ?? other) : speaker;
+      // Each person reacts at a slightly different time.
+      const delay = speaker === actor.id ? 0 : 0.15 + (hashText(`${actor.id} ${i}`) % 35) / 100;
+      if (of) actor.attention.push({ start: start + delay, of });
+      const next = spoken[i + 1];
+      if (!next || next.start > end + 2.5) {
+        actor.attention.push({ start: Math.max(end + 0.8, start + delay + 0.7), of: null });
+      }
+      if (speaker !== actor.id) previous = speaker;
+    }
+  }
+}
+
+/** Splits what people say into subtitles. Only one is on screen at a time. */
+function planCaptions(
+  speech: readonly SpeechLine[],
+  { style }: Subtitles,
+  [width, height]: [number, number],
+): Caption[] {
+  if (style === "none") return [];
+  const tall = height > width;
+  const limits =
+    style === "classic"
+      ? { maxWords: 9, maxLetters: tall ? 34 : 48 }
+      : { maxWords: 4, maxLetters: tall ? 18 : 28 };
+  const captions: Caption[] = [];
+  for (const { text, start, end, levels } of speech) {
+    const words = timeWords(text, end - start, levels).map((word) => ({
+      ...word,
+      start: word.start + start,
+      end: word.end + start,
+    }));
+    const pieces = splitCaptions(words, limits);
+    pieces.forEach((piece, i) => {
+      const first = piece[0]!.start;
+      const last = piece[piece.length - 1]!.end;
+      const previous = captions[captions.length - 1];
+      if (previous) previous.end = Math.min(previous.end, first);
+      // Stays up through short pauses, so that the subtitles don't flicker.
+      const next = pieces[i + 1]?.[0]?.start;
+      captions.push({ start: first, end: next ?? last + 0.25, words: piece });
+    });
+  }
+  return captions;
 }

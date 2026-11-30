@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { encodeWav, mixTimeline } from "@theatre/audio";
+import { encodeWav, mixTimeline, type Voices } from "@theatre/audio";
 import type {} from "@theatre/engine/renderPage"; // types window.theatre
 import type { Timeline } from "@theatre/director";
 import { chromium } from "playwright";
@@ -21,6 +21,8 @@ const GL_FLAGS = {
 export interface RenderOptions {
   /** Where to write the MP4. Leave out to only hash the frames. */
   outFile?: string;
+  /** The recorded lines. Any that are missing are silent. */
+  voices?: Voices;
   /** Use the GPU if Chromium can reach one. Default: false. */
   gpu?: boolean;
   onProgress?: (done: number, total: number) => void;
@@ -40,13 +42,13 @@ export interface RenderResult {
 /** Renders a compiled script. It is plain data, so it can be handed to the browser as is. */
 export async function renderTimeline(
   timeline: Timeline,
-  { outFile, gpu = false, onProgress }: RenderOptions = {},
+  { outFile, voices, gpu = false, onProgress }: RenderOptions = {},
 ): Promise<RenderResult> {
   const [width, height] = timeline.resolution;
   const frameHashes: string[] = [];
   let encoder: Mp4Encoder | undefined;
   let frameError: unknown;
-  const wav = encodeWav(mixTimeline(timeline));
+  const wav = encodeWav(mixTimeline(timeline, voices));
   const audioHash = createHash("sha256").update(wav).digest("hex");
   let temporary: string | undefined;
 

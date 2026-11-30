@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "The Gift",
+    "description": "A small kindness, told as a vertical reel.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "sky": "day_clear"
+  },
+  "subtitles": {
+    "style": "box",
+    "highlight": "yellow",
+    "uppercase": true
+  },
+  "narrator": "male_deep",
+  "entities": [
+    {
+      "id": "table",
+      "archetype": "table",
+      "place": {
+        "type": "at",
+        "x": -1.2,
+        "z": -1.2
+      }
+    },
+    {
+      "id": "gift",
+      "archetype": "gift_box",
+      "place": {
+        "type": "on_top_of",
+        "target": "table"
+      },
+      "variant": "teal"
+    },
+    {
+      "id": "zara",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "yellow",
+        "bottom_color": "navy",
+        "shoe_color": "white"
+      },
+      "voice": "female_bright",
+      "place": {
+        "type": "at",
+        "x": -1.5,
+        "z": 0.9
+      },
+      "facing": 150
+    },
+    {
+      "id": "seat",
+      "archetype": "log",
+      "place": {
+        "type": "at",
+        "x": 1.2,
+        "z": -0.4
+      }
+    },
+    {
+      "id": "theo",
+      "archetype": "character",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "brown",
+        "top_color": "red",
+        "bottom_color": "gray"
+      },
+      "voice": "male_upbeat",
+      "place": {
+        "type": "at",
+        "x": 1.0,
+        "z": 1.2
+      },
+      "facing": 0
+    },
+    {
+      "id": "house",
+      "archetype": "house_small",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -11
+      }
+    },
+    {
+      "id": "tree",
+      "archetype": "tree_oak",
+      "place": {
+        "type": "scatter",
+        "area": "background",
+        "count": 5
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flower_patch",
+      "place": {
+        "type": "near",
+        "target": "seat"
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "alone",
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in",
+        "subject": "theo"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "say",
+          "text": "Theo thought everyone forgot his birthday.",
+          "style": "warm storyteller"
+        },
+        {
+          "t": 0.2,
+          "actor": "theo",
+          "do": "sit_on",
+          "target": "seat"
+        },
+        {
+          "actor": "theo",
+          "do": "emote",
+          "face": "sad"
+        },
+        {
+          "actor": "theo",
+          "do": "pose",
+          "duration": 1,
+          "head": {
+            "nod": 24
+          },
+          "torso": {
+            "lean": 16
+          }
+        }
+      ]
+    },
+    {
+      "id": "surprise",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "say",
+          "text": "But someone remembered.",
+          "style": "warm, with a smile"
+        },
+        {
+          "t": 0.6,
+          "actor": "zara",
+          "do": "pick_up",
+          "target": "gift"
+        },
+        {
+          "actor": "zara",
+          "do": "walk_to",
+          "target": "theo",
+          "stop_distance": 0.9
+        },
+        {
+          "actor": "zara",
+          "do": "say",
+          "text": "Happy birthday, Theo!",
+          "style": "bright and excited",
+          "gesture": false
+        },
+        {
+          "t": 6.5,
+          "actor": "theo",
+          "do": "relax"
+        },
+        {
+          "actor": "theo",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "theo",
+          "do": "look_at",
+          "target": "zara"
+        },
+        {
+          "actor": "theo",
+          "do": "stand_up"
+        }
+      ]
+    },
+    {
+      "id": "thanks",
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "zara",
+          "do": "give",
+          "item": "gift",
+          "to": "theo"
+        },
+        {
+          "t": 1.8,
+          "actor": "theo",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "theo",
+          "do": "say",
+          "text": "This is the best day ever!",
+          "style": "overjoyed",
+          "gesture": false
+        },
+        {
+          "actor": "theo",
+          "do": "drop"
+        },
+        {
+          "actor": "theo",
+          "do": "hug",
+          "target": "zara"
+        },
+        {
+          "t": 1.8,
+          "do": "sfx",
+          "sound": "chime",
+          "volume": 0.5
+        }
+      ]
+    }
+  ]
+}

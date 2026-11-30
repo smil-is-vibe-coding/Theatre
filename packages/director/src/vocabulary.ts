@@ -1,22 +1,30 @@
 import { CATALOG, HUMANOID_CLIPS, resolveModel } from "@theatre/assets";
-import { COLORS, MAX_DURATION, PACKS, SFX } from "@theatre/schema";
-import { AREAS, GROUNDS, SKIES, SUPPORTED } from "./compile";
+import { COLORS, FACES, MAX_DURATION, PACKS, SFX, TOUCH_POINTS, VOICES } from "@theatre/schema";
+import { AREAS, GROUNDS, SKIES } from "./compile";
+import { gestureNames, SUPPORTED } from "./schedule";
 
 /**
  * Describes everything a script can use so far, as compact text for a language model. It is
  * built from the same data that checks scripts, so the two can't disagree.
  */
 export function describeVocabulary(): string {
-  const clips = Object.entries(HUMANOID_CLIPS)
-    .filter(([, info]) => info.strideLength === undefined)
-    .map(([name, info]) => `${name} (${info.duration}s${info.loop ? ", loopable" : ""})`);
+  const clips = gestureNames().map((name) => {
+    const { duration, loop, legs } = HUMANOID_CLIPS[name]!;
+    return `${name} (${duration}s${loop ? ", loopable" : ""}${legs ? ", standing only" : ""})`;
+  });
 
   const groups = new Map<string, string[]>();
-  for (const { id, category, packs } of CATALOG.values()) {
+  for (const { id, category, packs, attach } of CATALOG.values()) {
     const { min, max } = resolveModel(id, undefined)!.bounds;
     const [w, h, d] = [0, 1, 2].map((i) => Number((max[i]! - min[i]!).toFixed(1)));
     const where = packs === "all" ? "" : ` only:${packs.join("+")}`;
-    const entry = `${id} ${w}x${h}x${d}${where}`;
+    const seats = Object.keys(attach).filter((name) => name.startsWith("seat")).length;
+    const spots = Object.keys(attach).filter((name) => !/^(seat|grip)/.test(name));
+    const extra =
+      (seats > 0 && category !== "vehicle" ? ` seats:${seats}` : "") +
+      (spots.includes("keyboard") ? " keyboard" : "") +
+      (category === "building" ? ` spots:${spots.join("+")}` : "");
+    const entry = `${id} ${w}x${h}x${d}${extra}${where}`;
     groups.set(category, [...(groups.get(category) ?? []), entry]);
   }
   const areas = Object.entries(AREAS).map(
@@ -28,6 +36,11 @@ export function describeVocabulary(): string {
   return [
     `Actions: ${SUPPORTED.join(", ")}`,
     `Clips for "play": ${clips.join(", ")}`,
+    `Faces for "emote": ${FACES.join(", ")}`,
+    `Points for "reach": ${TOUCH_POINTS.join(", ")}`,
+    `Voices: ${Object.entries(VOICES)
+      .map(([name, description]) => `${name} (${description.toLowerCase()})`)
+      .join(", ")}`,
     `Sounds for "sfx": ${SFX.join(", ")}`,
     `Colors (or any "#rrggbb"): ${Object.keys(COLORS).join(", ")}`,
     `Packs (visual styles): ${PACKS.join(", ")}`,

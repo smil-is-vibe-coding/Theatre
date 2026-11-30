@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// limiter allows a number of events in any period of time. It covers all users together, so
+// Limiter allows a number of events in any period of time. It covers all users together, so
 // it limits the total cost, and can't be avoided by pretending to be someone else.
-type limiter struct {
+type Limiter struct {
 	mu     sync.Mutex
 	limit  int
 	period time.Duration
@@ -15,11 +15,13 @@ type limiter struct {
 	now    func() time.Time
 }
 
-func newLimiter(limit int, period time.Duration) *limiter {
-	return &limiter{limit: limit, period: period, now: time.Now}
+// NewLimiter returns a limiter that nothing has used yet.
+func NewLimiter(limit int, period time.Duration) *Limiter {
+	return &Limiter{limit: limit, period: period, now: time.Now}
 }
 
-func (l *limiter) allow() bool {
+// Allow reports whether there is room for another event, and counts it if there is.
+func (l *Limiter) Allow() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()

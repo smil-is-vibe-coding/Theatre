@@ -1,16 +1,44 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { compileText } from "@theatre/director";
 import { formatIssue } from "@theatre/schema";
 import { renderTimeline } from "./render";
+import { geminiEngine, hdEngine, loadVoices, type VoiceEngine } from "./voices";
 
 const USAGE = `Usage: pnpm render <script.json> [options]
 
   -o, --out <file>  Where to write the video (default: out.mp4)
       --gpu         Use the GPU if available (faster, but pixels can vary between machines)
       --verify      Render a second time and check that every frame is identical
-  -h, --help        Show this help`;
+      --voices <v>  Who reads the lines (default: hd)
+                      hd      Free and unlimited, in English and Hindi. Downloads 92 MB once
+                      gemini  More languages, but the free tier is very limited
+                      none    No speech, but subtitles still appear
+  -h, --help        Show this help
+
+Gemini voices need the server, which "pnpm dev" starts. To use another one, set THEATRE_API to
+its address, and ACCESS_CODE if it needs one.`;
+
+const cacheFolder = (name: string) =>
+  fileURLToPath(new URL(`../../../.cache/${name}`, import.meta.url));
+
+function chooseEngine(name: string): VoiceEngine | undefined {
+  switch (name) {
+    case "hd":
+      return hdEngine(cacheFolder("models"), progress("Downloading voices (%)"));
+    case "gemini":
+      return geminiEngine(
+        process.env.THEATRE_API ?? "http://127.0.0.1:8787",
+        process.env.ACCESS_CODE,
+      );
+    case "none":
+      return undefined;
+    default:
+      throw new Error(`There are no "${name}" voices. Use hd, gemini or none.`);
+  }
+}
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -19,6 +47,7 @@ async function main(): Promise<void> {
       out: { type: "string", short: "o", default: "out.mp4" },
       gpu: { type: "boolean", default: false },
       verify: { type: "boolean", default: false },
+      voices: { type: "string", default: "hd" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -26,7 +55,15 @@ async function main(): Promise<void> {
   const [scriptFile] = positionals;
   if (!scriptFile || positionals.length > 1) throw new Error(USAGE);
 
-  const { input, timeline, issues } = compileText(await readFile(scriptFile, "utf8"));
+  const text = await readFile(scriptFile, "utf8");
+  const draft = compileText(text);
+  const engine = chooseEngine(values.voices);
+  const voices =
+    draft.timeline && engine
+      ? await loadVoices(draft.timeline, engine, cacheFolder("voices"), progress("Voices"))
+      : undefined;
+  // Compiled again, because the recordings decide how long each line takes.
+  const { input, timeline, issues } = voices ? compileText(text, voices.library) : draft;
   for (const issue of issues) {
     console.error(`${issue.severity}: ${formatIssue(input, issue)}`);
   }
@@ -41,6 +78,7 @@ async function main(): Promise<void> {
   const started = performance.now();
   const first = await renderTimeline(timeline, {
     outFile,
+    voices: voices?.samples,
     gpu: values.gpu,
     onProgress: progress("Frames"),
   });
@@ -51,6 +89,7 @@ async function main(): Promise<void> {
 
   if (values.verify) {
     const second = await renderTimeline(timeline, {
+      voices: voices?.samples,
       gpu: values.gpu,
       onProgress: progress("Verifying"),
     });

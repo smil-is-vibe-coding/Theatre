@@ -2,35 +2,30 @@
   "version": 1,
   "meta": {
     "title": "Cherry Blossoms",
-    "description": "Old friends meet again under the blossoms.",
+    "description": "Two old friends share a bench, and finally say it.",
     "pack": "anime",
     "fps": 30,
-    "resolution": [1920, 1080]
+    "resolution": [1080, 1920]
   },
   "world": {
     "environment": "outdoor",
     "ground": "stone",
     "sky": "sunset"
   },
-  "spots": [
+  "subtitles": {
+    "style": "reel",
+    "highlight": "pink"
+  },
+  "entities": [
     {
-      "id": "meet_left",
-      "relation": {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
         "type": "at",
-        "x": -0.6,
-        "z": 0.5
+        "x": 0,
+        "z": -0.6
       }
     },
-    {
-      "id": "meet_right",
-      "relation": {
-        "type": "at",
-        "x": 0.6,
-        "z": 0.5
-      }
-    }
-  ],
-  "entities": [
     {
       "id": "yuki",
       "archetype": "character",
@@ -41,12 +36,13 @@
         "bottom_color": "gray",
         "shoe_color": "black"
       },
+      "voice": "male_friendly",
       "place": {
         "type": "at",
-        "x": -0.6,
-        "z": 0.5
+        "x": -1.1,
+        "z": 1.5
       },
-      "facing": 180
+      "facing": 30
     },
     {
       "id": "hana",
@@ -58,20 +54,39 @@
         "bottom_color": "white",
         "shoe_color": "red"
       },
+      "voice": "female_gentle",
       "place": {
         "type": "at",
-        "x": 4.4,
-        "z": 0.5
+        "x": 1.6,
+        "z": 1.3
       },
       "facing": -90
+    },
+    {
+      "id": "tree_left",
+      "archetype": "cherry_blossom_tree",
+      "place": {
+        "type": "left_of",
+        "target": "bench",
+        "distance": 1.2
+      }
+    },
+    {
+      "id": "tree_right",
+      "archetype": "cherry_blossom_tree",
+      "place": {
+        "type": "right_of",
+        "target": "bench",
+        "distance": 1.6
+      }
     },
     {
       "id": "gate",
       "archetype": "shrine_gate",
       "place": {
-        "type": "at",
-        "x": 0,
-        "z": -5
+        "type": "behind",
+        "target": "bench",
+        "distance": 3
       }
     },
     {
@@ -84,92 +99,65 @@
       }
     },
     {
-      "id": "tree_1",
-      "archetype": "cherry_blossom_tree",
-      "place": {
-        "type": "at",
-        "x": -4.2,
-        "z": -3.6
-      }
-    },
-    {
-      "id": "tree_2",
-      "archetype": "cherry_blossom_tree",
-      "place": {
-        "type": "at",
-        "x": 4.4,
-        "z": -4
-      }
-    },
-    {
-      "id": "tree_3",
-      "archetype": "cherry_blossom_tree",
-      "place": {
-        "type": "at",
-        "x": -7,
-        "z": -8
-      }
-    },
-    {
-      "id": "bench",
-      "archetype": "bench",
-      "place": {
-        "type": "at",
-        "x": -3,
-        "z": -0.9
-      }
-    },
-    {
       "id": "lantern",
       "archetype": "lantern",
       "place": {
-        "type": "at",
-        "x": 2.6,
-        "z": -1.4
+        "type": "right_of",
+        "target": "bench",
+        "distance": 0.3
       }
-    },
-    {
-      "id": "bike",
-      "archetype": "bicycle_city",
-      "place": {
-        "type": "at",
-        "x": 3.4,
-        "z": -2
-      },
-      "facing": 80
     },
     {
       "id": "cat",
       "archetype": "cat",
       "place": {
         "type": "at",
-        "x": -2.1,
-        "z": 1.1
+        "x": -1.2,
+        "z": 0.4
       },
       "facing": 40
     }
   ],
   "shots": [
     {
-      "id": "waiting",
-      "duration": 4,
+      "id": "meet",
       "camera": {
-        "type": "wide",
-        "move": "slow_push_in",
-        "subject": "yuki"
+        "type": "wide"
       },
       "actions": [
         {
-          "t": 1.2,
+          "t": 0.3,
+          "actor": "yuki",
+          "do": "look_at",
+          "target": "hana"
+        },
+        {
           "actor": "yuki",
           "do": "play",
-          "clip": "shake_head"
+          "clip": "wave"
+        },
+        {
+          "parallel": true,
+          "actor": "yuki",
+          "do": "say",
+          "text": "You came!",
+          "style": "surprised and happy"
+        },
+        {
+          "t": 0.4,
+          "actor": "hana",
+          "do": "sit_on",
+          "target": "bench"
+        },
+        {
+          "actor": "yuki",
+          "do": "sit_on",
+          "target": "bench"
         }
       ]
     },
     {
-      "id": "reunion",
-      "duration": 7.5,
+      "id": "talk",
       "camera": {
         "type": "wide",
         "move": "slow_push_in"
@@ -177,73 +165,101 @@
       "actions": [
         {
           "t": 0.2,
-          "actor": "hana",
-          "do": "walk_to",
-          "target": "meet_right"
-        },
-        {
-          "actor": "hana",
-          "do": "play",
-          "clip": "bow"
-        },
-        {
-          "t": 2.4,
           "actor": "yuki",
           "do": "face",
           "target": "hana"
         },
         {
-          "actor": "yuki",
-          "do": "wait",
-          "duration": 1
+          "t": 0.2,
+          "actor": "hana",
+          "do": "face",
+          "target": "yuki"
         },
         {
           "actor": "yuki",
-          "do": "play",
-          "clip": "bow"
+          "do": "emote",
+          "face": "shy"
         },
         {
-          "t": 3.6,
-          "do": "sfx",
-          "sound": "chime",
-          "volume": 0.6
+          "actor": "yuki",
+          "do": "pose",
+          "duration": 0.8,
+          "head": {
+            "nod": 14,
+            "turn": 10
+          },
+          "torso": {
+            "lean": 6
+          }
+        },
+        {
+          "actor": "yuki",
+          "do": "say",
+          "text": "I have been waiting to tell you something.",
+          "style": "soft and a little nervous"
+        },
+        {
+          "actor": "yuki",
+          "do": "look_at",
+          "target": "hana"
         }
       ]
     },
     {
-      "id": "joy",
-      "duration": 4.5,
+      "id": "confession",
       "camera": {
-        "type": "wide"
+        "type": "wide",
+        "move": "slow_push_in"
       },
       "actions": [
         {
           "t": 0.2,
-          "actor": "hana",
-          "do": "face",
-          "angle": -15
-        },
-        {
-          "actor": "hana",
-          "do": "play",
-          "clip": "wave"
-        },
-        {
-          "t": 0.2,
           "actor": "yuki",
-          "do": "face",
-          "angle": 15
+          "do": "hold_hands",
+          "target": "hana"
         },
         {
           "actor": "yuki",
-          "do": "play",
-          "clip": "wave"
+          "do": "emote",
+          "face": "loving"
         },
         {
-          "t": 0.6,
+          "actor": "yuki",
+          "do": "say",
+          "text": "Every spring, I only hope to see you.",
+          "style": "tender and sincere",
+          "gesture": false
+        },
+        {
+          "t": 1.2,
+          "actor": "hana",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "t": 4.6,
+          "actor": "hana",
+          "do": "emote",
+          "face": "loving"
+        },
+        {
+          "actor": "hana",
+          "do": "say",
+          "text": "I feel the same way.",
+          "style": "gentle and emotional",
+          "gesture": false
+        },
+        {
+          "actor": "hana",
+          "do": "hug",
+          "target": "yuki",
+          "duration": 2.4
+        },
+        {
+          "t": 8.5,
           "do": "sfx",
           "sound": "magic",
-          "volume": 0.5
+          "volume": 0.4
         }
       ]
     }

@@ -43,10 +43,24 @@ type Entry = Part[] | { parts: Part[]; attach?: Record<string, Vec3>; similar?: 
 const { WOOD, DARK_WOOD, METAL, DARK, GLASS, LIGHT, WHITE } = r.COLORS;
 const flatPart = { turn: { axis: "x" as const, angle: 90 } };
 
-/** Something to sit on, with its seat height. */
-const sit = (parts: Part[], height = 0.45): Entry => ({
+/**
+ * Something to sit on. Wide seats have room for several people. Each point is where the hips
+ * go, far enough forward that the feet reach the floor in front.
+ */
+const sit = (parts: Part[], height = 0.45, width = 0.46, depth = 0.45): Entry => {
+  const count = Math.max(1, Math.floor(width / 0.62));
+  const gap = Math.min(0.72, width / count);
+  const seats = Array.from({ length: count }, (_, i): [string, Vec3] => [
+    i === 0 ? "seat" : `seat_${i + 1}`,
+    [(i - (count - 1) / 2) * gap, height, depth / 2 - 0.2],
+  ]);
+  return { parts, attach: Object.fromEntries(seats) };
+};
+
+/** Something with a handle or stems, held in one hand at this height. */
+const grip = (height: number, parts: Part[]): Entry => ({
   parts,
-  attach: { seat: [0, height, 0.05] },
+  attach: { grip: [0, height, 0] },
 });
 
 /** A building, with the named spots that every building needs. */
@@ -112,8 +126,16 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
   furniture: {
     chair: sit(r.seat(0.46, { back: 0.5 })),
     table: r.table(1.4, 0.75, 0.8),
-    sofa: sit(r.seat(2, { back: 0.42, arms: true, soft: true, height: 0.42, depth: 0.85 }), 0.42),
-    bed: { parts: r.bed(), attach: { lie: [0, 0.54, 0] } },
+    sofa: sit(
+      r.seat(2.3, { back: 0.42, arms: true, soft: true, height: 0.42, depth: 0.85 }),
+      0.42,
+      1.98,
+      0.85,
+    ),
+    bed: {
+      parts: r.bed(),
+      attach: { seat: [-0.36, 0.54, 0.825], seat_2: [0.36, 0.54, 0.825], lie: [0, 0.54, 0] },
+    },
     desk: [
       ...r.table(1.3, 0.75, 0.65),
       box(WOOD, [0.4, 0.5, 0.55], [0.4, 0.45, 0], { paint: true }),
@@ -126,21 +148,24 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       box("#3f7cac", [0.36, 0.28, 0.2], [0.2, 1.13, 0]),
     ],
     wardrobe: r.cabinet(1.2, 2, 0.6, DARK_WOOD, { columns: 2, front: WOOD }),
-    bench: sit(r.seat(1.6, { back: 0.4 })),
-    stool: sit(r.seat(0.36, { height: 0.5, depth: 0.36 }), 0.5),
+    bench: sit(r.seat(1.6, { back: 0.4 }), 0.45, 1.6),
+    stool: sit(r.seat(0.36, { height: 0.5, depth: 0.36 }), 0.5, 0.36, 0.36),
     lamp_floor: r.lamp(1.4, 0.42),
     tv: [
       box(DARK_WOOD, [1.4, 0.45, 0.4], [0, 0.225, 0]),
       box(DARK, [1.2, 0.7, 0.06], [0, 0.84, 0]),
       box("#4f90b8", [1.12, 0.62, 0.02], [0, 0.84, 0.035], { glow: true }),
     ],
-    computer: [
-      box(DARK, [0.2, 0.02, 0.16], [0, 0.01, 0]),
-      box(DARK, [0.04, 0.14, 0.04], [0, 0.08, -0.02]),
-      box(DARK, [0.56, 0.34, 0.04], [0, 0.31, 0]),
-      box("#6fb3d9", [0.52, 0.3, 0.02], [0, 0.31, 0.015], { glow: true }),
-      box(WHITE, [0.42, 0.02, 0.14], [0, 0.01, 0.22]),
-    ],
+    computer: {
+      parts: [
+        box(DARK, [0.2, 0.02, 0.16], [0, 0.01, 0]),
+        box(DARK, [0.04, 0.14, 0.04], [0, 0.08, -0.02]),
+        box(DARK, [0.56, 0.34, 0.04], [0, 0.31, 0]),
+        box("#6fb3d9", [0.52, 0.3, 0.02], [0, 0.31, 0.015], { glow: true }),
+        box(WHITE, [0.42, 0.02, 0.14], [0, 0.01, 0.22]),
+      ],
+      attach: { keyboard: [0, 0.02, 0.18] },
+    },
   },
   kitchen: {
     fridge: r.cabinet(0.75, 1.8, 0.7, "#dfe4e8", { rows: 2, front: "#f3f6f8" }),
@@ -166,6 +191,34 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
     ],
   },
   handheld: {
+    laptop: {
+      parts: [
+        box("#59616f", [0.35, 0.018, 0.24], [0, 0.009, 0], { paint: true }),
+        box(DARK, [0.3, 0.004, 0.12], [0, 0.02, -0.03]),
+        box("#59616f", [0.35, 0.235, 0.012], [0, 0.13, -0.145], {
+          turn: { axis: "x", angle: -14 },
+          paint: true,
+        }),
+        box("#9fd8ff", [0.325, 0.205, 0.006], [0, 0.131, -0.136], {
+          turn: { axis: "x", angle: -14 },
+          glow: true,
+        }),
+        box("#cfe9ff", [0.05, 0.05, 0.004], [0, 0.135, -0.153], {
+          turn: { axis: "x", angle: -14 },
+          glow: true,
+        }),
+      ],
+      attach: { keyboard: [0, 0.02, -0.02] },
+    },
+    mug: grip(0.06, [
+      cylinder("#e9e4d8", [0.1, 0.12, 0.1], [0, 0.06, 0], { paint: true }),
+      cylinder("#3b2417", [0.084, 0.004, 0.084], [0, 0.121, 0]),
+      box("#e9e4d8", [0.04, 0.07, 0.018], [0.062, 0.06, 0], { paint: true }),
+    ]),
+    marshmallow_stick: grip(0.06, [
+      cylinder(WOOD, [0.018, 0.7, 0.018], [0, 0.35, 0]),
+      cylinder("#fbf6ec", [0.07, 0.08, 0.07], [0, 0.69, 0]),
+    ]),
     phone: [
       box(DARK, [0.08, 0.02, 0.16], [0, 0.01, 0]),
       box("#7fc4e8", [0.07, 0.005, 0.14], [0, 0.0225, 0], { glow: true }),
@@ -174,28 +227,31 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       box("#8c3b4a", [0.18, 0.04, 0.25], [0, 0.02, 0], { paint: true }),
       box(WHITE, [0.16, 0.03, 0.02], [0, 0.02, 0.122]),
     ],
-    bag: [
+    bag: grip(0.45, [
       box("#3d6b8e", [0.36, 0.42, 0.2], [0, 0.21, 0], { paint: true }),
       box(DARK, [0.16, 0.06, 0.04], [0, 0.45, 0]),
-    ],
+    ]),
     box_small: [
       box("#b98d5c", [0.4, 0.32, 0.4], [0, 0.16, 0], { paint: true }),
       box("#d9c39a", [0.08, 0.01, 0.4], [0, 0.325, 0]),
     ],
     ball: [sphere("#e2543f", [0.24, 0.24, 0.24], [0, 0.12, 0], { paint: true })],
     sword_generic: r.tool(1, "blade"),
-    torch: [
+    torch: grip(0.15, [
       cylinder(DARK_WOOD, [0.06, 0.5, 0.06], [0, 0.25, 0]),
-      cone("#ffae3d", [0.14, 0.22, 0.14], [0, 0.6, 0], { glow: true }),
-    ],
-    umbrella: [
+      cone("#ffae3d", [0.14, 0.22, 0.14], [0, 0.6, 0], { glow: true, flame: true }),
+    ]),
+    umbrella: grip(0.1, [
       cylinder(DARK, [0.03, 0.85, 0.03], [0, 0.425, 0]),
       cone("#5a68b8", [1, 0.28, 1], [0, 0.94, 0], { paint: true }),
-    ],
-    flowers: r.sprigs(["#e66a8c", "#f2c14e", "#a678d8"], true).map((p) => ({
-      ...p,
-      at: [p.at[0] * 0.3, p.at[1], p.at[2] * 0.3],
-    })),
+    ]),
+    flowers: grip(
+      0.07,
+      r.sprigs(["#e66a8c", "#f2c14e", "#a678d8"], true).map((p) => ({
+        ...p,
+        at: [p.at[0] * 0.3, p.at[1], p.at[2] * 0.3],
+      })),
+    ),
     gift_box: [
       box("#c9485b", [0.36, 0.3, 0.36], [0, 0.15, 0], { paint: true }),
       box("#f4d36b", [0.07, 0.31, 0.37], [0, 0.155, 0]),
@@ -247,8 +303,8 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       ...[0, 60, 120].map((angle) =>
         box(DARK_WOOD, [0.9, 0.13, 0.13], [0, 0.07, 0], { turn: { axis: "y", angle } }),
       ),
-      cone("#ff8a2b", [0.45, 0.6, 0.45], [0, 0.42, 0], { glow: true }),
-      cone("#ffd75a", [0.25, 0.4, 0.25], [0.05, 0.36, 0.12], { glow: true }),
+      cone("#ff8a2b", [0.45, 0.6, 0.45], [0, 0.42, 0], { glow: true, flame: true }),
+      cone("#ffd75a", [0.25, 0.4, 0.25], [0.05, 0.36, 0.12], { glow: true, flame: true }),
     ],
     tent: [
       ...[1, -1].map((s) =>
@@ -286,14 +342,14 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
   },
   light: {
     lamp: r.lamp(0.35, 0.26),
-    lantern: [
+    lantern: grip(0.4, [
       box(DARK, [0.24, 0.04, 0.24], [0, 0.02, 0]),
       box(LIGHT, [0.17, 0.24, 0.17], [0, 0.16, 0], { glow: true }),
       cone(DARK, [0.28, 0.12, 0.28], [0, 0.34, 0]),
-    ],
+    ]),
     candle: [
       cylinder(WHITE, [0.07, 0.18, 0.07], [0, 0.09, 0], { paint: true }),
-      cone("#ffbe4a", [0.035, 0.08, 0.035], [0, 0.22, 0], { glow: true }),
+      cone("#ffbe4a", [0.035, 0.08, 0.035], [0, 0.22, 0], { glow: true, flame: true }),
     ],
   },
   nature: {
@@ -306,7 +362,12 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
     grass_patch: r.sprigs([], false),
     rock_small: r.rock(0.5, 0.32),
     rock_large: r.rock(1.7, 1.2),
-    log: [cylinder("#6d4a2f", [0.42, 1.6, 0.42], [0, 0.21, 0], { turn: { axis: "z", angle: 90 } })],
+    log: sit(
+      [cylinder("#6d4a2f", [0.42, 1.6, 0.42], [0, 0.21, 0], { turn: { axis: "z", angle: 90 } })],
+      0.42,
+      1.6,
+      0.42,
+    ),
     mushroom: [
       cylinder(WHITE, [0.1, 0.2, 0.1], [0, 0.1, 0]),
       sphere("#cf4436", [0.32, 0.2, 0.32], [0, 0.24, 0], { paint: true }),
@@ -847,7 +908,7 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
           ...[1, -1].map((s) => box(METAL, [0.08, 2.35, 0.08], [s * 1.5, 1.175, -0.6])),
           ...r.shift(r.seat(1.8), 0, -0.3),
         ],
-        attach: { seat: [0, 0.45, -0.25] },
+        attach: { seat: [-0.36, 0.45, -0.275], seat_2: [0.36, 0.45, -0.275] },
       }),
       atm: r.machine("#3f6f9c", 0.85, 1.7, 0.6),
       vending_machine: r.machine("#c9403a"),

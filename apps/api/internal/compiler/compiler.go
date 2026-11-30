@@ -27,14 +27,31 @@ type Report struct {
 	OK       bool     `json:"ok"`
 	Errors   []string `json:"errors"`
 	Warnings []string `json:"warnings"`
+	// Duration is the length of the video in seconds.
+	Duration float64 `json:"duration"`
+	// Script may differ slightly from the draft, to match the length in the brief.
+	Script string `json:"script"`
+}
+
+// Brief is what the user asked for. Empty fields aren't checked.
+type Brief struct {
+	// Pack is the visual style, where "" is the default one and nil allows any.
+	Pack *string `json:"pack,omitempty"`
+	// Duration is how long the video should be, in seconds.
+	Duration int `json:"duration,omitempty"`
+	// Resolution is a width and height in pixels.
+	Resolution []int `json:"resolution,omitempty"`
+	// Prompt is checked for quoted dialogue, which a new script must include.
+	Prompt string `json:"prompt,omitempty"`
+	IsNew  bool   `json:"isNew,omitempty"`
 }
 
 // Compiler is safe to use from several goroutines. It checks one script at a time.
 type Compiler struct {
 	// Vocabulary describes everything that a script can use.
 	Vocabulary string
-	// Example is a complete script, as JSON.
-	Example string
+	// Examples are complete scripts, as JSON.
+	Examples string
 
 	mu    sync.Mutex
 	vm    *goja.Runtime
@@ -59,7 +76,7 @@ func New() (*Compiler, error) {
 	c := &Compiler{vm: vm}
 	for name, target := range map[string]*string{
 		"vocabulary": &c.Vocabulary,
-		"example":    &c.Example,
+		"examples":   &c.Examples,
 	} {
 		f, err := function(name)
 		if err != nil {
@@ -77,22 +94,21 @@ func New() (*Compiler, error) {
 	return c, err
 }
 
-// Check reports the problems in a script. If pack is not nil, the script must use that visual
-// style, where "" means the default one.
-func (c *Compiler) Check(script string, pack *string) (Report, error) {
+// Check reports the problems in a script, and how it differs from the brief.
+func (c *Compiler) Check(script string, brief Brief) (Report, error) {
+	briefJSON, err := json.Marshal(brief)
+	if err != nil {
+		return Report{}, fmt.Errorf("write brief: %w", err)
+	}
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	packValue := goja.Undefined()
-	if pack != nil {
-		packValue = c.vm.ToValue(*pack)
-	}
 
 	// Stop waits for nothing, so the timer may still fire just after the call returns.
 	// Clearing the interrupt first means that it can't affect this call.
 	c.vm.ClearInterrupt()
 	timer := time.AfterFunc(checkTimeout, func() { c.vm.Interrupt("timed out") })
-	value, err := c.check(goja.Undefined(), c.vm.ToValue(script), packValue)
+	value, err := c.check(goja.Undefined(), c.vm.ToValue(script), c.vm.ToValue(string(briefJSON)))
 	timer.Stop()
 
 	var interrupted *goja.InterruptedError

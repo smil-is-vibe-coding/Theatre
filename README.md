@@ -1,17 +1,24 @@
 # Theatre
 
+[![CI](https://github.com/smil-is-vibe-coding/Theatre/actions/workflows/ci.yml/badge.svg)](https://github.com/smil-is-vibe-coding/Theatre/actions/workflows/ci.yml)
+
+![Four moments from the campfire example, with subtitles and an on-screen title](docs/campfire.jpg)
+
 Turns scripts into 3D story videos. See [PLAN.md](PLAN.md) for the full plan and
 [DECISIONS.md](DECISIONS.md) for choices made along the way.
 
-**Status:** Phases 0 to 3 are done, along with sound effects and AI scene writing. You can
-describe a scene or write it as JSON, preview it live with sound in six looks, and render it to
-MP4.
+**Status:** Phases 0 to 5 are done, except for checks that every camera avoids walls indoors. AI
+scene writing, sound, speech and subtitles also work. Describe a scene and choose its length, or
+write it as JSON, then download it as an MP4. Characters can sit, hug, hold hands, drink, type,
+read, carry things, show emotions and talk.
 
 ## Setup
 
 Needs Node 20.19+, Go 1.27+ and ffmpeg (with ffprobe, for the render tests).
 
 ```sh
+git clone https://github.com/smil-is-vibe-coding/Theatre.git
+cd Theatre
 corepack enable pnpm
 pnpm install
 pnpm --filter @theatre/renderer exec playwright install chromium
@@ -43,35 +50,105 @@ restart it.
 
 ## Writing a script
 
-The templates are in `examples/scripts`. To try them, pick one in the studio and edit its JSON.
+The examples are in `examples/scripts`. To try them, open one from the **Examples** screen, then edit
+its JSON in the **Studio**.
 The preview updates when you pause typing. Edits are saved in your browser; **Reset** restores
 the original.
 
-To make a video of an edited script, click **Download JSON**, then run
-`pnpm render path/to/script.json`.
+Click **Download video (MP4)** to make the video in your browser. Nothing is uploaded. The result is
+H.264 with AAC sound if the browser can make H.264. If it can't, the studio uses another format and
+says so. Speech is only included with HD voices on. You can also click **Download JSON**, then
+run `pnpm render path/to/script.json`, whose frames can be checked with `--verify`.
 
-- **`spots`** are named places, marked with tape on the stage floor.
-- **`meta.pack`** is the visual style: `voxel`, `brick`, `urban`, `realism` or `anime`. Leave it
-  out for the default look.
+- **`meta`**: `resolution` is `[1920, 1080]` for a wide video or `[1080, 1920]` for a reel. `pack` is
+  the visual style: `voxel`, `brick`, `urban`, `realism` or `anime`. Leave it out for the default.
 - **`world`** is the stage unless you set `"environment": "outdoor"`, with a `ground` and a `sky`.
-- **`entities`** are the characters and objects. The studio's **What can I change?** panel lists
-  all 224 objects. Objects can use `variant` for a color, and animals can be `small` or `large`.
-- **`shots`** play in order, and everyone stays where the last shot left them.
-- **`actions`** can be `walk_to`, `face`, `play`, `wait`, `sfx` or `emote` (which has no effect
-  yet).
-  - **With `t`**, an action starts that many seconds into its shot.
-  - **Without `t`**, it starts when that character's previous action ends. If you change an
-    earlier action, later ones without a `t` move to match. An `sfx` without a `t` plays at the
-    start of its shot.
-- **`audio`** sets how loud `effects` and `ambience` are, from 0 to 1.
+- **`subtitles`** has a `style` (`reel`, `box`, `classic` or `none`), and a `position`, `size`,
+  `color`, `highlight` and `uppercase`.
+- **`spots`** are named places. On the stage, they're marked with tape.
+- **`entities`** are the characters and objects. Characters can have a `voice`. Objects can use
+  `variant` for a color, and animals can be `small` or `large`.
+- **`shots`** play in order, and everything stays as the last shot left it. Leave out `duration`
+  and a shot lasts as long as it needs to. A shot with speech always has room for it.
+- **A shot's `camera`** is `auto` if you leave it out, which edits the shot by itself: it shows who is
+  talking, how others react, and everyone when people move. `"transition": "fade"` fades a shot in,
+  and `"fade_out": true` fades it to black.
+- **`audio`** sets how loud `effects`, `ambience` and `speech` are, from 0 to 1, and the `pace` of
+  speech, from 0.8 to 1.25.
+
+### Placing things
+
+Use exact positions (`at`, with `x` and `z`) for one or two things, and describe the rest:
+`near`, `left_of`, `right_of`, `in_front_of`, `behind`, `between`, `along`, `on_top_of`, `inside` (a
+room), `seated_on` (for characters), `held_by` (a character), and `at` with a building's `spot`. `around` and `scatter` make copies
+called `id_1`, `id_2` and so on. `distance` is the gap between edges. Left and right are as you see
+them when you look at the front of something. Change `meta.seed` for a different layout.
 
 On stage, `x` goes from -5 to 5, left to right as the audience sees it, and `z` goes from -2 at
 the curtain to 3 at the front. There is more room outdoors. Angles are in degrees: 0 faces the
 audience and 90 faces the audience's right.
 
-Features that aren't built yet give an error, so a video never silently leaves something out.
-Camera types and moves, transitions and `emote` give a warning instead. So do objects that a
-style doesn't have, collisions, and objects that hide a character.
+### Actions
+
+| To do this                           | Use                                                                  |
+| ------------------------------------ | -------------------------------------------------------------------- |
+| Move, going around obstacles         | `walk_to`, `run_to`, `follow`, `face`                                |
+| Use things                           | `sit_on`, `stand_up`, `pick_up`, `place_on`, `drop`, `give`, `reach` |
+| Use what they're holding             | `drink`, `eat`, `read`, and `type` on a laptop or computer           |
+| Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                        |
+| Show feelings                        | `emote` (the face), `look_at`, `play` (a gesture)                    |
+| Control any part of the body         | `pose`, then `relax`                                                 |
+| Speak, or narrate without an `actor` | `say`                                                                |
+| Show words on screen                 | `show_text`, with " · " between parts that appear one by one         |
+| Anything else                        | `wait`, `sfx`                                                        |
+
+For something that two characters do together, write the action for only one of them. They walk
+up to each other first if they need to.
+
+`pose` moves parts of the body to exact angles, on top of whatever else the character is doing.
+It only changes the angles you give, so you can build up a movement in small steps:
+
+```json
+{ "actor": "yuki", "do": "pose", "duration": 0.8, "head": { "nod": 14 }, "torso": { "lean": 6 } },
+{ "actor": "yuki", "do": "pose", "duration": 0.5, "right_arm": { "forward": 50, "bend": 100 } },
+{ "actor": "yuki", "do": "relax" }
+```
+
+The parts are `head`, `torso`, `body`, and the `left_` and `right_` `arm`, `hand` and `leg`. "Right"
+is always the character's own right. The studio's **What can I change?** panel lists every option.
+
+### Timing
+
+- **With `t`**, an action starts that many seconds into its shot. **Without `t`**, it starts when
+  that character's previous action ends.
+- **With `"parallel": true`**, an action runs alongside others, such as waving while walking. Two
+  actions can't control the same part of the body at once. `emote` and `look_at` take no time, so
+  they can happen during anything if you give them a `t`.
+- **People take turns to speak.** A line waits for anyone who is already talking. Anything else
+  the speaker does waits for their line, even if the recording is longer than expected.
+
+### Speech
+
+| Where                          | Voice                                                           |
+| ------------------------------ | --------------------------------------------------------------- |
+| Studio, with **HD voices** off | Your browser's own voice. It's instant, but timing is estimated |
+| Studio, with **HD voices** on  | Kokoro, running in your browser. Downloads about 92 MB, once    |
+| Videos from the studio         | The studio's HD voices, or no speech if they're off             |
+| Videos (`pnpm render`)         | Kokoro, running in Node. Downloads its own copy, once           |
+| Videos, with `--voices gemini` | Gemini, through the Go server. More languages, but very limited |
+
+Kokoro is free, has no limits, and reads **English and Hindi**. Browser voices can't be saved, so
+videos never use them. Turn on HD voices in the studio's **Reel** panel to hear what the video will
+sound like. Its timing should be very close to the video's, but may not be identical. Each line is
+only recorded once, and saved in your browser or in `.cache/voices`.
+
+`style` only changes the speed of HD voices, such as "slow and spooky". Use faces, poses and gestures
+to show feelings. Lines can include `<short pause>`. Hindi must be in Devanagari script. Lines in
+other languages that use the Latin alphabet are read as if they were English. The subtitle font
+covers English, most European languages and Hindi.
+
+**Don't publish the built studio or its Docker image with HD voices yet.** They include a copy of
+eSpeak NG (GPL v3), and we don't have its matching source. See [assets/LICENSES.md](assets/LICENSES.md).
 
 ## Sound
 
@@ -85,6 +162,17 @@ use the same mix. Browsers only allow sound after a first click or key press.
 The Go server in `apps/api` keeps the API key private. It asks Gemini for a script, checks it,
 and sends back any problems to be fixed, up to three times. To check scripts, it runs the same
 TypeScript code as the studio, bundled into `compiler.js`, so there is only one copy of the rules.
+You can choose a length from 5 to 180 seconds, and write up to 12,000 characters. The checker
+compares each new scene with the request:
+
+- **Dialogue in double quotes must be used word for word** in new scenes. Anything in quotes with at
+  least three words counts.
+- **The length should be within 8%.** First, the checker makes people talk up to 20% faster, or makes
+  shots slightly longer. Otherwise, it asks the AI for changes. If your own dialogue doesn't fit,
+  the video is longer, because your words are never cut. The studio shows the actual length.
+
+After the last try, the AI's best scene is used, even if it still has warnings.
+
 The AI's instructions are in `apps/api/internal/writer/prompt.md`. The lists of actions, objects
 and other options are added automatically.
 
@@ -93,22 +181,29 @@ and other options are added automatically.
 | `internal/compiler` | Runs the TypeScript script checker                         |
 | `internal/gemini`   | Calls Gemini, with time limits, retries and a backup model |
 | `internal/writer`   | Writes the request, and asks for corrections               |
+| `internal/voice`    | Records lines for `--voices gemini`, and saves them        |
 | `internal/web`      | Serves the API and the studio, and applies limits          |
 
-Prompts, and the current script when changing a scene, are sent to Google. The server doesn't log
+Prompts, and the current script when changing a scene, are sent to Google. Spoken lines are only sent to Google to be recorded if you use `--voices gemini`. Some browser voices work online, so the browser may send lines to its own provider. The server doesn't log
 them, and asks Gemini not to store them (`store: false`). **On Gemini's free tier, Google says it
 may use content to improve its products. On the paid tier, it says it doesn't.** Check Google's
 current terms before letting other people use the app.
 
 ## Deploying
 
-The Docker image holds the Go server and the studio. It doesn't render MP4s, which still happens
-on your own computer with `pnpm render`.
+**Before you share the studio or the Docker image,** read the warning under [Speech](#speech).
+
+The Docker image holds the Go server and the studio. The server doesn't make MP4s. Visitors' own
+browsers do, or you can use `pnpm render`. Browsers only allow this over HTTPS or on localhost.
 
 ```sh
 docker build -t theatre .
 docker run -p 8787:8787 -e GEMINI_API_KEY=... -e ACCESS_CODE=... theatre
 ```
+
+Recordings are kept in a temporary folder that is lost when the container stops. To keep them,
+set `SPEECH_DIR` to a folder on a volume that the container's user can write to. Nothing deletes
+old recordings, so check its size now and then.
 
 Set the key as a secret on your host, and always use HTTPS. With an API key set, the server won't
 start on a public address unless `ACCESS_CODE` is set too. The code only protects AI requests, so
@@ -126,3 +221,8 @@ lists all the settings. Also set a spending limit on your Google account.
 The studio and the renderer share all four steps. The renderer then reads back the pixels, sends
 them to Node over a WebSocket, hashes them, and streams them into ffmpeg. For live edits, the
 studio calls `Theatre.setTimeline`, which switches timelines without reloading the model.
+
+## License
+
+Theatre doesn't have a license yet. Other people's packages and assets have their own licenses. See
+[assets/LICENSES.md](assets/LICENSES.md) for the main ones, and what needs to be done before launch.

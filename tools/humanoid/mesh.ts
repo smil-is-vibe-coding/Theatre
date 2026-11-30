@@ -1,6 +1,4 @@
-import type { Vec3 } from "./math";
-import { lerp, smoothstep } from "./math";
-import { BONE_NAMES, restPosition } from "./skeleton";
+import { BONE_NAMES, lerp, restPosition, smoothstep, type Vec3 } from "@theatre/rig";
 
 /** Bone influences for a vertex: up to four [bone name, weight] pairs summing to 1. */
 export type Weights = [string, number][];
@@ -254,6 +252,7 @@ export function buildParts(boxy = false): Part[] {
   const glint = builder();
   const blush = builder();
   const brows = builder();
+  const tongue = builder();
 
   // Head. Offsets are from the Head bone, at the top of the neck.
   skin.ellipsoid("Head", [0, 0.135, 0.005], [0.15, 0.168, 0.152], 18, 28);
@@ -261,22 +260,30 @@ export function buildParts(boxy = false): Part[] {
   skin.loft("y", tube([0, 1.28, 0], [0, 1.47, 0], [0.06, 0.054, 0.056], 6), () => [["Neck", 1]]);
   for (const s of SIDES) {
     skin.ellipsoid("Head", [s * 0.15, 0.125, 0], [0.02, 0.036, 0.027]);
-    dark.ellipsoid("Head", [s * 0.056, 0.148, 0.14], [0.017, 0.025, 0.014]);
-    glint.ellipsoid("Head", [s * 0.056 + 0.006, 0.158, 0.152], [0.0055, 0.0065, 0.004]);
-    brows.ellipsoid("Head", [s * 0.056, 0.196, 0.142], [0.026, 0.006, 0.01]);
-    blush.ellipsoid("Head", [s * 0.088, 0.097, flat(0.121, 0.139)], [0.02, 0.012, 0.01]);
+    dark.ellipsoid(`${side(s)}Eye`, [0, 0, 0], [0.017, 0.025, 0.014]);
+    glint.ellipsoid(`${side(s)}Eye`, [0.006, 0.01, 0.012], [0.0055, 0.0065, 0.004]);
+    brows.ellipsoid(`${side(s)}Brow`, [0, 0, 0], [0.026, 0.006, 0.01]);
+    blush.ellipsoid(`${side(s)}Cheek`, [0, 0, flat(0, 0.018)], [0.02, 0.012, 0.01]);
   }
-  // A smile, as a row of beads on the face.
-  for (let i = -6; i <= 6; i++) {
-    const u = i / 6;
-    dark.ellipsoid(
-      "Head",
-      [u * 0.036, 0.062 + 0.016 * u * u, flat(0.1395 - 0.005 * u * u, 0.1445)],
-      [0.0065, 0.0048, 0.006],
-      6,
-      8,
-    );
+  // Each mouth shape is a row of beads on its own bone. Expressions show one and hide the rest.
+  for (const [bone, middle, curve] of [
+    ["MouthSmile", -0.004, 0.016],
+    ["MouthFlat", 0, 0],
+    ["MouthSad", 0.006, -0.015],
+  ] as const) {
+    for (let i = -6; i <= 6; i++) {
+      const u = i / 6;
+      dark.ellipsoid(
+        bone,
+        [u * 0.036, middle + curve * u * u, flat(0.0005 - 0.005 * u * u, 0.0055)],
+        [0.0065, 0.0048, 0.006],
+        6,
+        8,
+      );
+    }
   }
+  dark.ellipsoid("MouthOpen", [0, 0, flat(0.002, 0.007)], [0.024, 0.024, 0.008]);
+  tongue.ellipsoid("MouthOpen", [0, -0.01, flat(0.007, 0.0115)], [0.015, 0.01, 0.0045]);
 
   // Hair: a cap set back from the face, and a swept fringe.
   hair.ellipsoid(
@@ -423,5 +430,6 @@ export function buildParts(boxy = false): Part[] {
     { name: "glint", color: "#ffffff", roughness: 0.3, mesh: glint },
     { name: "blush", color: "#d9825f", roughness: 0.9, mesh: blush },
     { name: "brows", color: "#3a2318", roughness: 0.8, mesh: brows },
+    { name: "tongue", color: "#c95f63", roughness: 0.7, mesh: tongue },
   ];
 }

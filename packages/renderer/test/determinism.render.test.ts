@@ -82,3 +82,21 @@ it("draws every style differently, and the same way each time", async () => {
   }
   expect(digests.size).toBe(PACKS.length + 1);
 });
+
+it("adds subtitles and speech, the same way each time", async () => {
+  const timeline = await load("cherry-blossoms.json", 2);
+  timeline.resolution = [180, 320];
+  const voices = new Map(
+    timeline.speech.map(({ key }) => [key, new Float32Array(24_000).fill(0.2)]),
+  );
+  const first = await renderTimeline(timeline, { voices });
+  const second = await renderTimeline(timeline, { voices });
+  expect(second.digest).toBe(first.digest);
+
+  const silent = await renderTimeline({ ...timeline, captions: [] });
+  expect(silent.audioHash).not.toBe(first.audioHash);
+  // Subtitles only change the frames that have them.
+  const changed = first.frameHashes.filter((hash, i) => hash !== silent.frameHashes[i]).length;
+  expect(changed).toBeGreaterThan(8);
+  expect(changed).toBeLessThan(first.frameHashes.length - 8);
+});

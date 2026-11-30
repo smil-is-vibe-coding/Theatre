@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"theatre/api/internal/gemini"
+	"theatre/api/internal/voice"
 	"theatre/api/internal/writer"
 )
 
@@ -27,7 +28,13 @@ func (f *fakeWriter) Write(_ context.Context, req writer.Request) (writer.Result
 }
 
 func post(h http.Handler, body string, headers ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/scripts", strings.NewReader(body))
+	return postTo(h, "/api/scripts", body, headers...)
+}
+
+func postTo(
+	h http.Handler, path, body string, headers ...string,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
@@ -92,11 +99,11 @@ func TestHourlyLimit(t *testing.T) {
 
 func TestLimiterForgetsOldRequests(t *testing.T) {
 	now := time.Now()
-	l := newLimiter(1, time.Hour)
+	l := NewLimiter(1, time.Hour)
 	l.now = func() time.Time { return now }
-	first, second := l.allow(), l.allow()
+	first, second := l.Allow(), l.Allow()
 	now = now.Add(time.Hour)
-	if third := l.allow(); !first || second || !third {
+	if third := l.Allow(); !first || second || !third {
 		t.Errorf("got %v, %v, %v", first, second, third)
 	}
 }
@@ -136,5 +143,43 @@ func TestWorksWithoutAI(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("%s: got %s, want %s", path, rec.Body, want)
 		}
+	}
+}
+
+type fakeRecorder struct{ err error }
+
+func (f *fakeRecorder) Record(_ context.Context, req voice.Request) ([]byte, error) {
+	return []byte(req.Voice + ": " + req.Text), f.err
+}
+
+func TestRecordSpeech(t *testing.T) {
+	h := New(Config{Writer: &fakeWriter{}, Recorder: &fakeRecorder{}, AccessCode: "code"})
+	for name, test := range map[string]struct {
+		body, code string
+		want       int
+	}{
+		"works":         {`{"text":"Hi","voice":"male_deep","style":"softly"}`, "code", 200},
+		"wrong code":    {`{"text":"Hi","voice":"male_deep"}`, "", 401},
+		"unknown voice": {`{"text":"Hi","voice":"Kore"}`, "code", 400},
+		"no text":       {`{"text":" ","voice":"male_deep"}`, "code", 400},
+		"long text": {
+			`{"text":"` + strings.Repeat("a", maxLine+1) + `","voice":"male_deep"}`, "code", 400,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := postTo(h, "/api/speech", test.body, accessField, test.code)
+			if rec.Code != test.want {
+				t.Errorf("got %d %s", rec.Code, rec.Body)
+			}
+			if rec.Code == 200 && (rec.Body.String() != "male_deep: Hi" ||
+				rec.Header().Get("Content-Type") != "audio/wav") {
+				t.Errorf("got %s %s", rec.Header(), rec.Body)
+			}
+		})
+	}
+
+	full := New(Config{Writer: &fakeWriter{}, Recorder: &fakeRecorder{err: voice.ErrLimit}})
+	if rec := postTo(full, "/api/speech", `{"text":"Hi","voice":"male_deep"}`); rec.Code != 429 {
+		t.Errorf("got %d, want 429", rec.Code)
 	}
 }

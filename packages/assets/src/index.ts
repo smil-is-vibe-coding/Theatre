@@ -7,6 +7,7 @@ export {
   resolveModel,
   variantsOf,
   type Asset,
+  type Life,
   type ResolvedModel,
 } from "./manifest";
 export { boundsOf, type Bounds, type Part, type Vec3 } from "./parts";
@@ -28,6 +29,8 @@ export interface ClipInfo {
   /** Ground covered by one loop, in meters. Locomotion clips only. */
   strideLength?: number;
   cues?: ClipCue[];
+  /** Needs the legs, so it can't be done while sitting or walking. */
+  legs?: boolean;
 }
 
 /** Every animation the shared humanoid rig can play. */

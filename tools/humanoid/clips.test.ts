@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { CLIPS, WALK } from "./clips";
-import { add, rotate, type Vec3 } from "./math";
-import { ANKLE_HEIGHT, BONE_NAMES, poseTransform, restPosition } from "./skeleton";
+import { CLIPS, RUN, SEAT, WALK } from "./clips";
+import {
+  add,
+  ANKLE_HEIGHT,
+  BONE_NAMES,
+  poseTransform,
+  restPosition,
+  rotate,
+  type Vec3,
+} from "@theatre/rig";
 
 const BALL: Vec3 = [0, -ANKLE_HEIGHT, 0.12];
 const HEEL: Vec3 = [0, -ANKLE_HEIGHT, -0.05];
@@ -63,12 +70,12 @@ describe("every clip", () => {
       for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot", "RightFoot"]) {
         const a = poseTransform(clip.pose(t - step), bone).position;
         const b = poseTransform(clip.pose(t), bone).position;
-        expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeLessThan(0.08);
+        expect(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])).toBeLessThan(0.08); // 9.6 m/s
       }
     }
   });
 
-  it.each(Object.entries(CLIPS).filter(([, c]) => !c.loop))(
+  it.each(Object.entries(CLIPS).filter(([name, c]) => !c.loop && !/^(sit|stand)_/.test(name)))(
     "%s starts and ends standing",
     (_, clip) => {
       for (const t of [0, clip.duration]) {
@@ -165,6 +172,53 @@ describe("sound cues", () => {
       const before = (at + 0.97) % 1;
       expect(Math.max(heel(at, "Left"), heel(at, "Right"))).toBeCloseTo(0, 2);
       expect(Math.max(heel(before, "Left"), heel(before, "Right"))).toBeGreaterThan(0.005);
+    }
+  });
+});
+
+describe("run clip", () => {
+  it("does not slide the planted foot, and leaves the ground between steps", () => {
+    const ball = (phase: number, side = "Left") => {
+      const { position, rotation } = poseTransform(
+        CLIPS.run!.pose(phase * RUN.duration),
+        `${side}Foot`,
+      );
+      return add(position, rotate(rotation, BALL));
+    };
+    const start = ball(0.1)[2] + 0.1 * RUN.strideLength;
+    for (let p = 0.1; p < RUN.stance; p += 0.01) {
+      expect(Math.abs(ball(p)[2] + p * RUN.strideLength - start)).toBeLessThan(0.02);
+    }
+    expect(Math.min(ball(0.4)[1], ball(0.4, "Right")[1])).toBeGreaterThan(0.02);
+  });
+});
+
+describe("sitting", () => {
+  it("puts the hips on the seat, without moving the feet", () => {
+    const feet = poseTransform(CLIPS.idle!.pose(0), "LeftFoot").position;
+    for (const [clip, t] of [
+      ["sit_down", 0.6],
+      ["sit_down", CLIPS.sit_down!.duration],
+      ["sit_idle", 1],
+      ["stand_up", 0.7],
+    ] as const) {
+      const foot = poseTransform(CLIPS[clip]!.pose(t), "LeftFoot").position;
+      foot.forEach((v, i) => expect(v).toBeCloseTo(feet[i]!, 2));
+    }
+    const { hips } = CLIPS.sit_idle!.pose(0);
+    expect(hips[1]).toBeCloseTo(SEAT.height + SEAT.hipsAbove, 2);
+    expect(hips[2]).toBeCloseTo(-SEAT.back, 2);
+  });
+
+  it("goes smoothly from standing to sitting and back", () => {
+    for (const bone of ["Head", "LeftHand", "RightHand"]) {
+      const at = (clip: string, t: number) => poseTransform(CLIPS[clip]!.pose(t), bone).position;
+      const same = (a: Vec3, b: Vec3) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 2));
+      const { duration } = CLIPS.sit_down!;
+      same(at("sit_down", 0), at("idle", 0));
+      same(at("sit_down", duration), at("sit_idle", 0));
+      same(at("stand_up", 0), at("sit_idle", 0));
+      same(at("stand_up", duration), at("idle", 0));
     }
   });
 });

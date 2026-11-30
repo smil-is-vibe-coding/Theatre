@@ -56,12 +56,51 @@ export const AudioSchema = z.strictObject({
   effects: volume,
   /** Background sound, such as wind or crickets. */
   ambience: volume,
+  speech: volume,
+  /** How fast everyone talks, where 1 is normal. */
+  pace: z.number().min(0.8).max(1.25).default(1),
 });
+
+/** Voices that can read lines. Each voice provider matches these to its own voices. */
+export const VOICES = {
+  female_warm: "Warm",
+  female_bright: "Bright and youthful",
+  female_breezy: "Light and relaxed",
+  female_gentle: "Soft and gentle",
+  male_upbeat: "Upbeat",
+  male_deep: "Deep, good for narration",
+  male_friendly: "Friendly",
+  male_gravelly: "Gravelly",
+} as const;
+export type VoiceName = keyof typeof VOICES;
+export const VOICE_NAMES = Object.keys(VOICES) as [VoiceName, ...VoiceName[]];
+const voice = z.enum(VOICE_NAMES);
+
+export const SUBTITLE_STYLES = ["reel", "box", "classic", "none"] as const;
+export const SUBTITLE_POSITIONS = ["bottom", "middle", "top"] as const;
+export const SUBTITLE_SIZES = ["small", "medium", "large"] as const;
+export const SubtitlesSchema = z.strictObject({
+  /**
+   * `reel` shows a few bold words at a time and colors the one being said. `box` puts a
+   * colored box behind that word instead. `classic` shows plain lines.
+   */
+  style: z.enum(SUBTITLE_STYLES).default("reel"),
+  position: z.enum(SUBTITLE_POSITIONS).default("bottom"),
+  size: z.enum(SUBTITLE_SIZES).default("medium"),
+  color: z.lazy(() => color).default("white"),
+  /** The color that marks the word being said. */
+  highlight: z.lazy(() => color).default("yellow"),
+  uppercase: z.boolean().default(false),
+});
+export type Subtitles = z.infer<typeof SubtitlesSchema>;
 
 // --- Placement ----------------------------------------------------------------------------
 
 const relative = (type: "near" | "left_of" | "right_of" | "in_front_of" | "behind") =>
   z.strictObject({ type: z.literal(type), target: id, distance: distance.optional() });
+
+/** Where `scatter` can put things. None of these areas block the view. */
+export const SCATTER_AREAS = ["background", "left", "right", "all"] as const;
 
 const PLACEMENTS = [
   z.strictObject({ type: z.literal("center") }),
@@ -90,19 +129,22 @@ const PLACEMENTS = [
   relative("behind"),
   z.strictObject({ type: z.literal("on_top_of"), target: id }),
   z.strictObject({ type: z.literal("inside"), target: id }),
+  /** A character is already sitting here when the video starts. */
+  z.strictObject({ type: z.literal("seated_on"), target: id }),
+  /** A character has this from the start. */
+  z.strictObject({ type: z.literal("held_by"), target: id }),
   z.strictObject({ type: z.literal("between"), a: id, b: id }),
   z.strictObject({
     type: z.literal("around"),
     target: id,
     radius: distance,
-    count: z.int().min(1).optional(),
+    count: z.int().min(1).max(20).optional(),
   }),
-  z.strictObject({ type: z.literal("along"), target: id }),
+  z.strictObject({ type: z.literal("along"), target: id, distance: distance.optional() }),
   z.strictObject({
     type: z.literal("scatter"),
-    area: z.string(),
-    count: z.int().min(1),
-    archetype: z.string().optional(),
+    area: z.enum(SCATTER_AREAS),
+    count: z.int().min(1).max(40),
   }),
 ] as const;
 
@@ -117,6 +159,8 @@ export const PLACEMENT_TYPES = [
   "behind",
   "on_top_of",
   "inside",
+  "seated_on",
+  "held_by",
   "between",
   "around",
   "along",
@@ -176,6 +220,8 @@ export const EntitySchema = z.strictObject({
   body: z.enum(["adult_male", "adult_female", "teen", "kid", "elderly", "large_build"]).optional(),
   outfit: z.string().optional(),
   look: LookSchema.optional(),
+  /** How a character sounds. */
+  voice: voice.optional(),
   place: PlacementSchema,
   /** An entity or spot to face, or an angle: 0 faces the audience, 90 faces stage +X. */
   facing: z.union([id, z.number()], { error: "Use an id or an angle in degrees" }).optional(),
@@ -211,6 +257,81 @@ const travel = {
   stop_distance: distance.optional(),
 };
 const hand = z.enum(["left", "right", "both"]).optional();
+
+// --- Body parts ---------------------------------------------------------------------------
+
+/** An angle in degrees, within what a person can comfortably do. */
+const angle = (min: number, max: number) => z.number().min(min).max(max).optional();
+/** How long a movement takes. */
+const moveTime = z.number().min(0.1).max(20).optional();
+
+const armPose = z.strictObject({
+  /** Swings the arm forward. 90 points straight ahead, and 180 straight up. */
+  forward: angle(-50, 180),
+  /** Lifts the arm out to the side. 90 is level with the shoulder. */
+  out: angle(-30, 170),
+  /** Bends the elbow. */
+  bend: angle(0, 145),
+  /** Turns the whole arm, which changes where the forearm goes when the elbow is bent. */
+  twist: angle(-90, 90),
+});
+const handPose = z.strictObject({ bend: angle(-70, 70), turn: angle(-90, 90) });
+const legPose = z.strictObject({
+  forward: angle(-40, 100),
+  out: angle(-10, 60),
+  bend: angle(0, 130),
+});
+
+/** Every part that can be posed. "Right" is always the character's own right. */
+const PART_SHAPES = {
+  /** `turn` is to the right, `nod` is down, and `tilt` is toward the right shoulder. */
+  head: z.strictObject({ turn: angle(-75, 75), nod: angle(-40, 45), tilt: angle(-35, 35) }),
+  /** `lean` is forward, and both `side` and `turn` are to the right. */
+  torso: z.strictObject({ lean: angle(-25, 80), side: angle(-35, 35), turn: angle(-50, 50) }),
+  /** In meters. `crouch` lowers the hips, and `sway` moves them to the right. */
+  body: z.strictObject({ crouch: angle(0, 0.4), sway: angle(-0.15, 0.15) }),
+  left_arm: armPose,
+  right_arm: armPose,
+  left_hand: handPose,
+  right_hand: handPose,
+  left_leg: legPose,
+  right_leg: legPose,
+};
+export const PART_NAMES = Object.keys(PART_SHAPES) as [
+  keyof typeof PART_SHAPES,
+  ...(keyof typeof PART_SHAPES)[],
+];
+const partPoses = Object.fromEntries(
+  Object.entries(PART_SHAPES).map(([name, shape]) => [name, shape.optional()]),
+) as { [P in keyof typeof PART_SHAPES]: z.ZodOptional<(typeof PART_SHAPES)[P]> };
+
+/** Places on a character that others can touch. */
+export const TOUCH_POINTS = [
+  "head",
+  "left_cheek",
+  "right_cheek",
+  "left_shoulder",
+  "right_shoulder",
+  "left_hand",
+  "right_hand",
+  "left_back",
+  "right_back",
+] as const;
+
+export const FACES = [
+  "neutral",
+  "happy",
+  "loving",
+  "shy",
+  "sad",
+  "angry",
+  "surprised",
+  "scared",
+  "worried",
+  "smirk",
+  "thoughtful",
+] as const;
+
 const gridPosition = z.tuple([z.int(), z.int(), z.int()]);
 
 /** Sounds that a script can play at any time. */
@@ -222,13 +343,16 @@ export const SFX = [
   "whoosh",
   "thud",
   "door_knock",
+  "sip",
+  "keyboard",
+  "page_turn",
   "magic",
 ] as const;
 
 const ACTIONS = [
   act("walk_to", travel),
   act("run_to", travel),
-  act("follow", { target: id, distance: distance.optional() }),
+  act("follow", { target: id, distance: distance.optional(), duration: moveTime }),
   act("face", { target: id.optional(), angle: z.number().optional() }).refine(
     (a) => (a.target === undefined) !== (a.angle === undefined),
     { error: 'Give either "target" or "angle"' },
@@ -242,14 +366,36 @@ const ACTIONS = [
   }).refine((a) => !(a.loop && a.times !== undefined), {
     error: 'Use "loop" or "times", not both',
   }),
-  act("emote", { face: z.enum(["neutral", "happy", "sad", "angry", "surprised", "scared"]) }),
-  act("say", { text: z.string().min(1), voice: z.string().optional() }),
+  act("emote", { face: z.enum(FACES) }),
+  event("say", {
+    text: z.string().trim().min(1).max(300),
+    /** Replaces the character's usual voice for this line. */
+    voice: z.string().optional(),
+    /** How to say it, such as "softly, a little nervous". */
+    style: z.string().trim().max(100).optional(),
+    /** Set this to false to keep the speaker's hands still. */
+    gesture: z.boolean().optional(),
+  }),
+  act("pose", { duration: moveTime, ...partPoses }).refine(
+    (a) => PART_NAMES.some((part) => a[part] !== undefined),
+    { error: `Include at least one part: ${PART_NAMES.join(", ")}` },
+  ),
+  act("relax", { parts: z.array(z.enum(PART_NAMES)).min(1).optional(), duration: moveTime }),
+  act("reach", { target: id, point: z.enum(TOUCH_POINTS).optional(), hand, duration: moveTime }),
+  act("hold_hands", { target: id, duration: moveTime }),
+  act("hug", { target: id, duration: moveTime }),
+  act("handshake", { target: id }),
+  act("high_five", { target: id }),
   act("pick_up", { target: id, hand }),
   act("drop", { target: id.optional() }),
   act("place_on", { target: id }),
   act("give", { item: id, to: id }),
+  act("drink", { times: z.int().min(1).max(5).optional() }),
+  act("eat", { times: z.int().min(1).max(5).optional() }),
+  act("type", { target: id, duration: moveTime }),
+  act("read", { duration: moveTime }),
   act("throw", { item: id, at: id }),
-  act("sit_on", { target: id }),
+  act("sit_on", { target: id, seat: z.int().min(1).optional() }),
   act("stand_up", {}),
   act("lie_on", { target: id }),
   act("open", { target: id }),
@@ -266,6 +412,12 @@ const ACTIONS = [
   event("spawn", { entity: id, effect: z.string().optional() }),
   event("despawn", { entity: id, effect: z.string().optional() }),
   event("sfx", { sound: z.enum(SFX), volume: z.number().min(0).max(1).optional() }),
+  event("show_text", {
+    /** Use " · " between words or phrases to show them one at a time. */
+    text: z.string().trim().min(1).max(120),
+    duration: moveTime,
+    position: z.enum(["top", "middle"]).optional(),
+  }),
   event("effect", {
     type: z.enum(["smoke", "sparkle", "explosion_cartoon", "rain", "speed_lines"]),
     target: id.optional(),
@@ -301,6 +453,8 @@ const camera = <K extends string, S extends z.ZodRawShape>(type: K, shape: S) =>
   z.strictObject({ type: z.literal(type), move, ...shape });
 
 const CAMERAS = [
+  /** Edits by itself: shows the group, then whoever is talking, and how others react. */
+  camera("auto", {}),
   camera("wide", { subject: id.optional() }),
   camera("establishing", { subject: id.optional() }),
   camera("top_down", { subject: id.optional() }),
@@ -326,12 +480,18 @@ export const CameraSchema = z.discriminatedUnion(
   unknownKind("camera", "type", () => CAMERA_TYPES),
 );
 
+/** The longest that one shot can be, in seconds. */
+export const MAX_SHOT = 120;
+
 export const ShotSchema = z.strictObject({
   id,
-  duration: z.number().min(0.1).max(120),
-  camera: CameraSchema.default({ type: "wide", move: "none" }),
+  /** Left out, the shot lasts as long as its actions need. */
+  duration: z.number().min(0.1).max(MAX_SHOT).optional(),
+  camera: CameraSchema.default({ type: "auto", move: "none" }),
   /** How this shot begins. */
   transition: z.enum(["cut", "fade", "dissolve"]).default("cut"),
+  /** Ends by fading to black. */
+  fade_out: z.boolean().default(false),
   actions: z.array(ActionSchema).default([]),
 });
 
@@ -342,15 +502,20 @@ export const ScriptSchema = z.strictObject({
   version: z.literal(1),
   meta: MetaSchema,
   world: WorldSchema.default({ environment: "stage" }),
-  audio: AudioSchema.default({ effects: 1, ambience: 1 }),
+  audio: AudioSchema.default({ effects: 1, ambience: 1, speech: 1, pace: 1 }),
+  subtitles: SubtitlesSchema.default({
+    style: "reel",
+    position: "bottom",
+    size: "medium",
+    color: "white",
+    highlight: "yellow",
+    uppercase: false,
+  }),
+  /** The voice for lines that no character says. */
+  narrator: voice.default("male_deep"),
   spots: z.array(SpotSchema).default([]),
   entities: z.array(EntitySchema).max(50).default([]),
-  shots: z
-    .array(ShotSchema)
-    .min(1)
-    .refine((shots) => shots.reduce((sum, shot) => sum + shot.duration, 0) <= MAX_DURATION, {
-      error: `A video can be up to ${MAX_DURATION} seconds long in total`,
-    }),
+  shots: z.array(ShotSchema).min(1).max(60),
 });
 
 export type Script = z.infer<typeof ScriptSchema>;

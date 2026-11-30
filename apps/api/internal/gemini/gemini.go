@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	defaultURL      = "https://generativelanguage.googleapis.com/v1/interactions"
+	baseURL         = "https://generativelanguage.googleapis.com"
 	maxOutputTokens = 32768
-	maxResponseSize = 8 << 20
+	maxResponseSize = 32 << 20
 )
 
 // These describe what went wrong in a way that callers can act on.
@@ -41,7 +41,7 @@ type Client struct {
 	RestTime time.Duration
 
 	apiKey string
-	url    string
+	base   string
 	http   *http.Client
 
 	mu      sync.Mutex
@@ -52,11 +52,11 @@ type Client struct {
 func New(apiKey string, models []string) *Client {
 	return &Client{
 		Models:     models,
-		Timeout:    60 * time.Second,
+		Timeout:    120 * time.Second,
 		RetryDelay: time.Second,
 		RestTime:   2 * time.Minute,
 		apiKey:     apiKey,
-		url:        defaultURL,
+		base:       baseURL,
 		http:       &http.Client{},
 		resting:    map[string]time.Time{},
 	}
@@ -148,11 +148,30 @@ type response struct {
 	Status string `json:"status"`
 	Steps  []struct {
 		Type    string `json:"type"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		Content []part `json:"content"`
 	} `json:"steps"`
+}
+
+type part struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+	Data string `json:"data"`
+}
+
+// join puts together everything of one kind that the model replied with.
+func (r response) join(kind string, read func(part) string) string {
+	var all strings.Builder
+	for _, step := range r.Steps {
+		if step.Type != "model_output" {
+			continue
+		}
+		for _, content := range step.Content {
+			if content.Type == kind {
+				all.WriteString(read(content))
+			}
+		}
+	}
+	return all.String()
 }
 
 func (c *Client) send(ctx context.Context, model, system, input string) (string, error) {
@@ -161,60 +180,59 @@ func (c *Client) send(ctx context.Context, model, system, input string) (string,
 		SystemInstruction: system,
 		Input:             input,
 		ResponseFormat:    responseFormat{Type: "text", MimeType: "application/json"},
-		GenerationConfig:  generationConfig{ThinkingLevel: "low", MaxOutputTokens: maxOutputTokens},
+		GenerationConfig:  generationConfig{ThinkingLevel: "medium", MaxOutputTokens: maxOutputTokens},
 	})
 	if err != nil {
 		return "", err
 	}
 
-	attempt, cancel := context.WithTimeout(ctx, c.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(attempt, http.MethodPost, c.url, bytes.NewReader(body))
+	answer, err := c.post(ctx, "/v1/interactions", body)
 	if err != nil {
 		return "", err
+	}
+	text := answer.join("text", func(p part) string { return p.Text })
+	if answer.Status != "completed" || text == "" {
+		return "", fmt.Errorf("%w (status %q)", ErrNoAnswer, answer.Status)
+	}
+	return text, nil
+}
+
+// post sends a request and reads the reply, with a time limit.
+func (c *Client) post(ctx context.Context, path string, body []byte) (response, error) {
+	attempt, cancel := context.WithTimeout(ctx, c.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(
+		attempt, http.MethodPost, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return response{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// A header, unlike a URL, doesn't end up in error messages or logs.
 	req.Header.Set("x-goog-api-key", c.apiKey)
 
+	failed := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return response{}, failed(err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseSize))
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return response{}, failed(err)
 	}
 	if res.StatusCode != http.StatusOK {
-		return "", readError(res.StatusCode, data)
+		return response{}, readError(res.StatusCode, data)
 	}
-
 	var answer response
 	if err := json.Unmarshal(data, &answer); err != nil {
-		return "", fmt.Errorf("%w: unreadable reply: %v", ErrNoAnswer, err)
+		return response{}, fmt.Errorf("%w: unreadable reply: %v", ErrNoAnswer, err)
 	}
-	var text strings.Builder
-	for _, step := range answer.Steps {
-		if step.Type != "model_output" {
-			continue
-		}
-		for _, content := range step.Content {
-			if content.Type == "text" {
-				text.WriteString(content.Text)
-			}
-		}
-	}
-	if answer.Status != "completed" || text.Len() == 0 {
-		return "", fmt.Errorf("%w (status %q)", ErrNoAnswer, answer.Status)
-	}
-	return text.String(), nil
+	return answer, nil
 }
 
 type apiError struct {

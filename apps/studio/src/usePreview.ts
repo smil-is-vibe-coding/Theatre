@@ -1,8 +1,11 @@
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { FrameClock, type Timeline } from "@theatre/director";
-import { Theatre } from "@theatre/engine";
-import { useEffect, useMemo, useRef, useState } from "react";
+import type { Voices } from "@theatre/audio";
+import { drawOverlay, loadCaptionFonts, Theatre } from "@theatre/engine";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BrowserVoice } from "./browserVoice";
+import { FONTS } from "./fonts";
 import { Soundtrack } from "./soundtrack";
 import humanoidUrl from "../../../assets/shared/rigs/humanoid.glb?url";
 
@@ -10,6 +13,8 @@ export type View = "script" | "orbit";
 
 export interface Preview {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
+  /** Shows the subtitles, on top of the other canvas. */
+  captionsRef: React.RefObject<HTMLCanvasElement | null>;
   status: "loading" | "ready" | { error: string };
   frame: number;
   frameCount: number;
@@ -26,13 +31,22 @@ export interface Preview {
  * Plays a timeline on a canvas, switching to a new one without reloading or losing its place.
  * Real time only picks which frame to show, never how it looks.
  */
-export function usePreview(timeline: Timeline): Preview {
+export function usePreview(
+  timeline: Timeline,
+  voices: Voices,
+  /** Reads lines with the browser's own voice, because there are no recordings. */
+  useBrowserVoice: boolean,
+): Preview {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const captionsRef = useRef<HTMLCanvasElement>(null);
   const theatreRef = useRef<{ theatre: Theatre; orbit: ArcRotateCamera }>(null);
   const latest = useRef(timeline);
   const soundRef = useRef<Soundtrack>(null);
   /** Read by the draw loop, which runs outside React. */
-  const playback = useRef({ playing: true, seconds: 0 });
+  const playback = useRef({ playing: true, seconds: 0, muted: false, speak: false });
+  useEffect(() => {
+    playback.current.speak = useBrowserVoice;
+  }, [useBrowserVoice]);
 
   const [status, setStatus] = useState<Preview["status"]>("loading");
   const [frame, setFrame] = useState(0);
@@ -63,7 +77,7 @@ export function usePreview(timeline: Timeline): Preview {
   }, []);
 
   // The draw loop starts the new soundtrack at the right place.
-  useEffect(() => soundRef.current?.load(timeline), [timeline]);
+  useEffect(() => soundRef.current?.load(timeline, voices), [timeline, voices]);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -71,6 +85,9 @@ export function usePreview(timeline: Timeline): Preview {
     let dispose = () => {};
 
     const start = async () => {
+      // If a font can't be loaded, the subtitles still appear, in one of the system's fonts.
+      await loadCaptionFonts(FONTS).catch((error: unknown) => console.warn(error));
+      if (disposed) return;
       const theatre = await Theatre.load({ canvas, timeline: latest.current, humanoidUrl });
       if (disposed) return theatre.dispose();
       theatre.setTimeline(latest.current); // it may have changed while loading
@@ -94,6 +111,7 @@ export function usePreview(timeline: Timeline): Preview {
       const resize = new ResizeObserver(() => engine.resize());
       resize.observe(canvas);
 
+      const reader = new BrowserVoice();
       engine.runRenderLoop(() => {
         const state = playback.current;
         const { clock } = theatre;
@@ -109,10 +127,28 @@ export function usePreview(timeline: Timeline): Preview {
           sound?.play(state.seconds);
         }
         const current = clock.frameAt(state.seconds);
+        // It follows the sound, so that it also waits until the browser allows sound.
+        if (state.speak && state.playing && !state.muted && sound?.playing) {
+          reader.update(latest.current, state.seconds);
+        } else {
+          reader.stop();
+        }
         setFrame(current);
         theatre.renderFrame(current);
+
+        const overlay = captionsRef.current;
+        const context = overlay?.getContext("2d");
+        if (!overlay || !context) return;
+        const [width, height] = latest.current.resolution;
+        // Setting a canvas's size also clears it, so only do that when it changes.
+        if (overlay.width !== width || overlay.height !== height) {
+          [overlay.width, overlay.height] = [width, height];
+        }
+        context.clearRect(0, 0, width, height);
+        drawOverlay(context, latest.current, clock.timeOf(current));
       });
       dispose = () => {
+        reader.stop();
         resize.disconnect();
         theatreRef.current = null;
         theatre.dispose();
@@ -129,13 +165,20 @@ export function usePreview(timeline: Timeline): Preview {
     };
   }, []);
 
-  const setPlaying = (next: boolean) => {
+  // These stay the same between renders, so that effects can use them.
+  const setPlaying = useCallback((next: boolean) => {
     playback.current.playing = next;
     setPlayingState(next);
-  };
+  }, []);
+  const restart = useCallback(() => {
+    soundRef.current?.stop();
+    playback.current.seconds = 0;
+    setPlaying(true);
+  }, [setPlaying]);
 
   return {
     canvasRef,
+    captionsRef,
     status,
     // For one render after the script gets shorter, the old frame can be past the end.
     frame: Math.min(frame, frameCount - 1),
@@ -148,14 +191,11 @@ export function usePreview(timeline: Timeline): Preview {
       playback.current.seconds = (next + 0.5) / timeline.fps;
       setFrame(next);
     },
-    restart() {
-      soundRef.current?.stop();
-      playback.current.seconds = 0;
-      setPlaying(true);
-    },
+    restart,
     muted,
     setMuted(next) {
       if (soundRef.current) soundRef.current.muted = next;
+      playback.current.muted = next;
       setMutedState(next);
     },
     setView(view) {

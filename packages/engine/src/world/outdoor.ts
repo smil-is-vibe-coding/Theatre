@@ -59,9 +59,24 @@ const SKIES: Record<
   },
 };
 
+/** Cool, dim moonlight, so that warm firelight stands out. */
+const FIRELIT_NIGHT: (typeof SKIES)[Sky] = {
+  top: "#070c24",
+  horizon: "#182348",
+  ambient: { intensity: 0.4, color: "#8fa3e6", ground: "#2a3157" },
+  key: { intensity: 0.34, color: "#a9c0ff", from: [-8, 15, 6] },
+  shadow: 0.3,
+};
+
 /** Open ground under a sky. */
-export function buildOutdoors(scene: Scene, { ground, sky }: Outdoors, style: Style): SetDesign {
-  const { top, horizon, ...light } = SKIES[sky];
+export function buildOutdoors(
+  scene: Scene,
+  { ground, sky }: Outdoors,
+  style: Style,
+  /** Whether a fire lights the scene. At night, everything else is then darker. */
+  hasFire: boolean,
+): SetDesign {
+  const { top, horizon, ...light } = hasFire && sky === "night" ? FIRELIT_NIGHT : SKIES[sky];
   const haze = Color3.FromHexString(horizon);
   scene.clearColor = Color4.FromColor3(haze);
   // Fades the far edge of the ground into the sky.
@@ -104,7 +119,7 @@ export function buildOutdoors(scene: Scene, { ground, sky }: Outdoors, style: St
 
   const dome = CreateSphere(
     "sky",
-    { diameter: 260, segments: 24, sideOrientation: Mesh.BACKSIDE },
+    { diameter: 520, segments: 24, sideOrientation: Mesh.BACKSIDE },
     scene,
   );
   const [high, low] = [Color3.FromHexString(top), haze];

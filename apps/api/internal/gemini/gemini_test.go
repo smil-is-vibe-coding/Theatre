@@ -45,7 +45,7 @@ func fake(t *testing.T, models []string, reply func(model string) (int, string))
 	}))
 	t.Cleanup(server.Close)
 	client := New("secret", models)
-	client.url = server.URL
+	client.base = server.URL
 	client.RetryDelay = time.Millisecond
 	return client, &asked
 }

@@ -69,7 +69,8 @@ describe("timing", () => {
     ]);
     expect(messages(script)).toEqual([
       "error: shot s1, action 2, t: This starts at 1s, but a is busy with action 1 until 2.1s. " +
-        'Remove "t" to start right after it, or use a later time.',
+        'Remove "t" to start right after it, use a later time, or add "parallel": true if both ' +
+        "can happen at once.",
     ]);
   });
 
@@ -83,14 +84,16 @@ describe("timing", () => {
     expect(timeline.actors[0]!.turns[0]!.start).toBe(1);
 
     const walk = { t: 1, actor: "a", do: "walk_to", target: "mark" };
-    expect(messages(scene([walk, turn]))[0]).toMatch(/can't run at the same time as action 1/);
+    expect(messages(scene([walk, turn]))[0]).toMatch(
+      /same time as action 1, because both control the direction of a/,
+    );
   });
 
   it("separates actions that are cut off from ones that never start", () => {
     const wave = { actor: "a", do: "play", clip: "wave" };
     expect(messages(scene([{ t: 1, ...wave }], { duration: 2 }))).toEqual([
       "warning: shot s1, action 1: This needs until 3.1s, but the shot ends at 2s, " +
-        "so it gets cut off.",
+        'so it gets cut off. Remove the shot\'s "duration" to make it fit.',
     ]);
     expect(messages(scene([{ t: 5, ...wave }], { duration: 2 }))[0]).toMatch(/^error.*start at 5s/);
   });
@@ -100,7 +103,9 @@ describe("timing", () => {
     const wave = { actor: "a", do: "play", clip: "wave" };
     expect(compile(scene([dance])).actors[0]!.clips[0]!.end).toBe(10);
     expect(compile(scene([dance, { t: 5, ...wave }])).actors[0]!.clips[0]!.end).toBe(5);
-    expect(messages(scene([dance, wave]))[0]).toMatch(/never starts, because action 1 loops/);
+    expect(messages(scene([dance, wave]))[0]).toMatch(
+      /never starts, because action 1 goes on until/,
+    );
   });
 });
 
@@ -213,9 +218,14 @@ describe("checks", () => {
     expect(messages(scene([{ actor: "a", do: "face", target: "a" }]))[0]).toMatch(/own target/);
   });
 
-  it("rejects speeds the walk clip can't match", () => {
-    const run = { actor: "a", do: "walk_to", target: "mark", speed: "run" };
-    expect(messages(scene([run]))[0]).toMatch(/^error: .*speed: Walking works from 0.3 to 2/);
+  it("runs at high speeds, and rejects impossible ones", () => {
+    const go = (speed: string | number, kind = "walk_to") =>
+      scene([{ actor: "a", do: kind, target: "mark", speed }]);
+    expect(compile(go("run")).actors[0]!.clips[0]!.clip).toBe("run");
+    expect(compile(go("walk")).actors[0]!.clips[0]!.clip).toBe("walk");
+    const run = scene([{ actor: "a", do: "run_to", target: "mark" }]);
+    expect(compile(run).actors[0]!.clips[0]!.clip).toBe("run");
+    expect(messages(go(20))[0]).toMatch(/^error: .*speed: Speeds go from 0.3 to 6/);
   });
 
   it("rejects features that aren't ready, rather than leaving them out", () => {
@@ -224,30 +234,29 @@ describe("checks", () => {
       { id: "tree", archetype: "tree_oak", place: { type: "near", target: "a" } },
     ];
     const script = {
-      ...scene([{ actor: "a", do: "say", text: "Hi" }], { entities }),
+      ...scene([{ actor: "a", do: "lie_on", target: "tree" }], { entities }),
       world: { environment: "village", weather: "rain", time_of_day: "noon" },
     };
     const found = messages(script);
-    for (const place of ["environment", "weather", "time_of_day", "body", "type", "do"]) {
+    for (const place of ["environment", "weather", "time_of_day", "body", "do"]) {
       expect(found.some((m) => m.startsWith("error") && m.includes(`${place}: `))).toBe(true);
     }
   });
 
-  it("only warns about cameras, transitions and faces", () => {
+  it("only warns about dissolves", () => {
     const script = scene([], {
       shots: [
         {
           id: "s1",
           duration: 2,
-          transition: "fade",
+          transition: "dissolve",
           camera: { type: "close_up", subject: "a", move: "shake" },
-          actions: [{ actor: "a", do: "emote", face: "happy" }],
         },
       ],
     });
     const { timeline, issues } = compileScript(script);
     expect(timeline).toBeDefined();
-    expect(issues.map((issue) => issue.severity)).toEqual(Array(4).fill("warning"));
+    expect(issues.map((issue) => issue.severity)).toEqual(["warning"]);
   });
 
   it("warns about collisions and leaving the stage", () => {
@@ -262,28 +271,6 @@ describe("checks", () => {
 
   it("explains invalid JSON", () => {
     expect(compileText("{ nope").issues[0]!.message).toMatch(/isn't valid JSON/);
-  });
-});
-
-describe("camera", () => {
-  const cameraAt = (t: number, move: string, resolution = [1920, 1080]) => {
-    const script = scene([], {
-      meta: { title: "Test", resolution },
-      shots: [{ id: "s1", duration: 5, camera: { type: "wide", subject: "b", move } }],
-    });
-    return sampleTimeline(compile(script), t).camera;
-  };
-
-  it("stays still by default, and pushes in on its subject when asked", () => {
-    expect(cameraAt(4.9, "none")).toEqual(cameraAt(0, "none"));
-    const end = cameraAt(4.9, "slow_push_in");
-    expect(end.position[2]).toBeLessThan(cameraAt(0, "slow_push_in").position[2]);
-    expect(end.target[0]).toBeCloseTo(2);
-  });
-
-  it("backs up to fit everyone into a vertical video", () => {
-    const z = (resolution: number[]) => cameraAt(0, "none", resolution).position[2];
-    expect(z([1080, 1920])).toBeGreaterThan(z([1920, 1080]));
   });
 });
 
@@ -311,22 +298,20 @@ describe("objects and worlds", () => {
       const walk = [{ actor: "a", do: "walk_to", target: "sofa" }];
       return actor(compile(outdoor(entities, walk)), "a", 9).x;
     };
-    expect(stop(0)).toBeCloseTo(-1.35, 1); // half of its 2 m width, plus some space
+    expect(stop(0)).toBeCloseTo(-1.5, 1); // half of its 2.3 m width, plus some space
     expect(stop(90)).toBeCloseTo(-0.8, 1); // half of its depth
   });
 
-  it("warns about walking through, overlapping, and hiding things", () => {
-    const through = outdoor(
-      [character("a", -3), prop("box", "crate", 0, 0)],
-      [{ actor: "a", do: "walk_to", target: "far" }],
-      { spots: [{ id: "far", relation: at(3) }] },
-    );
-    expect(messages(through)[0]).toMatch(/^warning: entity a: a walks into box/);
+  it("warns about standing in, overlapping, and hiding things", () => {
+    const inside = outdoor([character("a", 0), prop("box", "crate", 0.3, 0)]);
+    expect(messages(inside)[0]).toMatch(/^warning: entity a: a walks into box/);
 
     const close = outdoor([prop("one", "crate", 0, -2), prop("two", "crate", 0.5, -2)]);
     expect(messages(close)).toEqual(["warning: entity two: two overlaps one."]);
 
-    const hidden = outdoor([character("a", 0), prop("wall", "wardrobe", 0, 2)]);
+    // The camera can see around most things, but not around a whole house.
+    compile(outdoor([character("a", 0), prop("wall", "wardrobe", 0, 2)]));
+    const hidden = outdoor([character("a", 0), prop("wall", "house_large", 0, 3.5)]);
     expect(messages(hidden)[0]).toMatch(/wall hides a from the camera/);
 
     // Flat things and things behind everyone are fine.

@@ -1,56 +1,75 @@
+import type { Animation } from "@babylonjs/core/Animations/animation";
 import type { AnimationGroup } from "@babylonjs/core/Animations/animationGroup";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
-import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { WeightedClip } from "@theatre/director";
+import { isUpperBody, mix, slerp, type Pose, type Quat, type Vec3 } from "@theatre/rig";
 
-export interface WeightedClip {
-  name: string;
-  /** Seconds into the clip. */
-  time: number;
-  weight: number;
+/** One clip's animations: the hips' position, and each bone's rotation. */
+interface Clip {
+  hips?: Animation;
+  rotations: Map<string, Animation>;
 }
 
 /**
- * Poses a rig by sampling clips directly rather than playing them. Babylon's own playback
+ * Works out poses by sampling clips directly rather than playing them. Babylon's own playback
  * advances with elapsed time; this depends only on its arguments, so every frame is repeatable.
  */
 export class ClipBlender {
-  private readonly clips = new Map<string, AnimationGroup>();
+  private readonly clips = new Map<string, Clip>();
 
-  constructor(groups: AnimationGroup[]) {
+  constructor(groups: readonly AnimationGroup[]) {
     for (const group of groups) {
       group.stop();
-      this.clips.set(group.name, group);
+      const clip: Clip = { rotations: new Map() };
+      for (const { target, animation } of group.targetedAnimations) {
+        const { name } = target as { name: string };
+        if (animation.targetProperty === "position") clip.hips = animation;
+        else clip.rotations.set(name, animation);
+      }
+      this.clips.set(group.name, clip);
     }
   }
 
-  /** Replaces the current pose with a blend of clips. Weights should sum to 1. */
-  apply(layers: WeightedClip[]): void {
-    const blended = new Map<TransformNode, { q?: Quaternion; p?: Vector3 }>();
+  /** Blends whole-body clips, whose weights should sum to 1. Then adds gestures on top. */
+  sample(clips: readonly WeightedClip[], gestures: readonly WeightedClip[]): Pose {
+    let pose: Pose = { hips: [0, 0, 0], rotations: {} };
     let total = 0;
-
-    for (const { name, time, weight } of layers) {
-      const group = this.clips.get(name);
-      if (!group) throw new Error(`Unknown clip: ${name}`);
-      total += weight;
-
-      for (const { target, animation } of group.targetedAnimations) {
-        const node = target as TransformNode;
-        const entry = blended.get(node) ?? {};
-        blended.set(node, entry);
-        const value: unknown = animation.evaluate(time * animation.framePerSecond);
-
-        // `total` is this layer's weight plus every earlier one's, so this is a running average.
-        if (value instanceof Quaternion) {
-          entry.q = entry.q ? Quaternion.Slerp(entry.q, value, weight / total) : value.clone();
-        } else if (value instanceof Vector3) {
-          entry.p = entry.p ? Vector3.Lerp(entry.p, value, weight / total) : value.clone();
-        }
+    for (const clip of clips) {
+      const next = this.poseOf(clip);
+      total += clip.weight;
+      // `total` is this clip's weight plus every earlier one's, so this is a running average.
+      pose = total === clip.weight ? next : blend(pose, next, clip.weight / total);
+    }
+    for (const gesture of gestures) {
+      const { rotations } = this.poseOf(gesture);
+      for (const [bone, q] of Object.entries(rotations)) {
+        if (!isUpperBody(bone)) continue;
+        pose.rotations[bone] = slerp(pose.rotations[bone] ?? q, q, gesture.weight);
       }
     }
-
-    for (const [node, { q, p }] of blended) {
-      if (q) node.rotationQuaternion = q;
-      if (p) node.position = p;
-    }
+    return pose;
   }
+
+  private poseOf({ name, time }: WeightedClip): Pose {
+    const clip = this.clips.get(name);
+    if (!clip) throw new Error(`Unknown clip: ${name}`);
+    const read = (animation: Animation): unknown =>
+      animation.evaluate(time * animation.framePerSecond);
+
+    const rotations: Record<string, Quat> = {};
+    for (const [bone, animation] of clip.rotations) {
+      const value = read(animation);
+      if (value instanceof Quaternion) rotations[bone] = [value.x, value.y, value.z, value.w];
+    }
+    const hips = clip.hips && read(clip.hips);
+    return { hips: hips instanceof Vector3 ? [hips.x, hips.y, hips.z] : [0, 0, 0], rotations };
+  }
+}
+
+function blend(a: Pose, b: Pose, t: number): Pose {
+  const rotations: Record<string, Quat> = {};
+  for (const [bone, q] of Object.entries(b.rotations)) {
+    rotations[bone] = slerp(a.rotations[bone] ?? q, q, t);
+  }
+  return { hips: mix(a.hips, b.hips, t) as Vec3, rotations };
 }

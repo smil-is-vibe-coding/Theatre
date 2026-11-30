@@ -92,7 +92,29 @@ export function buildManifest(): Asset[] {
   );
 }
 
+/** Small movements that make things look alive. */
+export interface Life {
+  /** Where its flame is, and how big it is, where 1 is a campfire. */
+  flame?: { at: Vec3; size: number };
+  /** Sways in the wind. */
+  sways?: boolean;
+  /** Petals fall from it. */
+  petals?: boolean;
+}
+
+function lifeOf({ id, category }: Archetype, parts: readonly Part[], bounds: Bounds): Life {
+  const flames = parts.filter((part) => part.flame);
+  const biggest = flames.reduce((max, part) => Math.max(max, part.size[1]), 0);
+  return {
+    flame:
+      biggest > 0 ? { at: flames[0]!.at, size: Math.min(1, (biggest / 0.6) ** 1.2) } : undefined,
+    sways: (category === "nature" && bounds.max[1] > 0.8 && id !== "cloud") || undefined,
+    petals: id === "cherry_blossom_tree" || undefined,
+  };
+}
+
 export interface ResolvedModel {
+  life: Life;
   parts: Part[];
   bounds: Bounds;
   attach: Record<string, Vec3>;
@@ -147,5 +169,12 @@ export function resolveModel(
   const attach = Object.fromEntries(
     Object.entries(model.attach).map(([name, point]) => [name, resize(point)]),
   );
-  return { parts, bounds, attach, obstacle: isObstacle(model, bounds), fallback };
+  return {
+    parts,
+    bounds,
+    attach,
+    obstacle: isObstacle(model, bounds),
+    life: lifeOf(model, parts, bounds),
+    fallback,
+  };
 }

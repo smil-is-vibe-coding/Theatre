@@ -24,6 +24,25 @@ const limbs = (side: "Left" | "Right"): Record<string, BoneDef> => {
   };
 };
 
+/** Offsets from the head, in meters. */
+const FACE_BONES: Record<string, BoneDef> = Object.fromEntries(
+  (
+    [
+      ["LeftEye", 0.056, 0.148, 0.14],
+      ["RightEye", -0.056, 0.148, 0.14],
+      ["LeftBrow", 0.056, 0.196, 0.142],
+      ["RightBrow", -0.056, 0.196, 0.142],
+      ["LeftCheek", 0.088, 0.097, 0.121],
+      ["RightCheek", -0.088, 0.097, 0.121],
+      ["MouthSmile", 0, 0.066, 0.139],
+      ["MouthFlat", 0, 0.066, 0.139],
+      ["MouthSad", 0, 0.066, 0.139],
+      ["MouthOpen", 0, 0.062, 0.137],
+    ] as const
+  ).map(([name, x, y, z]) => [name, { parent: "Head", offset: [x, y, z] }]),
+);
+export const FACE_BONE_NAMES = Object.keys(FACE_BONES);
+
 export const BONES: Record<string, BoneDef> = {
   Hips: { parent: null, offset: [0, 0.86, 0] },
   Spine: { parent: "Hips", offset: [0, 0.1, 0] },
@@ -33,10 +52,18 @@ export const BONES: Record<string, BoneDef> = {
   Head: { parent: "Neck", offset: [0, 0.07, 0] },
   ...limbs("Left"),
   ...limbs("Right"),
+  // Parts of the face. Expressions move and scale these, and clips leave them alone.
+  ...FACE_BONES,
 };
 
 export const BONE_NAMES = Object.keys(BONES);
 
+/** Bones that a gesture leaves alone while someone is sitting or walking. */
+const LOWER_BODY = /^(Hips|(Left|Right)(UpLeg|Leg|Foot|ToeBase))$/;
+export const isUpperBody = (name: string): boolean => !LOWER_BODY.test(name);
+
+export const UPPER_ARM = 0.25;
+export const FOREARM = 0.23;
 export const THIGH = 0.39;
 export const SHIN = 0.36;
 export const ANKLE_HEIGHT = 0.07;
