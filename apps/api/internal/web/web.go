@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"theatre/api/internal/compiler"
 	"theatre/api/internal/gemini"
 	"theatre/api/internal/voice"
 	"theatre/api/internal/writer"
@@ -51,6 +52,8 @@ type Config struct {
 	Writer ScriptWriter
 	// Recorder is nil when Writer is.
 	Recorder Recorder
+	// Places are the ones that a request can ask for, by id.
+	Places map[string]compiler.Place
 	// AccessCode, if set, is needed to use AI.
 	AccessCode string
 	// HourlyLimit is how many AI requests all users can make in an hour, in total.
@@ -183,6 +186,7 @@ func (s *server) createScript(w http.ResponseWriter, r *http.Request) {
 		// These are optional.
 		Duration int    `json:"duration"`
 		Format   string `json:"format"`
+		Place    string `json:"place"`
 	}
 	if !s.accept(w, r, &body) {
 		return
@@ -206,6 +210,9 @@ func (s *server) createScript(w http.ResponseWriter, r *http.Request) {
 		return
 	case !slices.Contains(formats, body.Format):
 		fail(w, http.StatusBadRequest, "That format doesn't exist.")
+		return
+	case body.Place != "" && s.Places[body.Place].Label == "":
+		fail(w, http.StatusBadRequest, "That place doesn't exist.")
 		return
 	}
 
@@ -231,6 +238,7 @@ func (s *server) createScript(w http.ResponseWriter, r *http.Request) {
 		Current:  body.Script,
 		Duration: body.Duration,
 		Format:   body.Format,
+		Place:    body.Place,
 	})
 	took := time.Since(started).Round(time.Millisecond)
 	if err != nil {

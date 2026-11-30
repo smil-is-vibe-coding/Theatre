@@ -1,6 +1,7 @@
 import { CATALOG, HUMANOID_CLIPS, resolveModel } from "@theatre/assets";
 import { COLORS, FACES, MAX_DURATION, PACKS, SFX, TOUCH_POINTS, VOICES } from "@theatre/schema";
 import { AREAS, GROUNDS, SKIES } from "./compile";
+import { BACKDROPS, ROOM_NAMES, ROOMS } from "./places";
 import { gestureNames, SUPPORTED } from "./schedule";
 
 /**
@@ -46,6 +47,9 @@ export function describeVocabulary(): string {
     `Packs (visual styles): ${PACKS.join(", ")}`,
     `Grounds: ${GROUNDS.join(", ")}`,
     `Skies: ${SKIES.join(", ")}`,
+    `Backdrops (outdoors only): ${BACKDROPS.join(", ")}`,
+    "Rooms (indoors only), and what each one already has along its back wall:",
+    ...ROOM_NAMES.map((name) => `- ${name}: ${ROOMS[name].has}`),
     `Longest video: ${MAX_DURATION}s`,
     "Where things can be placed:",
     ...areas.map((area) => `- ${area}`),

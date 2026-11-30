@@ -1,3 +1,4 @@
+import { PLACES } from "@theatre/director";
 import { PACKS } from "@theatre/schema";
 import { HD_DOWNLOAD_MB } from "@theatre/tts/text";
 import { useEffect, useRef, useState } from "react";
@@ -11,19 +12,28 @@ export interface Idea {
   prompt: string;
   length: number | null;
   format: NonNullable<AiRequest["format"]>;
+  /** A key of `PLACES`, or "" to let the AI decide. */
+  place: string;
   pack: string;
   hd: boolean;
 }
 
-export const NEW_IDEA: Idea = { prompt: "", length: 30, format: "vertical", pack: "", hd: true };
+export const NEW_IDEA: Idea = {
+  prompt: "",
+  length: 30,
+  format: "vertical",
+  place: "",
+  pack: "",
+  hd: true,
+};
 
 const STARTERS = [
   {
-    title: "Campfire debate",
+    title: "A big debate",
     prompt:
-      "Three friends sit around a crackling campfire at night, arguing about whether robots will " +
-      "ever write good poetry. One types on a laptop, one sips coffee and stays calm, and one " +
-      "keeps joking. End with a surprising line, then pull back and fade to black.",
+      "Two roommates argue in the kitchen about whether pineapple belongs on pizza. One is very " +
+      "dramatic, and the other stays calm. In the end, the dramatic one takes a bite and " +
+      "secretly loves it.",
   },
   {
     title: "A shy confession",
@@ -52,7 +62,7 @@ interface Props {
 export function Home({ ai, idea, onChange, onCreated }: Props) {
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const { prompt, length, format, pack, hd } = idea;
+  const { prompt, length, format, place, pack, hd } = idea;
   const problem = aiProblem(ai);
   const ready = ai.ready && fits(prompt) && validLength(length);
   const set = (change: Partial<Idea>) => onChange({ ...idea, ...change });
@@ -73,6 +83,7 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
         prompt,
         pack,
         format,
+        place: place || undefined,
         duration: length ?? undefined,
       });
       if (result) onCreated(`${JSON.stringify(result.script, null, 2)}\n`, idea);
@@ -130,6 +141,17 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
             onChange={(next) => set({ length: next })}
             automatic="Automatic"
           />
+          <label className="field">
+            Place
+            <select value={place} onChange={({ target }) => set({ place: target.value })}>
+              <option value="">Automatic</option>
+              {Object.entries(PLACES).map(([id, { label }]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="field">
             Format
             <select

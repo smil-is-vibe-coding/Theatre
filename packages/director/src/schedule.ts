@@ -151,6 +151,8 @@ class Plan {
   readonly partners = new Map<string, { start: number; uses: Set<Channel> }>();
   position: Position;
   yaw: number;
+  /** They got up from a seat earlier in this plan. The scene only changes once it's committed. */
+  stoodUp = false;
   private readonly steps: ((cutoff: number) => void)[] = [];
 
   constructor(
@@ -1033,9 +1035,15 @@ class ShotScheduler {
   }
 
   /** Stands up first, for anything that can't be done while sitting. */
+  /** Whether they're still sitting at this point in their plan. */
+  private isSitting({ actor, stoodUp }: Plan): boolean {
+    return !stoodUp && this.scene.seated.has(actor.id);
+  }
+
   private standUp(plan: Plan): void {
     const { actor } = plan;
-    if (!this.scene.seated.has(actor.id)) return;
+    if (!this.isSitting(plan)) return;
+    plan.stoodUp = true;
     const start = plan.end;
     this.liftFromLap(plan);
     this.addClip(plan, "stand_up");
@@ -1237,27 +1245,59 @@ class ShotScheduler {
   private goTo(plan: Plan, place: Position, y: number, name: string, ignore?: string): boolean {
     const reachable = 0.72;
     if (gap(plan.position, place) > reachable) {
-      // Stop a little short of it, or at the edge of whatever it's on.
-      let stop = 0.46;
-      const blocked = (distance: number) =>
-        this.obstacles(plan, ignore).some((shape) =>
-          covers(shape, toward(place, plan.position, distance), 0.16),
-        );
-      while (stop < 1.2 && blocked(stop)) stop += 0.05;
-      if (stop >= 1.2) {
+      const spot =
+        this.sideSpot(plan, place, ignore) ?? this.edgeOf(plan, place, plan.position, ignore);
+      if (!spot) {
         this.error(plan.path, `${plan.actor.id} can't get close enough to reach ${name}.`);
         return false;
       }
-      this.travel(plan, toward(place, plan.position, stop), SPEEDS.walk, { ignore });
+      this.travel(plan, spot, SPEEDS.walk, { ignore });
     }
     if (y > 1.75) {
       this.error(plan.path, `${name} is too high for ${plan.actor.id} to reach.`);
       return false;
     }
-    if (!this.scene.seated.has(plan.actor.id)) {
+    if (!this.isSitting(plan)) {
       this.turn(plan, heading(plan.position, place) ?? plan.yaw);
     }
     return true;
+  }
+
+  /** A little short of an object, or at the edge of whatever it's on, coming from a direction. */
+  private edgeOf(
+    plan: Plan,
+    place: Position,
+    from: Position,
+    ignore?: string,
+  ): Position | undefined {
+    const shapes = this.obstacles(plan, ignore);
+    for (let stop = 0.46; stop < 1.2; stop += 0.05) {
+      const spot = toward(place, from, stop);
+      if (!shapes.some((shape) => covers(shape, spot, 0.16))) return spot;
+    }
+    return undefined;
+  }
+
+  /**
+   * If going straight to something would turn their back on the audience, this finds a place to
+   * stand beside it instead. Returns undefined if there's no need, or no room.
+   */
+  private sideSpot(plan: Plan, place: Position, ignore?: string): Position | undefined {
+    const facesAway = Math.cos(heading(plan.position, place) ?? 0) < -0.5;
+    if (!facesAway) return undefined;
+    const shapes = this.obstacles(plan, ignore);
+    const direct = gap(plan.position, place);
+    const others = [...this.scene.actors.values()].filter((other) => other !== plan.actor);
+    const spots = [-1, 1].flatMap((side) => {
+      const spot = this.edgeOf(plan, place, { x: place.x + side * 3, z: place.z }, ignore);
+      if (!spot) return [];
+      if (others.some((other) => gap(positionAt(other, plan.end), spot) < 0.7)) return [];
+      const route = findPath(plan.position, spot, shapes);
+      // It has to be close, or the walk would look strange.
+      const length = route ? pathLength(route) : Infinity;
+      return length < direct + 2 ? [{ spot, length }] : [];
+    });
+    return spots.sort((a, b) => a.length - b.length)[0]?.spot;
   }
 
   /** Bends down or leans over to bring the hands to a point. Returns when they get there. */
@@ -1267,7 +1307,7 @@ class ShotScheduler {
     const duration = 0.75;
     const low = clamp((0.95 - at[1]) / 0.85, 0, 1);
     const far = clamp(gap(plan.position, { x: at[0], z: at[2] }) - 0.4, 0, 0.5);
-    if (!this.scene.seated.has(actor.id)) {
+    if (!this.isSitting(plan)) {
       this.setPart(plan, actor, "body", { crouch: 0.36 * low }, start, duration);
       plan.use("body", "legs");
     }
@@ -1301,7 +1341,7 @@ class ShotScheduler {
   private straighten(plan: Plan): void {
     const start = plan.end;
     for (const part of ["body", "torso", "head"] as const) {
-      if (part === "body" && this.scene.seated.has(plan.actor.id)) continue;
+      if (part === "body" && this.isSitting(plan)) continue;
       this.setPart(plan, plan.actor, part, null, start, 0.7);
     }
   }

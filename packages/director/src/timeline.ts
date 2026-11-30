@@ -139,6 +139,8 @@ export interface PropPlan {
   /** Whether walking through it would look wrong. */
   obstacle: boolean;
   life: Life;
+  /** Whether its front faces whoever is holding it, like a laptop's screen. */
+  facesHolder: boolean;
   /** How far above its base it's held, in meters. */
   gripHeight: number;
   /** Where it is, or who has it. This is in time order, and starts with a stay at 0. */
@@ -151,12 +153,24 @@ export function firstStay({ history }: PropPlan): PropStay {
 }
 
 export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
-export type Sky = "day_clear" | "day_cloudy" | "sunset" | "night";
+export type Sky = "day_clear" | "day_cloudy" | "sunrise" | "sunset" | "night";
+export type Backdrop = "none" | "hills" | "mountains" | "forest" | "city" | "sea";
+export type Room =
+  "cafe" | "classroom" | "office" | "living_room" | "bedroom" | "kitchen" | "library";
 
-/** The stage is always wood, lit by its own lights. Outdoors has open ground and a sky. */
+/**
+ * The stage is always wood, lit by its own lights. Rooms have walls, and a sky outside the
+ * windows. Outdoors has open ground, a sky, and something in the distance.
+ */
 export type World =
   | { environment: "stage"; ground: "wood" }
-  | { environment: "outdoor"; ground: Exclude<Ground, "wood">; sky: Sky };
+  | { environment: "indoor"; room: Room; ground: "wood" | "stone"; sky: Sky }
+  | {
+      environment: "outdoor";
+      ground: Exclude<Ground, "wood">;
+      sky: Sky;
+      backdrop: Backdrop;
+    };
 
 /** A sound that the script asks for, rather than one made by an animation. */
 export interface SfxPlan {

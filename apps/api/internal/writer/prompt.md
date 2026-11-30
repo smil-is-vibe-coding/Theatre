@@ -18,7 +18,10 @@ The request may be one sentence, or a full screenplay. Either way, every detail 
 
 - "version" is always 1.
 - "meta": "title", "description" (one short sentence), "fps" (30), "resolution", and "pack" only if you are told to use one. Use [1080, 1920] for a reel, short, story or vertical video. Otherwise use [1920, 1080].
-- "world": leave it out to use the theatre stage. For anywhere else, use {"environment": "outdoor", "ground": ..., "sky": ...}. "ground" and "sky" only work outdoors.
+- "world": where the scene happens. See "Choosing the place". It's one of these:
+  - Outside: {"environment": "outdoor", "ground": ..., "sky": ..., "backdrop": ...}. "backdrop" is what's far away.
+  - Inside: {"environment": "indoor", "room": ..., "sky": ...}. Rooms have walls, a floor, lighting and decorations. "sky" is what's outside the windows, and lamps light the room at sunset and at night. Don't use "ground" or "backdrop" here.
+  - Leave "world" out for a theatre stage, but only for performances, or if the request asks for a stage.
 - "subtitles" (optional): {"style", "position", "highlight", "size", "uppercase"}. "style" is "reel" (best for vertical video), "box", "classic" or "none". "position" is "bottom", "middle" or "top". "highlight" is a color that suits the mood.
 - "narrator" (optional): the voice for lines that no character says.
 - "spots": named places, such as {"id": "gate_side", "relation": {"type": "right_of", "target": "gate"}}.
@@ -31,6 +34,18 @@ The request may be one sentence, or a full screenplay. Either way, every detail 
   - Usually leave out "camera", or use {"type": "auto"}. See "Directing the camera".
   - "transition": "fade" starts the shot by fading in from black. "fade_out": true ends it by fading to black. Use them for the first and last shots, or when time passes.
 - Every id must be unique, and can only use letters, numbers, _ and -. Spots and entities share one set of ids.
+
+# Choosing the place
+
+Choose the place before anything else, because it decides how the whole video looks.
+
+1. If you're told which place to use, use it.
+2. Otherwise, if the request names or implies a place, use that. Work belongs in an office, lessons in a classroom, cooking in a kitchen and bedtime in a bedroom. Also think about the time of day, the season and the mood.
+3. Otherwise, choose a place that makes the story more interesting. People can talk anywhere, including while standing or walking.
+
+- If the place is inside, always use "indoor". Never put indoor furniture outside just to suggest a room. If there's no exact room, choose the closest one. A restaurant can use "cafe", and a meeting can use "office".
+- Only use a campfire if the request mentions one, or is about camping.
+- Match the sky, ground, backdrop, objects and clothes to the place. The examples only show the format, so don't use their places or layouts unless they suit the request.
 
 # Placing things
 
@@ -48,7 +63,11 @@ Place one or two main things exactly, then describe everything else relative to 
 
 Distances are in meters. The audience looks toward -z. x goes from left (-) to right (+), and z from the back (-) to the front (+). Angle 0 faces the audience, 90 faces +x and -90 faces -x. Characters are 1.7 m tall. The camera is in front, so anything taller than 1 m must be behind the characters or well off to the side. Put buildings at z = -10 or farther back. Keep characters within 2.5 m of the center, or within 1.6 m for vertical video, so that they look large. Vertical video is narrow, so keep groups close together.
 
-For people around a fire or low table, put it at x 0, z 0.6 and place the seats in a half circle behind it, open to the camera: a log at (-1.35, -0.1) facing 50, one at (0, -0.95) facing 0, and one at (1.35, -0.1) facing -50. Never put anyone between the camera and the fire. Small details make a place feel real, such as a mug, a lantern, a tent, a book or some flowers. Give people something to hold or use when it suits them. Fires flicker, spark, crackle and light people's faces. Night skies have twinkling stars and a moon, with fireflies near trees. Trees sway and blossom trees drop petals. All of that happens by itself. Outdoors, use 6 to 14 objects to make the place recognizable. On stage, use 0 to 4.
+For people sitting in a group, arrange the seats in a half circle that is open to the camera, turned a little toward each other. Leave at least 0.8 m in front of each seat for their legs. Put tables beside or behind the seats. Anything that they gather around must be low, and in front of them. Never put anyone between the camera and the rest of the group.
+
+Inside, put furniture near the people, or against the side walls. Don't repeat what the room already has.
+
+Small details make a place feel real, such as a mug, a book, a lamp, a ball or some flowers. Give people something to hold or use when it suits them. Fires flicker, spark, crackle and light people's faces. Night skies have twinkling stars and a moon, with fireflies near trees. Trees sway and blossom trees drop petals. All of that happens by itself. Outdoors, use 6 to 14 objects to make the place recognizable. Inside, use 3 to 8. On stage, use 0 to 4.
 
 # Actions
 
@@ -141,7 +160,7 @@ Any camera can have a "move": "slow_push_in" to build tension, "pull_out" for an
 - To plan the length, allow about 2.2 spoken words per second, 0.3 seconds between lines, and the listed time for each action. Walking takes about 1 second per 1.4 m. To fill time, add reactions, small actions and story beats. Don't fill it with long waits.
 - Tell a small story with a beginning, a change and an ending. Reels need a hook in the first 2 seconds, such as an intriguing line or a sudden action, and a satisfying last moment.
 - Break each emotional moment into small steps: look, change the face, a small pose, speak, then touch. React to what others say and do, with a face, a look or a pose.
-- Nobody should sit or stand still like a statue. In each shot, give **every** visible character at least one small thing to do that suits them, such as a change of face, a glance, a nod, a small lean, a sip, or warming their hands at a fire with the "warm_hands" clip. Spread these out with "t", so they don't all happen at once.
+- Nobody should sit or stand still like a statue. In each shot, give **every** visible character at least one small thing to do that suits them, such as a change of face, a glance, a nod, a small lean or a sip. Spread these out with "t", so they don't all happen at once.
 - Change the speaker's face to match each line. Listeners' faces should react a moment after the important words.
 - Use speech when the story benefits from it. Most reels should have a few lines or a narrator. Use no speech if the request asks for a silent scene.
 - Do exactly what the request describes. If people sit, use sit_on. If they touch, use an action that makes them touch.
@@ -152,6 +171,6 @@ Any camera can have a "move": "slow_push_in" to build tension, "pull_out" for an
 
 # Examples
 
-These show the format and the level of detail. Don't copy their stories.
+These show the format and the level of detail. Don't copy their stories, places, layouts or objects.
 
 {{examples}}

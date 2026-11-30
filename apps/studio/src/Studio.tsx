@@ -1,8 +1,10 @@
 import { CATALOG } from "@theatre/assets";
 import {
+  BACKDROPS,
   gestureNames,
   GROUNDS,
   missingSpeech,
+  ROOM_NAMES,
   shotAt,
   SKIES,
   SUPPORTED_ACTIONS,
@@ -62,7 +64,15 @@ const CHEAT_SHEET: [name: string, values: string[]][] = [
   ["camera: move", ["none", "slow_push_in", "pull_out", "orbit_slow", "pan_left", "shake"]],
   ["transition, fade_out", ['"transition": "fade"', '"fade_out": true']],
   ["show_text: text", ['"PLAN · BUILD · SHIP" shows one part at a time']],
-  ["world", ['{ "environment": "outdoor", "ground": …, "sky": … }']],
+  [
+    "world",
+    [
+      '{ "environment": "outdoor", "ground": …, "sky": …, "backdrop": … }',
+      '{ "environment": "indoor", "room": …, "sky": … }',
+    ],
+  ],
+  ["backdrop", [...BACKDROPS]],
+  ["room", [...ROOM_NAMES]],
   ["ground", [...GROUNDS]],
   ["sky", [...SKIES]],
   ["x on stage", ["-5 to 5"]],
@@ -86,10 +96,12 @@ interface Props {
   script: ReturnType<typeof useScript>;
   /** Called after the open scene is deleted. */
   onClose(): void;
+  /** Starts a new scene. Includes what was typed, unless that was empty. */
+  onNewScene(prompt: string): void;
 }
 
 /** Plays a scene, changes it, and saves it as a video. */
-export function Studio({ ai, voices, script, onClose }: Props) {
+export function Studio({ ai, voices, script, onClose, onNewScene }: Props) {
   const { hd, prepare } = voices;
   const { template, checked } = script;
   const { timeline, result } = checked;
@@ -199,6 +211,8 @@ export function Studio({ ai, voices, script, onClose }: Props) {
 
         <AiPanel
           ai={ai}
+          title={checked.script.meta.title}
+          onNewScene={onNewScene}
           sceneId={template.id}
           pack={timeline.pack ?? ""}
           script={script.text}

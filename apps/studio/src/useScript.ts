@@ -5,6 +5,8 @@ import { template as makeTemplate, TEMPLATES, type Template } from "./templates"
 
 const DRAFTS_KEY = "theatre:drafts";
 const SCENES_KEY = "theatre:scenes";
+/** The id of the scene that was open last. */
+const OPEN_KEY = "theatre:open";
 /** Long enough to finish typing a number, short enough to feel live. */
 const TYPING_PAUSE = 250;
 
@@ -32,6 +34,17 @@ function save(key: string, texts: Texts): void {
   } catch {
     // Storage is full or blocked.
   }
+}
+
+/** The scene that was open last, if it still exists. */
+function lastOpen(scenes: readonly Template[]): Template {
+  let id: string | null = null;
+  try {
+    id = localStorage.getItem(OPEN_KEY);
+  } catch {
+    // The browser blocks storage.
+  }
+  return [...scenes, ...TEMPLATES].find((scene) => scene.id === id) ?? TEMPLATES[0]!;
 }
 
 /** Skips saved scenes that no longer work, such as after the script format changes. */
@@ -86,7 +99,7 @@ function check(
 export function useScript(library: SpeechLibrary) {
   const [drafts, setDrafts] = useState(() => load(DRAFTS_KEY));
   const [scenes, setScenes] = useState(loadScenes);
-  const [template, setTemplate] = useState(TEMPLATES[0]!);
+  const [template, setTemplate] = useState(() => lastOpen(scenes));
   const text = drafts[template.id] ?? template.text;
   const [checked, setChecked] = useState(() => check(template, text, library));
   /** Changes when the text is replaced from outside the editor, which must then reload. */
@@ -95,6 +108,13 @@ export function useScript(library: SpeechLibrary) {
   const [undo, setUndo] = useState<{ id: string; before: string; after: string }>();
 
   useEffect(() => save(DRAFTS_KEY, drafts), [drafts]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(OPEN_KEY, template.id);
+    } catch {
+      // It just won't be remembered.
+    }
+  }, [template]);
   useEffect(() => {
     save(SCENES_KEY, Object.fromEntries(scenes.map((scene) => [scene.id, scene.text])));
   }, [scenes]);

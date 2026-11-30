@@ -1,0 +1,254 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "The Free Coffee",
+    "description": "A quiet morning at the caf\u00e9 takes a surprising turn.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "indoor",
+    "room": "cafe",
+    "sky": "sunrise"
+  },
+  "subtitles": {
+    "style": "reel",
+    "highlight": "yellow"
+  },
+  "entities": [
+    {
+      "id": "table",
+      "archetype": "table",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -1.15
+      }
+    },
+    {
+      "id": "stool_left",
+      "archetype": "stool",
+      "place": {
+        "type": "at",
+        "x": -0.8,
+        "z": 0
+      },
+      "facing": 40
+    },
+    {
+      "id": "stool_right",
+      "archetype": "stool",
+      "place": {
+        "type": "at",
+        "x": 0.8,
+        "z": 0
+      },
+      "facing": -40
+    },
+    {
+      "id": "nora",
+      "archetype": "character",
+      "voice": "female_bright",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "yellow",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "stool_left"
+      }
+    },
+    {
+      "id": "eli",
+      "archetype": "character",
+      "voice": "male_friendly",
+      "look": {
+        "skin_tone": 2,
+        "hair_color": "auburn",
+        "top_color": "navy",
+        "bottom_color": "gray"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "stool_right"
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flowers",
+      "place": {
+        "type": "on_top_of",
+        "target": "table"
+      }
+    },
+    {
+      "id": "mug",
+      "archetype": "mug",
+      "variant": "teal",
+      "place": {
+        "type": "held_by",
+        "target": "eli"
+      }
+    },
+    {
+      "id": "laptop",
+      "archetype": "laptop",
+      "place": {
+        "type": "held_by",
+        "target": "nora"
+      }
+    },
+    {
+      "id": "lamp",
+      "archetype": "lamp_floor",
+      "place": {
+        "type": "at",
+        "x": 3.6,
+        "z": -2.2
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "hook",
+      "camera": {
+        "type": "wide",
+        "move": "slow_push_in"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "nora",
+          "do": "type",
+          "target": "laptop",
+          "duration": 2
+        },
+        {
+          "actor": "nora",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "nora",
+          "do": "say",
+          "text": "Wait. This caf\u00e9 has given away free coffee all year!",
+          "style": "quick and amazed"
+        },
+        {
+          "t": 3.6,
+          "actor": "eli",
+          "do": "emote",
+          "face": "thoughtful"
+        }
+      ]
+    },
+    {
+      "id": "sip",
+      "camera": {
+        "type": "medium",
+        "subject": "eli"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "eli",
+          "do": "drink"
+        },
+        {
+          "actor": "eli",
+          "do": "emote",
+          "face": "worried"
+        },
+        {
+          "actor": "eli",
+          "do": "say",
+          "text": "Free? But I paid for mine every single day.",
+          "style": "slow and confused"
+        }
+      ]
+    },
+    {
+      "id": "truth",
+      "actions": [
+        {
+          "t": 0.6,
+          "do": "show_text",
+          "text": "READ \u00b7 THE \u00b7 SIGN",
+          "duration": 3
+        },
+        {
+          "t": 0,
+          "actor": "nora",
+          "do": "emote",
+          "face": "smirk"
+        },
+        {
+          "actor": "nora",
+          "do": "say",
+          "text": "Did you ever look at the menu behind you?",
+          "style": "calm and playful"
+        },
+        {
+          "t": 1.6,
+          "actor": "eli",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "eli",
+          "do": "pose",
+          "duration": 0.6,
+          "torso": {
+            "lean": -8
+          },
+          "head": {
+            "tilt": 10
+          }
+        },
+        {
+          "actor": "eli",
+          "do": "say",
+          "text": "In my defence, I never wake up before the second cup.",
+          "style": "soft and embarrassed"
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "fade_out": true,
+      "camera": {
+        "type": "wide",
+        "move": "pull_out"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "nora",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "nora",
+          "do": "play",
+          "clip": "laugh"
+        },
+        {
+          "t": 0,
+          "actor": "eli",
+          "do": "relax"
+        },
+        {
+          "actor": "eli",
+          "do": "emote",
+          "face": "shy"
+        },
+        {
+          "actor": "eli",
+          "do": "drink"
+        }
+      ]
+    }
+  ]
+}

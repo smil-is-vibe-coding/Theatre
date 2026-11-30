@@ -1,4 +1,4 @@
-import { compileText, type Timeline } from "@theatre/director";
+import { compileText, PLACES, type Timeline } from "@theatre/director";
 
 /** What the user asked for, apart from the story itself. Everything is optional. */
 export interface Brief {
@@ -7,6 +7,8 @@ export interface Brief {
   /** How long the video should be, in seconds. */
   duration?: number;
   resolution?: [number, number];
+  /** Which of `PLACES` it must use. */
+  place?: string;
   /** The user's request. Anything they put in quotes must be said or shown. */
   prompt?: string;
   /** Whether this is a new scene, rather than a change to one. */
@@ -53,10 +55,24 @@ export function fit(text: string, target: number): string {
   return compileText(fitted).timeline ? fitted : text;
 }
 
+/** Words for fires and camping, in English, Hindi, and Hindi in English letters. */
+const FIRE =
+  /\b(camp(s|ed|ing|ers?|sites?|fires?|grounds?)?|bonfires?|fires?|firesides?|firelight|flames?|marshmallows?|aag|alaa?v)\b|आग|अलाव|कैंप|कैम्प|बोनफायर/iu;
+
+/**
+ * Models put almost any quiet talk at night around a campfire, whatever their instructions say.
+ * Returns whether a new scene has one that nobody asked for.
+ */
+export function hasUnwantedFire(input: unknown, { prompt = "", place, isNew }: Brief): boolean {
+  if (!isNew || place || FIRE.test(prompt)) return false;
+  const { entities = [] } = input as { entities?: { archetype?: string }[] };
+  return entities.some(({ archetype }) => archetype === "campfire");
+}
+
 /** Lists the ways in which a working script doesn't match what the user asked for. */
 export function compare(timeline: Timeline, brief: Brief): string[] {
   const problems: string[] = [];
-  const { duration, resolution, prompt = "", isNew = false } = brief;
+  const { duration, resolution, place, prompt = "", isNew = false } = brief;
 
   const missing = isNew ? missingQuotes(timeline, prompt) : [];
   for (const quote of missing) {
@@ -90,6 +106,18 @@ export function compare(timeline: Timeline, brief: Brief): string[] {
               : `You can also remove about ${words(actual - duration)} spoken words.`),
         );
       }
+    }
+  }
+
+  const wanted = place ? PLACES[place] : undefined;
+  if (wanted) {
+    const world: Record<string, string> = { ...timeline.world };
+    const wrong = Object.entries(wanted.world).some(([key, value]) => world[key] !== value);
+    if (wrong) {
+      problems.push(
+        `world: The place must be "${wanted.label}". Use ${JSON.stringify(wanted.world)}, ` +
+          `with any sky.`,
+      );
     }
   }
 

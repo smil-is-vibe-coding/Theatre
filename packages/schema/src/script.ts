@@ -43,8 +43,16 @@ export const MetaSchema = z.strictObject({
 export const WorldSchema = z.strictObject({
   environment: z.string().default("stage"),
   ground: z.enum(["grass", "dirt", "sand", "snow", "stone", "road_asphalt", "water"]).optional(),
+  /** What can be seen far away, outdoors. */
+  backdrop: z.enum(["none", "hills", "mountains", "forest", "city", "sea"]).optional(),
+  /** Which room it is, indoors. */
+  room: z
+    .enum(["cafe", "classroom", "office", "living_room", "bedroom", "kitchen", "library"])
+    .optional(),
   terrain: z.string().optional(),
-  sky: z.enum(["day_clear", "day_cloudy", "sunset", "night", "rain", "storm", "snow"]).optional(),
+  sky: z
+    .enum(["day_clear", "day_cloudy", "sunrise", "sunset", "night", "rain", "storm", "snow"])
+    .optional(),
   weather: z.enum(["none", "rain", "snow", "fog", "leaves"]).optional(),
   time_of_day: z.string().optional(),
 });

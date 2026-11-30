@@ -25,6 +25,7 @@ import {
   type Context,
 } from "./schedule";
 import { Scene } from "./scene";
+import { BACKDROPS, ROOM_NAMES, ROOMS } from "./places";
 import { splitCaptions, timeWords, type SpeechLibrary, type SpeechRequest } from "./speech";
 import { checkStaging } from "./staging";
 import type {
@@ -67,15 +68,28 @@ export const AREAS: Record<World["environment"], { people: Area; props: Area }> 
     people: { minX: -5, maxX: 5, minZ: -2, maxZ: 3 },
     props: { minX: -5.5, maxX: 5.5, minZ: -2.2, maxZ: 3 },
   },
+  indoor: {
+    people: { minX: -4.8, maxX: 4.8, minZ: -2.6, maxZ: 3 },
+    // Leaves room for what is already along the back wall.
+    props: { minX: -5.2, maxX: 5.2, minZ: -3.1, maxZ: 3 },
+  },
   outdoor: {
     people: { minX: -8, maxX: 8, minZ: -6, maxZ: 4 },
     props: { minX: -25, maxX: 25, minZ: -35, maxZ: 4 },
   },
 };
 
+/** Beside the sea, everything has to stay on the beach. */
+function areasFor(world: World): (typeof AREAS)[World["environment"]] {
+  const areas = AREAS[world.environment];
+  return world.environment === "outdoor" && world.backdrop === "sea"
+    ? { ...areas, props: { ...areas.props, minZ: -14 } }
+    : areas;
+}
+
 /** Parts of the script format that can be used so far. */
 export const GROUNDS = ["grass", "dirt", "sand", "snow", "stone", "road_asphalt"] as const;
-export const SKIES = ["day_clear", "day_cloudy", "sunset", "night"] as const;
+export const SKIES = ["day_clear", "day_cloudy", "sunrise", "sunset", "night"] as const;
 
 /** A shot with no set duration is at least this long, and ends with a short pause. */
 const SHORTEST_SHOT = 2;
@@ -216,12 +230,13 @@ class Compiler {
       titles: this.scene.titles.sort((a, b) => a.start - b.start),
       speech,
       props: [...this.scene.props.values()].map(
-        ({ id, parts, bounds, obstacle, life, gripHeight, history }): PropPlan => ({
+        ({ id, parts, bounds, obstacle, life, facesHolder, gripHeight, history }): PropPlan => ({
           id,
           parts,
           bounds,
           obstacle,
           life,
+          facesHolder,
           gripHeight,
           history,
         }),
@@ -233,7 +248,7 @@ class Compiler {
       shots: plans,
     };
     checkStaging(timeline, {
-      areas: AREAS[world.environment],
+      areas: areasFor(world),
       contacts: this.scene.contacts,
       warn: (id, message) => {
         const member = this.members.find(({ entity }) => entity.id === id);
@@ -331,7 +346,8 @@ class Compiler {
   // --- The world --------------------------------------------------------------------------
 
   private resolveWorld(): World {
-    const { environment, ground, terrain, sky, weather, time_of_day } = this.script.world;
+    const { environment, ground, backdrop, room, terrain, sky, weather, time_of_day } =
+      this.script.world;
     if (terrain !== undefined && terrain !== "flat") {
       this.error(["world", "terrain"], 'Only "flat" terrain is supported for now.');
     }
@@ -343,38 +359,63 @@ class Compiler {
     }
 
     if (environment === "stage") {
-      for (const [key, value] of Object.entries({ ground, sky })) {
+      for (const [key, value] of Object.entries({ ground, sky, backdrop, room })) {
         if (value === undefined) continue;
-        this.error(["world", key], `The stage has no ${key}. Set "environment" to "outdoor".`);
+        const better = key === "room" ? "indoor" : "outdoor";
+        this.error(["world", key], `The stage has no ${key}. Set "environment" to "${better}".`);
       }
       return { environment: "stage", ground: "wood" };
+    }
+    if (environment === "indoor") {
+      for (const [key, value] of Object.entries({ ground, backdrop })) {
+        if (value === undefined) continue;
+        this.error(["world", key], `Rooms choose their own ${key}. Leave this out.`);
+      }
+      if (room === undefined) {
+        this.error(["world", "room"], `Choose a room: ${ROOM_NAMES.join(", ")}.`);
+      }
+      const chosen = room ?? "living_room";
+      return {
+        environment: "indoor",
+        room: chosen,
+        ground: ROOMS[chosen].ground,
+        sky: this.chooseWorld<Sky>("sky", sky, SKIES),
+      };
+    }
+    if (room !== undefined) {
+      this.error(["world", "room"], 'Only indoor scenes have a room. Use "environment": "indoor".');
     }
     if (environment !== "outdoor") {
       const hint = didYouMean(environment, Object.keys(AREAS));
       this.error(
         ["world", "environment"],
-        `"${environment}" isn't supported yet.${hint || ' Use "stage" or "outdoor".'}`,
+        `"${environment}" isn't supported yet.${hint || ' Use "stage", "indoor" or "outdoor".'}`,
       );
     }
-    const choose = <T extends string>(
-      key: string,
-      value: string | undefined,
-      all: readonly T[],
-    ) => {
-      if (value === undefined || all.includes(value as T)) return (value as T) ?? all[0]!;
-      this.error(["world", key], `"${value}" isn't supported yet. Use ${all.join(", ")}.`);
-      return all[0]!;
-    };
     return {
       environment: "outdoor",
-      ground: choose("ground", ground, GROUNDS),
-      sky: choose<Sky>("sky", sky, SKIES),
+      ground: this.chooseWorld("ground", ground, GROUNDS),
+      sky: this.chooseWorld<Sky>("sky", sky, SKIES),
+      backdrop: this.chooseWorld("backdrop", backdrop, BACKDROPS),
     };
+  }
+
+  /** Uses the first option if none was chosen, and reports one that can't be used yet. */
+  private chooseWorld<T extends string>(
+    key: string,
+    value: string | undefined,
+    all: readonly T[],
+  ): T {
+    if (value === undefined) return all[0]!;
+    if (all.includes(value as T)) return value as T;
+    this.error(["world", key], `"${value}" isn't supported yet. Use ${all.join(", ")}.`);
+    return all[0]!;
   }
 
   // --- Setting the scene ------------------------------------------------------------------
 
-  private placeEverything({ environment }: World): void {
+  private placeEverything(world: World): void {
+    const { environment } = world;
     const { meta, spots } = this.script;
     const items: LayoutItem[] = [];
     spots.forEach(({ id, relation }, i) => {
@@ -425,7 +466,7 @@ class Compiler {
     const placed = solveLayout(items, {
       seed: meta.seed,
       environment,
-      areas: AREAS[environment],
+      areas: areasFor(world),
       report: (severity, path, message) => this.report(severity, path, message),
     });
     for (const { id } of spots) {
@@ -470,6 +511,7 @@ class Compiler {
           y === 0 &&
           !(isCarryable({ bounds, attach }) && this.isCarried(id)),
         life: model?.life ?? {},
+        facesHolder: attach.keyboard !== undefined,
         gripHeight: attach.grip?.[1] ?? (bounds.min[1] + bounds.max[1]) / 2,
         attach,
         history: [{ start: 0, x, y, z, yaw }],

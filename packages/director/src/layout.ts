@@ -3,6 +3,7 @@ import { didYouMean, type Issue, type Placement } from "@theatre/schema";
 import { covers, overlap, toWorld, type Footprint, type Position } from "./footprint";
 import { heading } from "./nav";
 import { hashText, random } from "./random";
+import type { World } from "./timeline";
 
 /* Works out where everything goes, from descriptions such as "to the left of the house". */
 
@@ -51,7 +52,7 @@ export function seatsOf(attach: LayoutItem["attach"]): (readonly [number, number
 
 interface Surroundings {
   seed: number;
-  environment: "stage" | "outdoor";
+  environment: World["environment"];
   areas: { people: Area; props: Area };
   report(severity: Issue["severity"], path: Issue["path"], message: string): void;
 }
@@ -69,6 +70,12 @@ const SCATTER: Record<
     background: { minX: -5, maxX: 5, minZ: -2.1, maxZ: -1.5 },
     left: { minX: -5.2, maxX: -3.4, minZ: -1.9, maxZ: 0.5 },
     right: { minX: 3.4, maxX: 5.2, minZ: -1.9, maxZ: 0.5 },
+  },
+  // Only along the walls, so that the middle stays clear.
+  indoor: {
+    background: { minX: -4.8, maxX: 4.8, minZ: -3, maxZ: -2.2 },
+    left: { minX: -5, maxX: -3.6, minZ: -2.6, maxZ: 0 },
+    right: { minX: 3.6, maxX: 5, minZ: -2.6, maxZ: 0 },
   },
   outdoor: {
     background: { minX: -16, maxX: 16, minZ: -24, maxZ: -8 },
@@ -350,7 +357,9 @@ class LayoutSolver {
     const areas = SCATTER[this.surroundings.environment];
     const rand = this.random(item);
     const choices = area === "all" ? [areas.background, areas.left, areas.right] : [areas[area]];
-    const { minX, maxX, minZ, maxZ } = choices[item.copy % choices.length]!;
+    const { minX, maxX, minZ: farthest, maxZ } = choices[item.copy % choices.length]!;
+    // Some places are less deep. A beach stops at the sea, for example.
+    const minZ = Math.max(farthest, this.surroundings.areas.props.minZ);
     const options = Array.from({ length: 60 }, () => ({
       x: minX + rand() * (maxX - minX),
       z: minZ + rand() * (maxZ - minZ),

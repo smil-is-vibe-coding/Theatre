@@ -286,7 +286,7 @@ describe("objects and worlds", () => {
 
   it("defaults to the stage, and gives the outdoors a ground and sky", () => {
     expect(compile(scene([])).world).toEqual({ environment: "stage", ground: "wood" });
-    const world = { environment: "outdoor", ground: "snow", sky: "night" };
+    const world = { environment: "outdoor", ground: "snow", sky: "night", backdrop: "none" };
     expect(compile(scene([], { world })).world).toEqual(world);
     expect(messages(scene([], { world: { sky: "night" } }))[0]).toMatch(/stage has no sky/);
     expect(messages(scene([], { world: { ...world, sky: "storm" } }))[0]).toMatch(/Use day_clear/);

@@ -6,6 +6,9 @@ interface Props {
   ai: Ai;
   /** The scene that is open. */
   sceneId: string;
+  title: string;
+  /** Starts a new scene. Includes what was typed, unless that was empty. */
+  onNewScene(prompt: string): void;
   pack: string;
   /** The current script's text. */
   script: string;
@@ -16,7 +19,7 @@ interface Props {
 
 /** Changes the current scene, from a description. */
 export function AiPanel(props: Props) {
-  const { ai, sceneId, pack, script, onUndo } = props;
+  const { ai, sceneId, title, onNewScene, pack, script, onUndo } = props;
   const { cancel } = ai;
   const [prompt, setPrompt] = useState("");
   const [length, setLength] = useState<number | null>(null);
@@ -74,9 +77,10 @@ export function AiPanel(props: Props) {
         void run();
       }}
     >
+      <h2>Change “{title}”</h2>
       <textarea
         aria-label="Describe a change to this scene"
-        placeholder="Describe a change to this scene"
+        placeholder="For example: move it to a beach at sunset, or make the ending funnier"
         rows={2}
         value={prompt}
         disabled={busy}
@@ -94,6 +98,11 @@ export function AiPanel(props: Props) {
         <button type="submit" className="primary" disabled={!ready}>
           Change this scene
         </button>
+        {!busy && (
+          <button type="button" onClick={() => onNewScene(prompt.trim())}>
+            {prompt.trim() ? "Use this for a new scene" : "New scene"}
+          </button>
+        )}
         {ai.task === "change" && (
           <button type="button" onClick={() => cancel("change")}>
             Cancel

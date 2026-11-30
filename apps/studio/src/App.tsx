@@ -74,7 +74,16 @@ export function App() {
         />
       )}
       {screen === "studio" && (
-        <Studio ai={ai} voices={voices} script={script} onClose={() => go("examples")} />
+        <Studio
+          ai={ai}
+          voices={voices}
+          script={script}
+          onClose={() => go("examples")}
+          onNewScene={(prompt) => {
+            if (prompt) setIdea((current) => ({ ...current, prompt }));
+            go("create");
+          }}
+        />
       )}
     </div>
   );

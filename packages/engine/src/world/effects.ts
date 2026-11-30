@@ -70,7 +70,7 @@ export class Effects {
       this.addMoon();
       if (world.ground === "grass" || world.ground === "dirt") this.addFireflies();
     }
-    if (outdoor && (sky === "day_clear" || sky === "day_cloudy")) {
+    if (outdoor && (sky === "day_clear" || sky === "day_cloudy" || sky === "sunrise")) {
       this.addClouds(sky === "day_cloudy" ? 9 : 5);
     }
     this.update(0);

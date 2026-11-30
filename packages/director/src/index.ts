@@ -9,6 +9,7 @@ export {
   SKIES,
   type Compiled,
 } from "./compile";
+export { BACKDROPS, PLACES, ROOM, ROOM_NAMES, ROOMS, type PlaceChoice } from "./places";
 export { gestureNames, SUPPORTED as SUPPORTED_ACTIONS } from "./schedule";
 export {
   LEVELS_PER_SECOND,
@@ -29,6 +30,8 @@ export {
   shotAt,
   tipAt,
   weightAt,
+  type Backdrop,
+  type Room,
   type ActorLook,
   type ActorState,
   type ActorTrack,

@@ -19,7 +19,9 @@ export class Soundtrack {
 
   /** Browsers only allow sound after a click or key press, so call this from one. */
   unlock(): void {
-    if (this.context.state === "suspended") void this.context.resume();
+    if (this.context.state !== "suspended") return;
+    // This fails if the user leaves the studio before the sound has started, which is fine.
+    this.context.resume().catch(() => undefined);
   }
 
   set muted(muted: boolean) {

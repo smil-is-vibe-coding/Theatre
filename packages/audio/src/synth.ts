@@ -500,7 +500,7 @@ export function synthesizeAmbience(sky: Sky, seconds: number, seed: number): Flo
   const rand = random(seed);
   const long = buffer(seconds + LOOP_OVERLAP);
 
-  const windy = { day_clear: 0.45, day_cloudy: 1, sunset: 0.4, night: 0.3 }[sky];
+  const windy = { day_clear: 0.45, day_cloudy: 1, sunrise: 0.3, sunset: 0.4, night: 0.3 }[sky];
   noise(long, rand, {
     length: seconds + LOOP_OVERLAP,
     level: windy,
@@ -510,7 +510,7 @@ export function synthesizeAmbience(sky: Sky, seconds: number, seed: number): Flo
     envelope: (t) => 0.7 + 0.3 * Math.sin(t * 0.7 + 1),
   });
 
-  if (sky === "day_clear" || sky === "sunset") {
+  if (sky === "day_clear" || sky === "sunrise" || sky === "sunset") {
     // Birds chirp in short runs, with rests in between.
     for (let t = 0.8; t < seconds - 1; t += 1.6 + rand() * 2.6) {
       const pitch = 2600 + rand() * 1500;

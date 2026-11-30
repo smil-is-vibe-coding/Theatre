@@ -469,3 +469,42 @@ describe("waiting", () => {
     expect((wave ?? gesture)!.start).toBeGreaterThan(3);
   });
 });
+
+describe("facing the audience", () => {
+  const entities = (extra: object[] = []) => [
+    prop("table", "table", 0, -1),
+    person("a", -0.3, 1),
+    { id: "apple", archetype: "food_item", place: { type: "on_top_of", target: "table" } },
+    ...extra,
+  ];
+  const fetch = [act("a", "pick_up", { target: "apple" }), act("a", "eat")];
+
+  it("stands beside things that are farther back, so that their face can be seen", () => {
+    const timeline = compile(scene(entities(), fetch));
+    const { x, yaw } = state(timeline, "a", timeline.duration);
+    expect(Math.abs(x)).toBeGreaterThan(0.7);
+    expect(Math.cos(yaw)).toBeGreaterThan(-0.3);
+  });
+
+  it("turns to face things after getting up from a seat", () => {
+    const people = [
+      prop("stool", "stool", -0.7, 0, { facing: 45 }),
+      { id: "a", archetype: "character", place: { type: "seated_on", target: "stool" } },
+    ];
+    const all = [...entities().filter((e) => "id" in e && e.id !== "a"), ...people];
+    const timeline = compile(scene(all, fetch));
+    const { x, z, yaw } = state(timeline, "a", timeline.duration);
+    const apple = timeline.props.find(({ id }) => id === "apple")!.history[0] as {
+      x: number;
+      z: number;
+    };
+    const ahead = Math.atan2(apple.x - x, apple.z - z);
+    expect(Math.cos(yaw - ahead)).toBeGreaterThan(0.98);
+  });
+
+  it("goes straight there if both sides are taken", () => {
+    const others = [person("b", -1, -1), person("c", 1, -1)];
+    const timeline = compile(scene(entities(others), fetch));
+    expect(Math.abs(state(timeline, "a", timeline.duration).x)).toBeLessThan(0.6);
+  });
+});

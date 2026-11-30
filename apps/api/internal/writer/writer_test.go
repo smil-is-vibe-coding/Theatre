@@ -39,10 +39,16 @@ func (f *fakeChecker) Check(script string, brief compiler.Brief) (compiler.Repor
 	return report, nil
 }
 
+var testPlaces = map[string]compiler.Place{
+	"beach":    {Label: "Beach", World: []byte(`{"backdrop":"sea"}`), Details: "palm trees"},
+	"campsite": {Label: "Campsite", World: []byte(`{}`)},
+	"stage":    {Label: "Theatre stage", World: []byte(`{}`)},
+}
+
 func write(t *testing.T, req Request, replies ...string) (Result, error, *fakeGenerator, *fakeChecker) {
 	t.Helper()
 	generator, checker := &fakeGenerator{replies: replies}, &fakeChecker{}
-	result, err := New(generator, checker, "", "").Write(context.Background(), req)
+	result, err := New(generator, checker, "", "", testPlaces).Write(context.Background(), req)
 	return result, err, generator, checker
 }
 
@@ -110,5 +116,31 @@ func TestLengthAndFormat(t *testing.T) {
 	}
 	if brief := checker.briefs[0]; brief.Duration != 60 || len(brief.Resolution) != 2 || !brief.IsNew {
 		t.Errorf("got the wrong brief: %+v", brief)
+	}
+}
+
+func TestPlaces(t *testing.T) {
+	_, _, generator, checker := write(t, Request{Prompt: "hi", Place: "beach"}, `{}`)
+	for _, want := range []string{"Beach", `{"backdrop":"sea"}`, "palm trees"} {
+		if !strings.Contains(generator.inputs[0], want) {
+			t.Errorf("the request is missing %q", want)
+		}
+	}
+	if checker.briefs[0].Place != "beach" {
+		t.Error("the place isn't checked")
+	}
+
+	// Without a choice, it suggests places, but not ones that only suit certain stories.
+	_, _, generator, _ = write(t, Request{Prompt: "hi"}, `{}`)
+	input := generator.inputs[0]
+	if !strings.Contains(input, "beach") || strings.Contains(input, "campsite") ||
+		strings.Contains(input, "theatre stage") {
+		t.Errorf("got the wrong ideas: %s", input)
+	}
+
+	// A change should keep its place, unless the request says otherwise.
+	_, _, generator, _ = write(t, Request{Prompt: "hi", Current: `{}`}, `{}`)
+	if strings.Contains(generator.inputs[0], "beach") {
+		t.Error("a change shouldn't get ideas for places")
 	}
 }

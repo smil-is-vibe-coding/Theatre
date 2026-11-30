@@ -19,6 +19,8 @@ export interface AiRequest {
   /** How long the video should be, in seconds. Leave this out to let the AI decide. */
   duration?: number;
   format?: "vertical" | "horizontal";
+  /** Where it happens, as a key of `PLACES`. Leave this out to let the AI decide. */
+  place?: string;
 }
 
 export interface AiResult {

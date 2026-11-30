@@ -7,6 +7,7 @@ import { Scene } from "@babylonjs/core/scene";
 import type { Sky, World } from "@theatre/director";
 import type { Style } from "../materials/style";
 import { hash, paintTexture } from "../materials/textures";
+import { buildBackdrop } from "./backdrop";
 import { createLighting, matte, type Lighting, type SetDesign } from "./set";
 
 type Outdoors = Extract<World, { environment: "outdoor" }>;
@@ -43,6 +44,13 @@ const SKIES: Record<
     key: { intensity: 0.34, color: "#f4f6f8", from: [-7, 19, 10] },
     shadow: 0.35,
   },
+  sunrise: {
+    top: "#8fa9dd",
+    horizon: "#ffd9b3",
+    ambient: { intensity: 0.6, color: "#ffeadf", ground: "#8b8492" },
+    key: { intensity: 0.74, color: "#ffe0b0", from: [13, 12, 11] },
+    shadow: 0.28,
+  },
   sunset: {
     top: "#5b5a9c",
     horizon: "#ffb072",
@@ -71,7 +79,7 @@ const FIRELIT_NIGHT: (typeof SKIES)[Sky] = {
 /** Open ground under a sky. */
 export function buildOutdoors(
   scene: Scene,
-  { ground, sky }: Outdoors,
+  { ground, sky, backdrop }: Outdoors,
   style: Style,
   /** Whether a fire lights the scene. At night, everything else is then darker. */
   hasFire: boolean,
@@ -137,13 +145,16 @@ export function buildOutdoors(
   dome.infiniteDistance = true;
   dome.isPickable = false;
 
+  const distance = buildBackdrop(scene, backdrop, sky, haze);
   const lighting = createLighting(scene, { ...light, reach: [13, 11] });
 
   return {
     castShadow: lighting.castShadow,
     setMarks() {}, // tape belongs on a stage
     dispose() {
-      for (const item of [plane, dome, earth, air, texture, gradient, lighting]) item.dispose();
+      for (const item of [plane, dome, earth, air, texture, gradient, distance, lighting]) {
+        item.dispose();
+      }
     },
   };
 }

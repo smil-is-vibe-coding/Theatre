@@ -335,6 +335,11 @@ progress {
   border-bottom: 1px solid var(--line);
 }
 
+.ai h2 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
 .ai textarea,
 .ai input,
 select {

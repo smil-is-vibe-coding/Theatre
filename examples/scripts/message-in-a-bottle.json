@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Message in a Bottle",
+    "description": "A stranger's message washes up at sunset.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "sand",
+    "sky": "sunset",
+    "backdrop": "sea"
+  },
+  "narrator": "female_gentle",
+  "subtitles": {
+    "style": "reel",
+    "highlight": "teal"
+  },
+  "spots": [
+    {
+      "id": "shore",
+      "relation": {
+        "type": "at",
+        "x": -0.5,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "bottle",
+      "archetype": "bottle",
+      "variant": "green",
+      "place": {
+        "type": "at",
+        "x": 0.4,
+        "z": 0.1
+      }
+    },
+    {
+      "id": "kai",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "look": {
+        "skin_tone": 4,
+        "hair_color": "brown",
+        "top_color": "white",
+        "bottom_color": "teal"
+      },
+      "place": {
+        "type": "at",
+        "x": -2.6,
+        "z": -0.4
+      },
+      "facing": 90
+    },
+    {
+      "id": "rosa",
+      "archetype": "character",
+      "voice": "female_warm",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "black",
+        "top_color": "pink",
+        "bottom_color": "white"
+      },
+      "place": {
+        "type": "at",
+        "x": 1.4,
+        "z": -0.8
+      },
+      "facing": -60
+    },
+    {
+      "id": "palm_left",
+      "archetype": "tree_palm",
+      "place": {
+        "type": "at",
+        "x": -5.2,
+        "z": -5
+      }
+    },
+    {
+      "id": "palm_right",
+      "archetype": "tree_palm",
+      "place": {
+        "type": "at",
+        "x": 4.8,
+        "z": -6.5
+      }
+    },
+    {
+      "id": "rock",
+      "archetype": "rock_large",
+      "place": {
+        "type": "at",
+        "x": 4.2,
+        "z": -3
+      }
+    },
+    {
+      "id": "stones",
+      "archetype": "rock_small",
+      "place": {
+        "type": "scatter",
+        "area": "background",
+        "count": 5
+      }
+    },
+    {
+      "id": "ball",
+      "archetype": "ball",
+      "variant": "red",
+      "place": {
+        "type": "near",
+        "target": "rock",
+        "distance": 0.3
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "walk",
+      "transition": "fade",
+      "camera": {
+        "type": "establishing"
+      },
+      "actions": [
+        {
+          "t": 0.3,
+          "do": "say",
+          "text": "Kai walked this beach every evening, hoping for an adventure.",
+          "style": "warm storyteller"
+        },
+        {
+          "t": 0.2,
+          "actor": "kai",
+          "do": "walk_to",
+          "target": "shore",
+          "speed": "slow"
+        }
+      ]
+    },
+    {
+      "id": "find",
+      "camera": {
+        "type": "follow",
+        "subject": "kai",
+        "side": "side"
+      },
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "kai",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "kai",
+          "do": "pick_up",
+          "target": "bottle"
+        },
+        {
+          "actor": "kai",
+          "do": "read",
+          "duration": 2
+        }
+      ]
+    },
+    {
+      "id": "words",
+      "camera": {
+        "type": "close_up",
+        "subject": "kai"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "kai",
+          "do": "emote",
+          "face": "thoughtful"
+        },
+        {
+          "actor": "kai",
+          "do": "say",
+          "text": "It says, turn around.",
+          "style": "slow and mysterious"
+        }
+      ]
+    },
+    {
+      "id": "meet",
+      "camera": {
+        "type": "two_shot",
+        "a": "kai",
+        "b": "rosa"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "rosa",
+          "do": "emote",
+          "face": "shy"
+        },
+        {
+          "t": 0,
+          "actor": "kai",
+          "do": "face",
+          "target": "rosa"
+        },
+        {
+          "actor": "kai",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "rosa",
+          "do": "play",
+          "clip": "wave"
+        },
+        {
+          "actor": "rosa",
+          "do": "say",
+          "text": "I was hoping you would find it!",
+          "style": "soft and excited"
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "fade_out": true,
+      "camera": {
+        "type": "wide",
+        "move": "pull_out"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "kai",
+          "do": "drop"
+        },
+        {
+          "actor": "kai",
+          "do": "look_at",
+          "target": "rosa"
+        },
+        {
+          "t": 0.4,
+          "actor": "rosa",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "rosa",
+          "do": "play",
+          "clip": "laugh"
+        }
+      ]
+    }
+  ]
+}

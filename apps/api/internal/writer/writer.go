@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"slices"
 	"strings"
 
 	"theatre/api/internal/compiler"
@@ -42,13 +44,19 @@ type Writer struct {
 	generator Generator
 	checker   Checker
 	system    string
+	places    map[string]compiler.Place
 }
 
-// New returns a writer. Vocabulary and examples come from the compiler.
-func New(generator Generator, checker Checker, vocabulary, examples string) *Writer {
+// New returns a writer. The vocabulary, examples and places come from the compiler.
+func New(
+	generator Generator,
+	checker Checker,
+	vocabulary, examples string,
+	places map[string]compiler.Place,
+) *Writer {
 	system := strings.NewReplacer("{{vocabulary}}", vocabulary, "{{examples}}", examples).
 		Replace(promptTemplate)
-	return &Writer{generator: generator, checker: checker, system: system}
+	return &Writer{generator: generator, checker: checker, system: system, places: places}
 }
 
 // Request describes the script to write.
@@ -60,6 +68,8 @@ type Request struct {
 	Duration int
 	// Format is "vertical", "horizontal", or "" to let the model decide.
 	Format string
+	// Place is the id of the place to use, or "" to let the model decide.
+	Place string
 	// Current is the script to change. For a new script, it is empty.
 	Current string
 }
@@ -81,13 +91,14 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 	wanted := compiler.Brief{
 		Duration:   req.Duration,
 		Resolution: resolutions[req.Format],
+		Place:      req.Place,
 		Prompt:     req.Prompt,
 		IsNew:      req.Current == "",
 	}
 	if wanted.IsNew {
 		wanted.Pack = &req.Pack
 	}
-	brief := describe(req)
+	brief := w.describe(req)
 
 	var best *Result
 	input := brief
@@ -136,10 +147,41 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 	return Result{}, ErrInvalid
 }
 
-func describe(req Request) string {
+// ideaCount is how many places to suggest when the user hasn't chosen one.
+const ideaCount = 5
+
+// ideas returns a few random places. Without them, models use the same place again and again.
+// It leaves out places that only suit certain stories.
+func (w *Writer) ideas() []string {
+	var labels []string
+	for id, place := range w.places {
+		if id != "stage" && id != "campsite" {
+			labels = append(labels, strings.ToLower(place.Label))
+		}
+	}
+	slices.Sort(labels) // maps have no fixed order
+	rand.Shuffle(len(labels), func(i, j int) { labels[i], labels[j] = labels[j], labels[i] })
+	return labels[:min(ideaCount, len(labels))]
+}
+
+func (w *Writer) describe(req Request) string {
 	request := fmt.Sprintf("<request>\n%s\n</request>", req.Prompt)
 	if size := resolutions[req.Format]; size != nil {
 		request += fmt.Sprintf("\n\nSet \"resolution\" to [%d, %d].", size[0], size[1])
+	}
+	if place, ok := w.places[req.Place]; ok {
+		request += fmt.Sprintf(
+			"\n\nThe user chose this place: %s. Set \"world\" to %s, and add a \"sky\" if it isn't "+
+				"the stage. Good things to add: %s. If the request mentions somewhere else, "+
+				"still use this place, and adapt the story to it.",
+			place.Label, place.World, place.Details,
+		)
+	} else if ideas := w.ideas(); req.Current == "" && len(ideas) > 0 {
+		request += fmt.Sprintf(
+			"\n\nIf the request doesn't name or imply a place, choose the one that best suits "+
+				"the story. Here are some ideas, but you can use any other place: %s.",
+			strings.Join(ideas, ", "),
+		)
 	}
 	if req.Duration > 0 {
 		request += fmt.Sprintf(
@@ -152,7 +194,10 @@ func describe(req Request) string {
 	}
 	if req.Current != "" {
 		return fmt.Sprintf(
-			"Change this script as requested. Keep everything else the same.\n\n%s\n\n"+
+			"Change this script as requested. Keep everything that the request doesn't affect. "+
+				"If it asks for a different story or place, also change the world, objects, "+
+				"seats, clothes and lighting to match. Don't leave anything behind from the old "+
+				"place that doesn't belong in the new one.\n\n%s\n\n"+
 				"<script>\n%s\n</script>",
 			request, req.Current,
 		)

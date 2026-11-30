@@ -220,7 +220,6 @@ layered, faces don't change, there is no speech, and shots need a duration.
 - **`medium` and `close_up` cut to whoever answers.** The AI often kept the camera on one person while
   someone else spoke. If the subject only listens, the camera stays on them for their reaction.
 - **`dissolve` fades in from black for now.** A real dissolve needs two scenes drawn at once.
-- **Not checked yet:** whether every camera stays clear of walls inside rooms.
 
 ### Living scenes
 
@@ -252,3 +251,36 @@ layered, faces don't change, there is no speech, and shots need a duration.
   video encoder, so files aren't identical between computers. An AAC encoder is only downloaded if
   the browser doesn't have one. Our test browser didn't, and made H.264 with AAC.
 - **`mp4-muxer` isn't used,** because it's deprecated in favour of Mediabunny.
+
+### Places
+
+- **Too many scenes had campfires, for three reasons.** A complete campfire script was the last thing
+  the AI read, the prompt gave exact positions for logs around a fire, and asking for a new story in
+  the studio's change box kept the old place. With the old prompt, 2 of 3 requests about people
+  sitting and talking got one, though none mentioned a fire. Six other requests had none.
+- **Better instructions weren't enough.** One request, about friends sharing their fears at night,
+  still got a campfire 3 times out of 3. The checker now asks for another place unless the request
+  mentions fire or camping, in English or Hindi. After that, it was 0 out of 3. These are small
+  samples from one model (`gemini-3.5-flash-lite`), and repeated requests can still get the same
+  place. For requests in other languages, the AI decides if they ask for a fire.
+- **The AI's examples must have different places, and none can have a campfire.** A test checks this.
+- **Rooms are closed boxes that are all the same size,** set in one place. Their ceiling can only be
+  seen from below, so `top_down` can look through it. Rooms that are objects, such as
+  `room_office`, still work outdoors.
+- **Backdrops are flat, like painted scenery.** With real depth, far mountains poked through near ones.
+  Beside the sea, everything has to stay on the beach.
+
+### More camera fixes
+
+- **Indoors, the camera stays inside the room.** If it would go through a wall, it moves closer. Tests
+  try almost every camera with several moves, shapes and positions, including beside the walls.
+  `top_down` has its own test. We turned the protection off to check that the tests fail without it.
+- **Clear views are checked where the camera will really be.** The check used one wide view of a whole
+  walk, while the real camera stayed close, so someone else's head could fill the picture.
+- **Cameras that show one person avoid filming them from behind,** except `follow` and `pov`. `medium` and
+  `close_up` also cut when someone arrives, if the best direction has changed by more than 30°.
+- **People stand beside things that are farther back,** if there's room, so that their face can be seen.
+- **People who get up to use something now turn to face it.** They were still treated as sitting, so
+  they skipped the turn.
+- **When someone is inside a building or room object, each of its parts is checked separately.**
+  Otherwise, every direction looks equally blocked.

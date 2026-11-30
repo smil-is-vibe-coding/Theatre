@@ -1,6 +1,13 @@
 import { formatIssue } from "@theatre/schema";
 import { describe, expect, it } from "vitest";
-import { CAMERA_FOV, compileScript, sampleTimeline, type Timeline } from "../src/index";
+import {
+  CAMERA_FOV,
+  compileScript,
+  ROOM,
+  ROOM_NAMES,
+  sampleTimeline,
+  type Timeline,
+} from "../src/index";
 import { headAt } from "../src/camera";
 
 type Vec3 = [number, number, number];
@@ -300,5 +307,208 @@ describe("fades", () => {
     expect(fade(0)).toBe(1);
     expect(fade(2)).toBe(0);
     expect(fade(3.95)).toBe(1);
+  });
+});
+
+describe("indoors", () => {
+  const indoor = (room: string) => ({ environment: "indoor", room });
+  const CAMERAS = [
+    { type: "auto" },
+    { type: "wide" },
+    { type: "establishing" },
+    { type: "medium", subject: "a" },
+    { type: "close_up", subject: "a" },
+    { type: "extreme_close_up", subject: "a" },
+    { type: "low_angle", subject: "a" },
+    { type: "high_angle", subject: "a" },
+    { type: "orbit", subject: "a" },
+    { type: "tracking", subject: "a" },
+    { type: "two_shot", a: "a", b: "b" },
+    { type: "over_shoulder", subject: "a", other: "b" },
+    { type: "pov", subject: "a" },
+    ...["behind", "side", "front"].map((side) => ({ type: "follow", subject: "a", side })),
+    { type: "static_at", position: [20, 9, 30], look_at: "a" },
+  ];
+  const MOVES = ["none", "slow_push_in", "pull_out", "orbit_slow", "pan_left", "tilt_up", "shake"];
+  const expectInside = (timeline: Timeline) => {
+    for (let t = 0; t < timeline.duration; t += 0.1) {
+      const [x, y, z] = sampleTimeline(timeline, t).camera.position;
+      expect(Math.abs(x)).toBeLessThan(ROOM.halfWidth - 0.1);
+      expect(y).toBeGreaterThan(0.1);
+      expect(y).toBeLessThan(ROOM.height - 0.1);
+      expect(z).toBeGreaterThan(ROOM.back + 0.1);
+      expect(z).toBeLessThan(ROOM.front - 0.1);
+    }
+  };
+
+  it.each(CAMERAS)("$type never goes through a wall, floor or ceiling", (camera) => {
+    const resolutions = [
+      [1080, 1920],
+      [1920, 1080],
+      [1080, 1080],
+    ];
+    // People stand in the middle, and as close to the walls as they can.
+    const places = [
+      [person("a", -0.8), person("b", 0.8)],
+      [person("a", -4.8, -2.6, { facing: 90 }), person("b", -3.4, -2.6, { facing: -90 })],
+      [person("a", 4.8, 3, { facing: -90 }), person("b", 3.4, 3, { facing: 90 })],
+    ];
+    for (const resolution of resolutions) {
+      for (const entities of places) {
+        for (const move of MOVES) {
+          expectInside(
+            compile({ ...camera, move }, [], {
+              world: indoor("office"),
+              meta: { title: "Test", resolution },
+              entities,
+            }),
+          );
+        }
+      }
+    }
+  });
+
+  it("still shows faces when people stand beside a wall", () => {
+    for (const x of [-4.8, 4.8]) {
+      const entities = [person("a", x, 1, { facing: x > 0 ? -60 : 60 }), person("b", 0)];
+      for (const type of ["medium", "close_up", "low_angle", "high_angle", "tracking"]) {
+        const timeline = compile({ type, subject: "a" }, [], { world: indoor("cafe"), entities });
+        for (const t of [0, 2, 3.9]) expectVisible(timeline, "a", t);
+      }
+    }
+  });
+
+  it("looks down through the ceiling for top_down, but stays between the walls", () => {
+    const entities = [person("a", 4.8, 3), person("b", 3.4, 3)];
+    const timeline = compile({ type: "top_down" }, [], { world: indoor("library"), entities });
+    const [x, y, z] = sampleTimeline(timeline, 2).camera.position;
+    expect(y).toBeGreaterThan(ROOM.height);
+    expect(Math.abs(x)).toBeLessThan(ROOM.halfWidth);
+    expect(z).toBeLessThan(ROOM.front);
+    for (const id of ["a", "b"]) expectVisible(timeline, id, 2);
+  });
+
+  it("keeps its view clear of the walls of a room that people are inside", () => {
+    // This room is an object, so it has its own walls. Turned this far, its side wall is between
+    // the people inside and the usual camera.
+    for (const facing of [62, -62]) {
+      const entities = [
+        { id: "room", archetype: "room_office", place: at(0, -2), facing },
+        { id: "a", archetype: "character", place: { type: "inside", target: "room" } },
+      ];
+      const timeline = compile({ type: "medium", subject: "a" }, [], { entities });
+      expectVisible(timeline, "a", 2);
+      const [x, , z] = sampleTimeline(timeline, 2).camera.position;
+      const actor = timeline.actors[0]!.start;
+      // Only the front is open, so the camera has to look in from there.
+      const angle = (facing * Math.PI) / 180;
+      const ahead = (x - actor.x) * Math.sin(angle) + (z - actor.z) * Math.cos(angle);
+      expect(ahead).toBeGreaterThan(0.5);
+    }
+  });
+});
+
+describe("following someone past other people", () => {
+  /** How much of the picture's height someone's head fills, if it can be seen. */
+  const sizeOnScreen = (timeline: Timeline, id: string, t: number) => {
+    const { x, y, depth, size } = head(timeline, id, t);
+    return depth > 0 && Math.abs(x) < 1.3 && Math.abs(y) < 1.3 ? size : 0;
+  };
+
+  it.each(["medium", "close_up"])("never lets someone else fill a %s", (type) => {
+    for (const world of [{ environment: "outdoor" }, { environment: "indoor", room: "cafe" }]) {
+      for (const side of [1, -1]) {
+        // They get up, walk past the other person to a table, and pick something up.
+        const entities = [
+          { id: "table", archetype: "table", place: at(0, -1) },
+          { id: "left", archetype: "stool", place: at(-0.7 * side), facing: 45 * side },
+          { id: "right", archetype: "stool", place: at(0.7 * side), facing: -45 * side },
+          { id: "a", archetype: "character", place: { type: "seated_on", target: "left" } },
+          { id: "b", archetype: "character", place: { type: "seated_on", target: "right" } },
+          { id: "food", archetype: "food_item", place: { type: "on_top_of", target: "table" } },
+        ];
+        const actions = [
+          { actor: "a", do: "pick_up", target: "food" },
+          { actor: "a", do: "eat" },
+          { actor: "a", do: "say", text: "Fine, I will try it." },
+        ];
+        const timeline = compile({ type, subject: "a" }, actions, {
+          world,
+          entities,
+          shots: [{ id: "s1", camera: { type, subject: "a" }, actions }],
+        });
+        for (let t = 0; t < timeline.duration; t += 0.25) {
+          expectVisible(timeline, "a", t);
+          const subject = head(timeline, "a", t).size;
+          expect(sizeOnScreen(timeline, "b", t)).toBeLessThan(subject * 1.35);
+        }
+        // By the end they've stopped, so their face should be in view. The front of a head is
+        // closer to the camera than its middle.
+        const end = timeline.duration - 0.3;
+        const { x, z, yaw } = sampleTimeline(timeline, end).actors.find(({ id }) => id === "a")!;
+        const [cx, , cz] = sampleTimeline(timeline, end).camera.position;
+        expect((cx - x) * Math.sin(yaw) + (cz - z) * Math.cos(yaw)).toBeGreaterThan(0.2);
+      }
+    }
+  });
+});
+
+describe("a whole scene", () => {
+  it.each([
+    { environment: "outdoor", backdrop: "city" },
+    { environment: "indoor", room: "cafe" },
+  ])("frames people in wide, close-up and follow shots: %o", (world) => {
+    const script = {
+      version: 1,
+      meta: { title: "Test", resolution: [1080, 1920] },
+      world,
+      entities: [person("a", -0.8), person("b", 0.8)],
+      spots: [{ id: "far", relation: at(2.6, 1.6) }],
+      shots: [
+        { id: "everyone", duration: 3, camera: { type: "wide" } },
+        { id: "face", duration: 3, camera: { type: "close_up", subject: "b" } },
+        {
+          id: "walk",
+          camera: { type: "follow", subject: "b", side: "side" },
+          actions: [{ actor: "b", do: "walk_to", target: "far" }],
+        },
+      ],
+    };
+    const { timeline, issues } = compileScript(script);
+    expect(issues.map((issue) => formatIssue(script, issue))).toEqual([]);
+    for (const id of ["a", "b"]) expectVisible(timeline!, id, 1.5);
+    const times = [0.1, 1.5, 2.9, 3.1, 4.5, 5.9];
+    for (let t = 6.1; t < timeline!.duration; t += 0.2) times.push(t);
+    for (const t of times) expectVisible(timeline!, "b", t);
+    expect(head(timeline!, "b", 4.5).size).toBeGreaterThan(head(timeline!, "b", 1.5).size * 2);
+  });
+});
+
+describe("places", () => {
+  const problems = (world: object) => {
+    const script = {
+      version: 1,
+      meta: { title: "Test" },
+      world,
+      entities: [person("a", 0)],
+      shots: [{ id: "s1" }],
+    };
+    return compileScript(script)
+      .issues.map((issue) => formatIssue(script, issue))
+      .join();
+  };
+
+  it("has every room, backdrop and sky", () => {
+    for (const room of ROOM_NAMES) expect(problems({ environment: "indoor", room })).toBe("");
+    for (const backdrop of ["none", "hills", "mountains", "forest", "city", "sea"]) {
+      expect(problems({ environment: "outdoor", backdrop, sky: "sunrise" })).toBe("");
+    }
+  });
+
+  it("explains settings that don't belong together", () => {
+    expect(problems({ environment: "indoor" })).toMatch(/Choose a room: cafe/);
+    expect(problems({ environment: "indoor", room: "cafe", ground: "sand" })).toMatch(/own ground/);
+    expect(problems({ environment: "outdoor", room: "cafe" })).toMatch(/Only indoor scenes/);
+    expect(problems({ environment: "stage", backdrop: "sea" })).toMatch(/stage has no backdrop/);
   });
 });

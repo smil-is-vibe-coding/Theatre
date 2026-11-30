@@ -7,7 +7,7 @@
 Turns scripts into 3D story videos. See [PLAN.md](PLAN.md) for the full plan and
 [DECISIONS.md](DECISIONS.md) for choices made along the way.
 
-**Status:** Phases 0 to 5 are done, except for checks that every camera avoids walls indoors. AI
+**Status:** Phases 0 to 5 are done, except for dissolves, which fade in from black for now. AI
 scene writing, sound, speech and subtitles also work. Describe a scene and choose its length, or
 write it as JSON, then download it as an MP4. Characters can sit, hug, hold hands, drink, type,
 read, carry things, show emotions and talk.
@@ -62,7 +62,11 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
 
 - **`meta`**: `resolution` is `[1920, 1080]` for a wide video or `[1080, 1920]` for a reel. `pack` is
   the visual style: `voxel`, `brick`, `urban`, `realism` or `anime`. Leave it out for the default.
-- **`world`** is the stage unless you set `"environment": "outdoor"`, with a `ground` and a `sky`.
+- **`world`** is the theatre stage unless you set its `environment`:
+  - `"outdoor"`, with a `ground`, a `sky` and a `backdrop` in the distance: `none`, `hills`,
+    `mountains`, `forest`, `city` or `sea`.
+  - `"indoor"`, with a `room`: `cafe`, `classroom`, `office`, `living_room`, `bedroom`, `kitchen` or
+    `library`. `sky` sets the view from the windows, and whether lamps light the room.
 - **`subtitles`** has a `style` (`reel`, `box`, `classic` or `none`), and a `position`, `size`,
   `color`, `highlight` and `uppercase`.
 - **`spots`** are named places. On the stage, they're marked with tape.
@@ -172,6 +176,12 @@ compares each new scene with the request:
   the video is longer, because your words are never cut. The studio shows the actual length.
 
 After the last try, the AI's best scene is used, even if it still has warnings.
+
+The **Place** menu on the Create screen chooses where the video happens, and the checker makes sure
+that the AI uses it. With **Automatic**, the AI picks somewhere that suits the story. If nothing in
+the request suggests a place, it's also given a few random ideas. New scenes only have a
+campfire if the request mentions a fire or camping, or the campsite is chosen. The places are in
+`packages/director/src/places.ts`.
 
 The AI's instructions are in `apps/api/internal/writer/prompt.md`. The lists of actions, objects
 and other options are added automatically.

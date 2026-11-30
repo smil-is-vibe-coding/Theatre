@@ -41,9 +41,20 @@ type Brief struct {
 	Duration int `json:"duration,omitempty"`
 	// Resolution is a width and height in pixels.
 	Resolution []int `json:"resolution,omitempty"`
+	// Place is the id of the place that it must use.
+	Place string `json:"place,omitempty"`
 	// Prompt is checked for quoted dialogue, which a new script must include.
 	Prompt string `json:"prompt,omitempty"`
 	IsNew  bool   `json:"isNew,omitempty"`
+}
+
+// Place is somewhere that a scene can happen.
+type Place struct {
+	Label string `json:"label"`
+	// World is what a script needs, as JSON. It leaves out the sky.
+	World json.RawMessage `json:"world"`
+	// Details says what to put there.
+	Details string `json:"details"`
 }
 
 // Compiler is safe to use from several goroutines. It checks one script at a time.
@@ -52,6 +63,8 @@ type Compiler struct {
 	Vocabulary string
 	// Examples are complete scripts, as JSON.
 	Examples string
+	// Places are the ones that can be asked for, by id.
+	Places map[string]Place
 
 	mu    sync.Mutex
 	vm    *goja.Runtime
@@ -74,9 +87,11 @@ func New() (*Compiler, error) {
 	}
 
 	c := &Compiler{vm: vm}
+	var places string
 	for name, target := range map[string]*string{
 		"vocabulary": &c.Vocabulary,
 		"examples":   &c.Examples,
+		"places":     &places,
 	} {
 		f, err := function(name)
 		if err != nil {
@@ -87,6 +102,10 @@ func New() (*Compiler, error) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		*target = value.String()
+	}
+
+	if err := json.Unmarshal([]byte(places), &c.Places); err != nil {
+		return nil, fmt.Errorf("read places: %w", err)
 	}
 
 	var err error

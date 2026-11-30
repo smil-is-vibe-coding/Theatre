@@ -16,6 +16,7 @@ import { Humanoid, loadHumanoidModel } from "./actors/humanoid";
 import { Prop } from "./actors/prop";
 import { Style } from "./materials/style";
 import { Effects } from "./world/effects";
+import { buildIndoors } from "./world/indoor";
 import { buildOutdoors } from "./world/outdoor";
 import type { SetDesign } from "./world/set";
 import { buildStage } from "./world/stage";
@@ -142,7 +143,9 @@ export class Theatre {
     const set =
       world.environment === "stage"
         ? buildStage(this.scene)
-        : buildOutdoors(this.scene, world, style, hasFire);
+        : world.environment === "indoor"
+          ? buildIndoors(this.scene, world)
+          : buildOutdoors(this.scene, world, style, hasFire);
     this.production = { key, style, set, cast: new Map(), props: new Map() };
     return this.production;
   }
@@ -198,7 +201,7 @@ export class Theatre {
         x + back * Math.sin(holder.yaw),
         y - grip * Math.cos(tip),
         z + back * Math.cos(holder.yaw),
-        holder.yaw,
+        holder.yaw + (this.timeline.props[i]!.facesHolder ? Math.PI : 0),
         time,
         -tip,
       );
