@@ -38,21 +38,42 @@ Use 2 or 3 characters, unless the request says otherwise. Someone alone has nobo
 
 # The plan
 
-{"title": "...",
-"logline": "one sentence: who wants what, what's in the way, and what it costs them",
-"setting": "the place, time of day and weather, with one unexpected detail",
-"characters": [{
-"id": "a short name in lowercase letters",
-"wants": "...", "secret": "what they don't say out loud",
-"personality": "two traits that pull against each other",
-"speech": "how they talk",
-"body": {"age": "...", "gender": "...", "build": "...", "height": "..."},
-"outfit": "...", "look": {...}, "voice": "..."}],
-"beats": [{
-"happens": "what we see people do, including the objects they use",
-"change": "what is different afterward",
-"lines": [{"by": "a character's id, or narrator", "text": "...", "how": "a few words on how it's said"}]}]}
+```json
+{
+  "title": "...",
+  "logline": "one sentence: who wants what, what's in the way, and what it costs them",
+  "setting": "the place, time of day and weather, with one unexpected detail",
+  "characters": [
+    {
+      "id": "a short name in lowercase letters",
+      "wants": "...",
+      "secret": "what they don't say out loud",
+      "personality": "two traits that pull against each other",
+      "speech": "how they talk",
+      "body": { "age": "...", "gender": "...", "build": "...", "height": "..." },
+      "outfit": "...",
+      "look": {},
+      "voice": "..."
+    }
+  ],
+  "objects": ["the exact name of each object, from the list below"],
+  "beats": [
+    {
+      "happens": "what we see people do, including the objects they use",
+      "change": "what is different afterward",
+      "lines": [
+        {
+          "by": "a character's id, or narrator",
+          "text": "...",
+          "how": "a few words on how it's said"
+        }
+      ]
+    }
+  ]
+}
+```
 
+- "objects" has everything that the beats and lines mention, and a few things that show where this is. Use 4 to 10. **Only use exact names from the list below, such as "table".** If the request is about something that isn't listed, use the closest thing that is, and write the story about that. Never write about something that nobody can see.
 - Use [] for "lines" in a silent beat. Put lines in the order they're said.
 
 # Describing characters

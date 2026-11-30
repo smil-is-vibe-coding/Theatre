@@ -9,6 +9,7 @@ import freeCoffee from "../../../examples/scripts/free-coffee.json?raw";
 import messageInABottle from "../../../examples/scripts/message-in-a-bottle.json?raw";
 import treasureTest from "../../../examples/scripts/treasure-test.json?raw";
 import higherEcho from "../../../examples/scripts/higher-echo.json?raw";
+import holdOnTight from "../../../examples/scripts/hold-on-tight.json?raw";
 import homeBeforeDark from "../../../examples/scripts/home-before-dark.json?raw";
 import smallTeacher from "../../../examples/scripts/small-teacher.json?raw";
 import wrongTaxi from "../../../examples/scripts/wrong-taxi.json?raw";
@@ -38,6 +39,7 @@ export function template(id: string, text: string, custom?: boolean): Template {
 
 /** The example scripts, in the order the studio shows them. */
 export const TEMPLATES: readonly Template[] = [
+  template("hold-on-tight", holdOnTight),
   template("small-teacher", smallTeacher),
   template("higher-echo", higherEcho),
   template("wrong-taxi", wrongTaxi),

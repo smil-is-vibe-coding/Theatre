@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessCode, fits, LengthPicker, PromptCount, validLength } from "./AiFields";
 import type { AiRequest } from "./ai";
 import { Steps } from "./Steps";
+import { Toolbox } from "./Toolbox";
 import { aiProblem, type Ai } from "./useAi";
 
 /** What someone has typed and chosen. It's kept while they look at other screens. */
@@ -74,6 +75,19 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
     element.style.height = "auto";
     element.style.height = `${element.scrollHeight + 2}px`;
   }, [prompt, ai.task]);
+
+  /** Adds an object's name to the end of the story. */
+  const add = (name: string) => {
+    const text = prompt.trimEnd();
+    const thing = name.charAt(0).toLowerCase() + name.slice(1);
+    // Keeps short names that are all capitals, such as ATM.
+    const word = /^[A-Z]{2}/.test(name) ? name : thing;
+    const list = /Include: [^.\n]*$/.test(text);
+    set({
+      prompt: text === "" ? `Include: ${word}` : `${text}${list ? ", " : "\n\nInclude: "}${word}`,
+    });
+    box.current?.focus();
+  };
 
   const submit = async () => {
     if (!ready) return;
@@ -210,6 +224,7 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
         ))}
         <a href="#/examples">Browse examples →</a>
       </div>
+      <Toolbox pack={pack} onAdd={add} />
     </main>
   );
 }

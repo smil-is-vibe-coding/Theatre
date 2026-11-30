@@ -307,6 +307,8 @@ class Compiler {
           swings,
           turning,
           travel,
+          kite,
+          stringHeight,
         }): PropPlan => ({
           id,
           parts,
@@ -319,6 +321,7 @@ class Compiler {
           swings,
           turning,
           travel,
+          ...(kite && { kite, stringHeight }),
         }),
       ),
       sfx: this.scene.sfx.sort((a, b) => a.time - b.time),
@@ -653,6 +656,7 @@ class Compiler {
         loose: model?.loose ?? false,
         turning: model?.turning,
         travel: model?.travel ?? "road",
+        ...(attach.string && { kite: [], stringHeight: attach.string[1] }),
       });
     }
     for (const { id, prop, seat } of riders) {

@@ -5,8 +5,8 @@ import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
-import type { Hinge, Part } from "@theatre/assets";
-import type { PropPlan, Rotation } from "@theatre/director";
+import type { Hinge, Part, Vec3 } from "@theatre/assets";
+import type { KiteState, PropPlan, Rotation } from "@theatre/director";
 import type { Style } from "../materials/style";
 import { hash } from "../materials/textures";
 import type { SetDesign } from "../world/set";
@@ -24,6 +24,8 @@ export class Prop {
   /** Each axle turns by itself. */
   private readonly axles: { node: TransformNode; key: string; radius: number }[] = [];
   private readonly rotors: { node: TransformNode; key: string; axis: "x" | "y" | "z" }[] = [];
+  /** Only kites have one. */
+  private string?: Mesh;
   private yaw = 0;
   private readonly flameAt: Vector3;
   private readonly sways: boolean;
@@ -31,8 +33,8 @@ export class Prop {
 
   constructor(
     plan: Pick<PropPlan, "id" | "parts" | "life">,
-    scene: Scene,
-    style: Style,
+    private readonly scene: Scene,
+    private readonly style: Style,
     set: SetDesign,
   ) {
     this.root = new TransformNode(`prop ${plan.id}`, scene);
@@ -150,6 +152,53 @@ export class Prop {
     this.root.rotationQuaternion.set(...rotation);
   }
 
+  /** Flies a kite from someone's hand. As it goes up, it turns to face the audience. */
+  fly(
+    hand: Vec3,
+    { amount, offset, roll }: KiteState,
+    { gripHeight, stringHeight = 0 }: Pick<PropPlan, "gripHeight" | "stringHeight">,
+    yaw: number,
+    time: number,
+  ): void {
+    const [x, y, z] = hand.map((v, i) => v + offset[i]!) as Vec3;
+    this.place(x, y - gripHeight, z, Math.atan2(Math.sin(yaw), Math.cos(yaw)) * (1 - amount), time);
+    this.root.rotation.z = roll;
+    this.root.rotation.x = -0.35 * amount;
+    this.root.computeWorldMatrix(true);
+    const knot = Vector3.TransformCoordinates(
+      new Vector3(0, stringHeight, 0),
+      this.root.getWorldMatrix(),
+    );
+    this.tie(new Vector3(...hand), knot);
+  }
+
+  /** Stretches a string between two points, or hides it. */
+  tie(from?: Vector3, to?: Vector3): void {
+    if (!from || !to) {
+      this.string?.setEnabled(false);
+      return;
+    }
+    if (!this.string) {
+      this.string = CreateCylinder(
+        `${this.root.name} string`,
+        { height: 1, diameter: 0.014, tessellation: 6 },
+        this.scene,
+      );
+      this.string.material = this.style.material({ color: "#f3eee4" });
+      this.string.rotationQuaternion = new Quaternion();
+    }
+    const along = to.subtract(from);
+    const length = along.length();
+    this.string.setEnabled(true);
+    this.string.position.copyFrom(from).addInPlace(along.scale(0.5));
+    this.string.scaling.y = length;
+    Quaternion.FromUnitVectorsToRef(
+      Vector3.Up(),
+      along.scale(1 / Math.max(length, 1e-6)),
+      this.string.rotationQuaternion!,
+    );
+  }
+
   /** Each flame is a few overlapping tongues, which all move differently. */
   private addFlame(part: Part, scene: Scene, style: Style): void {
     const [w, h, d] = part.size;
@@ -211,6 +260,7 @@ export class Prop {
   }
 
   dispose(): void {
+    this.string?.dispose();
     this.root.dispose();
   }
 }

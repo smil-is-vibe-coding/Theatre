@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -268,5 +269,22 @@ func TestPlannedCastIsUsed(t *testing.T) {
 	warnings := strings.Join(report.Warnings, "\n")
 	if !strings.Contains(warnings, "Something else.") || !strings.Contains(warnings, "ids: bo") {
 		t.Errorf("got the wrong warnings: %s", warnings)
+	}
+}
+
+func TestPlannedObjectsMustBeUsed(t *testing.T) {
+	c := newCompiler(t)
+	if packs, ok := c.Objects["kite"]; !ok || len(packs) != 0 {
+		t.Errorf("every style should have a kite, but got %v", packs)
+	}
+	if !slices.Contains(c.Objects["car_taxi"], "urban") {
+		t.Errorf("the urban style should have a taxi, but got %v", c.Objects["car_taxi"])
+	}
+	report, err := c.Check(examples(c)[0], Brief{Objects: []string{"kite"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(report.Warnings, " "), "add them and use them as it says: kite") {
+		t.Errorf("got the wrong warnings: %v", report.Warnings)
 	}
 }

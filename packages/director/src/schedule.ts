@@ -51,6 +51,7 @@ import {
 } from "./physics";
 import { ROOM, STREET, streetPosts } from "./places";
 import { PERSON_BOUNDS, ridesIn, roadEnds, SEAT_TO_FEET, surface, type Placed } from "./layout";
+import { KITE_TIME } from "./kite";
 import { findClimb, reversed, type Climb, type Heights } from "./climb";
 import { findPath, heading, pathLength, pointAlong, turnBetween } from "./nav";
 import { Scene, type SceneProp } from "./scene";
@@ -137,6 +138,7 @@ export const SUPPORTED = [
   "break_block",
   "build",
   "climb",
+  "fly_kite",
 ] as const;
 
 /** People can look at or face the audience, as well as things in the scene. */
@@ -157,6 +159,7 @@ const USES_HELD: ReadonlySet<string> = new Set([
   "drink",
   "eat",
   "read",
+  "fly_kite",
 ]);
 
 /** The highest a block can be. */
@@ -180,9 +183,9 @@ const VEHICLE_HEIGHT = 1.5;
 
 /** The most things that physics moves at once. The rest stay where they are. */
 const MOST_LOOSE = 10;
-const FARTHEST_THROW = 12;
+export const FARTHEST_THROW = 12;
 /** How far away an explosion moves things, in meters. */
-const BLAST_RADIUS = 3;
+export const BLAST_RADIUS = 3;
 /** How long someone stays on the ground, in seconds. */
 const LYING_TIME = 0.9;
 
@@ -718,6 +721,8 @@ class ShotScheduler {
         return this.planConsume(plan, action);
       case "type":
         return this.planType(plan, action);
+      case "fly_kite":
+        return this.planKite(plan, action);
       case "read":
         return this.planRead(plan, action);
       default:
@@ -1799,6 +1804,7 @@ class ShotScheduler {
     }
     this.liftFromLap(plan);
     const hands: Hands = held.hands === "lap" ? "both" : held.hands;
+    this.bringDown(plan, prop, hands);
     if (action.do === "drop" && action.fall) return this.letGo(plan, prop, hands);
     const height = prop.bounds.max[1] - prop.bounds.min[1];
     let spot = toWorld({ ...plan.position, yaw: plan.yaw }, { x: 0, z: 0.5 });
@@ -2054,6 +2060,7 @@ class ShotScheduler {
     }
     if (!this.isSitting(plan)) this.turn(plan, heading(plan.position, there) ?? plan.yaw);
 
+    this.bringDown(plan, prop, hands);
     // Leans back with it, then swings it forward and lets go at an exact point.
     const ready = plan.end;
     const swing = ready + 0.5;
@@ -2233,7 +2240,7 @@ class ShotScheduler {
     plan.end = Math.max(plan.end, restsAt(prop, plan.end));
     const stay = this.restingPlace(prop, plan.end);
     if (!stay) return this.error(itemPath, `Someone is holding "${item}", so it can't be kicked.`);
-    if (!prop.loose || prop.bounds.max[1] > 0.7 || this.scene.stay(prop, plan.end)!.y > 0.15) {
+    if (!isKickable(prop) || this.scene.stay(prop, plan.end)!.y > 0.15) {
       return this.error(
         itemPath,
         `"${item}" can't be kicked. Use something small on the ground, such as a ball.`,
@@ -2442,7 +2449,8 @@ class ShotScheduler {
 
     const carried = this.scene.holding.get(person.id);
     const prop = carried && this.scene.props.get(carried.prop);
-    if (prop) {
+    // They keep hold of a flying kite's string.
+    if (prop && !isFlying(prop, start)) {
       const x = carried.hands === "left" ? 0.17 : carried.hands === "right" ? -0.17 : 0;
       const { scale } = person.body;
       const hand = toWorld(place, { x: x * scale, z: 0.42 * scale });
@@ -2842,6 +2850,9 @@ class ShotScheduler {
       );
     }
 
+    const carried = this.scene.holding.get(actor.id);
+    const kite = carried && this.scene.props.get(carried.prop);
+    if (kite) this.bringDown(plan, kite, carried.hands);
     plan.end = Math.max(plan.end, restsAt(prop, plan.end));
     const stay = this.scene.stay(prop, plan.end);
     if (!stay) return undefined;
@@ -3384,7 +3395,8 @@ class ShotScheduler {
       this.setPart(plan, partner, armPart(side), goal, start, 0.7);
       this.usePartner(plan, partner, start, armPart(side));
     }
-    this.carry(plan, partner, hands, prop, passed + 0.1);
+    if (isFlying(prop, start)) this.holdString(plan, partner, hands, passed + 0.1);
+    else this.carry(plan, partner, hands, prop, passed + 0.1);
     plan.at(passed, () => {
       prop.history.push({ start: passed, actor: partner.id, hands });
       this.scene.holding.delete(actor.id);
@@ -3558,6 +3570,59 @@ class ShotScheduler {
     return plan;
   }
 
+  // --- Kites ------------------------------------------------------------------------------
+
+  private planKite(plan: Plan, { duration }: Of<"fly_kite">): Plan | undefined {
+    const { actor, path } = plan;
+    const { world } = this.context;
+    if (world.environment !== "outdoor" || world.biome === "cave") {
+      return this.error([...path, "do"], "Kites need wind, so they can only fly outdoors.");
+    }
+    const held = this.scene.holding.get(actor.id);
+    const prop = held && this.scene.props.get(held.prop);
+    if (!held || !prop?.kite) {
+      return this.error([...path, "do"], `${actor.id} needs to be holding a "kite".`);
+    }
+    const start = plan.end;
+    const up = start + KITE_TIME;
+    const { hands } = held;
+    if (!isFlying(prop, start)) {
+      this.holdString(plan, actor, hands, start);
+      const there = toWorld({ ...plan.position, yaw: 0 }, { x: 0.9, z: -0.8 });
+      const look: Target = { type: "world", at: [there.x, plan.height + 4, there.z] };
+      this.borrow(plan, "head", { look }, start + 0.3, up + 0.8, 0.6);
+      plan.at(start, () => {
+        prop.kite!.push({ start, to: 1 });
+        this.scene.sfx.push({ time: start + 0.2, sound: "whoosh", volume: 0.5, actor: actor.id });
+      });
+      plan.end = up;
+    }
+    if (duration !== undefined) {
+      plan.end += duration;
+      this.bringDown(plan, prop, hands, true);
+    }
+    return plan;
+  }
+
+  /** Raises the hand that has the string. */
+  private holdString(plan: Plan, actor: ActorTrack, hands: Hands, start: number): void {
+    const s = hands === "left" ? 1 : -1;
+    const part = hands === "left" ? "left_arm" : "right_arm";
+    const goal: ArmGoal = { reach: { type: "chest", at: [s * 0.2, 0.1, 0.34] } };
+    this.setPart(plan, actor, part, goal, start, 0.7);
+    if (actor === plan.actor) plan.use(part);
+  }
+
+  /** Brings a kite back to someone's hand, if it's flying. */
+  private bringDown(plan: Plan, prop: SceneProp, hands: Hands, launched = false): void {
+    if (!prop.kite || (!launched && !isFlying(prop, plan.end))) return;
+    const start = plan.end;
+    plan.at(start, () => prop.kite!.push({ start, to: 0 }));
+    this.carry(plan, plan.actor, hands, prop, start + KITE_TIME - 0.7);
+    for (const side of sidesOf(hands)) plan.use(armPart(side));
+    plan.end = start + KITE_TIME;
+  }
+
   // --- Finding things -----------------------------------------------------------------------
 
   /** Where something is at a moment, if we were able to place it. */
@@ -3690,6 +3755,16 @@ function sizes({ bounds: { min, max } }: Pick<SceneProp, "bounds">): number[] {
 export function isCarryable(prop: Pick<SceneProp, "bounds" | "attach">): boolean {
   const [longest, middle] = sizes(prop);
   return prop.attach.grip !== undefined || (longest! <= 1.1 && middle! <= 0.62);
+}
+
+/** Whether something is small enough to kick, when it's on the ground. */
+export function isKickable({ loose, bounds }: Pick<SceneProp, "loose" | "bounds">): boolean {
+  return loose && bounds.max[1] <= 0.7;
+}
+
+/** Whether a kite is in the air, or on its way up. */
+function isFlying({ kite = [] }: Pick<SceneProp, "kite">, t: number): boolean {
+  return kite.findLast(({ start }) => start <= t)?.to === 1;
 }
 
 /** Cars, vans and motorbikes make engine sounds, but bicycles don't. */

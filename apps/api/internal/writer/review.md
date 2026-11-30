@@ -15,4 +15,5 @@ Check these, and fix every problem:
 7. Hide the names. Could you still tell who is speaking? If not, make their voices more different.
 8. If two people just take turns agreeing, or asking and answering, make one of them resist, dodge or misunderstand.
 9. Can it all be filmed? Animals and objects can't move or act, and there can't be any writing, posters, flashbacks, changes of place, or close-ups of tiny details. Show the same idea through what people do with objects.
-10. Does it fill the length, without going over? If it's too short, add conflict and reactions, not small talk.
+10. Is everything that the beats and lines mention in "objects", with an exact name from the list of objects that exist? If something isn't in that list, use something that is, or change the story. Otherwise, people will talk about things that nobody can see.
+11. Does it fill the length, without going over? If it's too short, add conflict and reactions, not small talk.

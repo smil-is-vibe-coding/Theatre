@@ -197,6 +197,7 @@ export class Theatre {
 
     propStates.forEach((state, i) => {
       const { prop } = props.get(state.id)!;
+      prop.tie();
       prop.swing(state.open, state.doors);
       if (!state.held) {
         const { x, y, z, yaw, rotation, rolled = 0, spun = 0 } = state;
@@ -214,7 +215,12 @@ export class Theatre {
         prop.place(x, y, z, holder.yaw + Math.PI, time);
         return;
       }
-      const [x, y, z] = gripPoint(body, state.hands);
+      const hand = gripPoint(body, state.hands);
+      const [x, y, z] = hand;
+      if (state.kite) {
+        prop.fly(hand, state.kite, this.timeline.props[i]!, holder.yaw, time);
+        return;
+      }
       // The cup tips around the hand that's holding it.
       const tip = tipAt(
         this.timeline.actors.find(({ id }) => id === holder.id)!,

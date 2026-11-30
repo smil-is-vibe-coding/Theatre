@@ -48,6 +48,7 @@ export class Scene {
       prop,
       history: [...prop.history],
       swings: [...prop.swings],
+      kite: prop.kite && [...prop.kite],
     }));
     const { sfx, speech, titles, effects, blocks, holding, seated } = this;
     const lists = {
@@ -61,7 +62,7 @@ export class Scene {
     };
     return () => {
       for (const { actor, copy } of actors) Object.assign(actor, copy);
-      for (const { prop, history, swings } of props) Object.assign(prop, { history, swings });
+      for (const { prop, ...lists } of props) Object.assign(prop, lists);
       Object.assign(this, lists);
     };
   }

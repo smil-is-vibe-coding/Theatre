@@ -16,6 +16,8 @@ export interface Brief {
   isNew?: boolean;
   /** The characters in the planned story. */
   cast?: CastMember[];
+  /** The objects that the planned story needs. */
+  objects?: string[];
   /** What the planned story's characters say. */
   lines?: string[];
 }
@@ -107,6 +109,17 @@ export function hasUnwantedFire(input: unknown, { prompt = "", place, isNew }: B
   if (!isNew || place || FIRE.test(prompt)) return false;
   const { entities = [] } = input as { entities?: { archetype?: string }[] };
   return entities.some(({ archetype }) => archetype === "campfire");
+}
+
+/** Asks for any objects that the planned story needs, but the script doesn't have. */
+export function missingObjects(input: unknown, { objects = [] }: Brief): string[] {
+  const { entities = [] } = input as { entities?: { archetype?: string }[] };
+  const missing = objects.filter((id) => !entities.some(({ archetype }) => archetype === id));
+  if (missing.length === 0) return [];
+  return [
+    `entities: The story needs these objects, so add them and use them as it says: ` +
+      missing.join(", "),
+  ];
 }
 
 /** Lists the ways in which a working script doesn't match what the user asked for. */

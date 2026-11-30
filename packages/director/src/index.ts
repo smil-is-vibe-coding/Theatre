@@ -37,8 +37,15 @@ export {
   type Cell,
   type Quad,
 } from "./voxels";
+export { KITE_TIME, kiteAt, type KiteState } from "./kite";
 export { MOTION_STEP, type Rotation } from "./physics";
-export { gestureNames, SUPPORTED as SUPPORTED_ACTIONS } from "./schedule";
+export { ACTION_GROUPS, listObjects, USES, type GuideObject, type Use } from "./guide";
+export {
+  BLAST_RADIUS,
+  FARTHEST_THROW,
+  gestureNames,
+  SUPPORTED as SUPPORTED_ACTIONS,
+} from "./schedule";
 export {
   LEVELS_PER_SECOND,
   speechKey,

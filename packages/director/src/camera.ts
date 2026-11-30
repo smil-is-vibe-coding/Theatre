@@ -653,6 +653,19 @@ function actionPoints(
       }
     }
   }
+  // Kites, whenever they're in the air.
+  for (const prop of props) {
+    if (!prop.kite?.some(({ start: launch, to }) => to === 1 && launch < end)) continue;
+    for (let t = start; t < end; t += 0.4) {
+      const state = propAt(prop, t);
+      const holder = state.held && actors.find(({ id }) => id === state.actor);
+      if (!holder || !state.kite) continue;
+      const [x, y] = headAt(holder, t);
+      const [dx, dy] = state.kite.offset;
+      const z = positionAt(holder, t).z + state.kite.offset[2];
+      points.push([x + dx + 0.4, y + dy - 0.1, z], [x + dx - 0.4, y + dy - 0.1, z]);
+    }
+  }
   // Whatever is being built, including the parts that are already there.
   const building = blocks.filter(({ time }) => time > start - 0.5 && time < end);
   if (building.length > 0) {

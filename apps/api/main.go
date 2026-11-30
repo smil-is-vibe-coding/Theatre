@@ -87,7 +87,7 @@ func run() error {
 			return err
 		}
 		config.Writer = writer.New(gemini.New(key, models), check, check.Vocabulary, check.Examples,
-			check.Places)
+			check.Places, check.Objects)
 		config.Places = check.Places
 		config.Recorder = recorder
 		slog.Info("AI is on", "models", models, "speech", speechModels)

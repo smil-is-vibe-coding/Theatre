@@ -66,7 +66,7 @@ func run() error {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, writeLimit)
 	defer cancel()
-	w := writer.New(gemini.New(key, models), check, check.Vocabulary, check.Examples, check.Places)
+	w := writer.New(gemini.New(key, models), check, check.Vocabulary, check.Examples, check.Places, check.Objects)
 	result, err := w.Write(ctx, req)
 	if err != nil {
 		return err

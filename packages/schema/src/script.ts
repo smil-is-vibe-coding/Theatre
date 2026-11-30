@@ -458,6 +458,8 @@ const ACTIONS = [
   }),
   act("place_on", { target: id }),
   act("give", { item: id, to: id }),
+  /** `duration` is how long it stays up. Without it, it stays up until they need that hand. */
+  act("fly_kite", { duration: moveTime }),
   act("drink", { times: z.int().min(1).max(5).optional() }),
   act("eat", { times: z.int().min(1).max(5).optional() }),
   act("type", { target: id, duration: moveTime }),

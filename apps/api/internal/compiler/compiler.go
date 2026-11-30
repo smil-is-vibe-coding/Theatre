@@ -48,6 +48,8 @@ type Brief struct {
 	IsNew  bool   `json:"isNew,omitempty"`
 	// Cast is a list of characters whose bodies, clothes, looks and voices the script must use.
 	Cast any `json:"cast,omitempty"`
+	// Objects must be in the script.
+	Objects []string `json:"objects,omitempty"`
 	// Lines are what must be said.
 	Lines []string `json:"lines,omitempty"`
 }
@@ -69,6 +71,8 @@ type Compiler struct {
 	Examples string
 	// Places are the ones that can be asked for, by id.
 	Places map[string]Place
+	// Objects has the styles that include each object, by its name. An empty list means all.
+	Objects map[string][]string
 
 	mu    sync.Mutex
 	vm    *goja.Runtime
@@ -91,11 +95,12 @@ func New() (*Compiler, error) {
 	}
 
 	c := &Compiler{vm: vm}
-	var places string
+	var places, objects string
 	for name, target := range map[string]*string{
 		"vocabulary": &c.Vocabulary,
 		"examples":   &c.Examples,
 		"places":     &places,
+		"objects":    &objects,
 	} {
 		f, err := function(name)
 		if err != nil {
@@ -110,6 +115,9 @@ func New() (*Compiler, error) {
 
 	if err := json.Unmarshal([]byte(places), &c.Places); err != nil {
 		return nil, fmt.Errorf("read places: %w", err)
+	}
+	if err := json.Unmarshal([]byte(objects), &c.Objects); err != nil {
+		return nil, fmt.Errorf("read objects: %w", err)
 	}
 
 	var err error

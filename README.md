@@ -30,6 +30,12 @@ Here's the campfire example:
 
 ![Four moments from the campfire example, with subtitles and an on-screen title](docs/campfire.jpg)
 
+**New here?** Scroll down on the **Create** screen to see **What you can use**. It lists every object
+in the style you've chosen, what people can do with each one, what has real physics, and all the
+actions, characters, places and sounds. Click an object to add it to your story. The objects, and
+what people can do with them, come from the same rules that make the videos
+(`packages/director/src/guide.ts`).
+
 ## Status
 
 Phases 0 to 7 are built, except for dissolves, which fade in from black for now. From Phase 8,
@@ -39,9 +45,10 @@ choices made along the way.
 
 Known limits:
 
-- **AI stories vary.** In early tests, while this was still being changed, only one story in five was
-  ready to use without edits. Planning made the dialogue better. Problems included stories that
-  were too short, or used objects that Theatre doesn't have, such as a kite.
+- **AI stories vary.** In the latest test, all five ideas were planned and gave working scripts, after
+  two failed tries when Gemini was overloaded. Three were the right length. Only one had no warnings.
+  The others had staging problems, such as two people bumping into each other. Plans are checked
+  for missing objects, but a line can still mention something that isn't there, such as a poster.
 - **Gemini's free tier is small,** and its models are sometimes overloaded. If planning fails, the AI
   writes the script without a plan, and the dialogue is usually more basic.
 - There are no child voices, so children use women's voices by default.
@@ -159,24 +166,25 @@ audience and 90 faces the audience's right.
 
 ### Actions
 
-| To do this                           | Use                                                                  |
-| ------------------------------------ | -------------------------------------------------------------------- |
-| Move, going around obstacles         | `walk_to`, `run_to`, `follow`, `face`                                |
-| Use things                           | `sit_on`, `stand_up`, `pick_up`, `place_on`, `drop`, `give`, `reach` |
-| Use what they're holding             | `drink`, `eat`, `read`, and `type` on a laptop or computer           |
-| Move things with physics             | `throw`, `kick`, `push`, and `drop` with `"fall": true`              |
-| Open and use things                  | `open`, `close`, `interact`                                          |
-| Use vehicles                         | `enter_vehicle`, `drive_to`, `exit_vehicle`                          |
-| Climb stairs or blocks               | `climb`                                                              |
-| Build with blocks                    | `build`, `place_block`, `break_block`                                |
-| Fall over, then get up               | `knock_down`                                                         |
-| Add smoke, sparkles or an explosion  | `effect`                                                             |
-| Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                        |
-| Show feelings                        | `emote` (the face), `look_at`, `play` (a gesture)                    |
-| Control any part of the body         | `pose`, then `relax`                                                 |
-| Speak, or narrate without an `actor` | `say`                                                                |
-| Show words on screen                 | `show_text`, with " · " between parts that appear one by one         |
-| Anything else                        | `wait`, `sfx`                                                        |
+| To do this                           | Use                                                                           |
+| ------------------------------------ | ----------------------------------------------------------------------------- |
+| Move, going around obstacles         | `walk_to`, `run_to`, `follow`, `face`                                         |
+| Use things                           | `sit_on`, `stand_up`, `pick_up`, `place_on`, `drop`, `give`, `reach`          |
+| Use what they're holding             | `drink`, `eat`, `read`, and `type` on a laptop or computer                    |
+| Fly a kite outdoors                  | `fly_kite` while holding a `kite`. They can walk, or `give` it while it flies |
+| Move things with physics             | `throw`, `kick`, `push`, and `drop` with `"fall": true`                       |
+| Open and use things                  | `open`, `close`, `interact`                                                   |
+| Use vehicles                         | `enter_vehicle`, `drive_to`, `exit_vehicle`                                   |
+| Climb stairs or blocks               | `climb`                                                                       |
+| Build with blocks                    | `build`, `place_block`, `break_block`                                         |
+| Fall over, then get up               | `knock_down`                                                                  |
+| Add smoke, sparkles or an explosion  | `effect`                                                                      |
+| Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                                 |
+| Show feelings                        | `emote` (the face), `look_at`, `play` (a gesture)                             |
+| Control any part of the body         | `pose`, then `relax`                                                          |
+| Speak, or narrate without an `actor` | `say`                                                                         |
+| Show words on screen                 | `show_text`, with " · " between parts that appear one by one                  |
+| Anything else                        | `wait`, `sfx`                                                                 |
 
 For something that two characters do together, write the action for only one of them. They walk
 up to each other first if they need to.
@@ -274,10 +282,11 @@ The Go server in `apps/api` keeps the API key private. It writes a new video in 
 
 1. **Plan the story**: what each character wants, what's in the way, how they look and talk, and what
    happens, with every line of dialogue.
-2. **Edit it.** Code finds problems such as clichés, long lines, or too many or too few words. Then
-   Gemini edits the plan.
+2. **Edit it.** Code finds problems such as clichés, long lines, too many or too few words, or objects
+   that Theatre doesn't have. Then Gemini edits the plan. If it still needs an object that doesn't
+   exist, Gemini edits it once more.
 3. **Write the script.** The checker gives characters the bodies, clothes and voices from the plan,
-   and checks that at least 80% of the planned lines are used. The server sends back any problems to
+   and checks that its objects and at least 80% of its lines are used. The server sends back any problems to
    be fixed, up to three times.
 
 If Gemini replies with a plan that can't be used, the server asks again, if there's time. If

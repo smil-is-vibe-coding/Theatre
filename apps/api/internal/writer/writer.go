@@ -52,16 +52,18 @@ type Writer struct {
 	// storySystem is the system prompt for planning a story. If it's empty, nothing is planned.
 	storySystem string
 	places      map[string]compiler.Place
+	objects     map[string][]string
 	// busyWait is how long to wait when Gemini is busy, before asking again.
 	busyWait time.Duration
 }
 
-// New returns a writer. The vocabulary, examples and places come from the compiler.
+// New returns a writer. The vocabulary, examples, places and objects come from the compiler.
 func New(
 	generator Generator,
 	checker Checker,
 	vocabulary, examples string,
 	places map[string]compiler.Place,
+	objects map[string][]string,
 ) *Writer {
 	fill := strings.NewReplacer("{{vocabulary}}", vocabulary, "{{examples}}", examples,
 		"{{characters}}", strings.TrimSpace(charactersHelp))
@@ -71,6 +73,7 @@ func New(
 		system:      fill.Replace(promptTemplate),
 		storySystem: fill.Replace(storyTemplate),
 		places:      places,
+		objects:     objects,
 		busyWait:    20 * time.Second,
 	}
 }
@@ -134,10 +137,12 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 			"each. Use every line **word for word**, said by the right character, and don't add "+
 			"any. Show what characters want, hide and feel with faces, looks, poses, pauses and "+
 			"objects, not with extra words. Use its character ids, and copy each character's "+
-			"\"body\", \"outfit\", \"look\" and \"voice\". If part of a beat can't be shown, use "+
+			"\"body\", \"outfit\", \"look\" and \"voice\". Include everything in \"objects\", and "+
+			"show people using what the beats mention. If part of a beat can't be shown, use "+
 			"the closest thing that has the same meaning.", plan)
 		wanted.Cast = story.Characters
 		wanted.Lines = story.lines()
+		wanted.Objects = story.Objects
 		logline = story.Logline
 	}
 

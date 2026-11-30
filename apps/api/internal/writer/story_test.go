@@ -7,14 +7,14 @@ import (
 )
 
 const testStory = `{"title":"T","logline":"A baker wants her spoon back.","setting":"a kitchen",
-"characters":[{"id":"ana","body":{"age":"elderly"},"outfit":"dress"}],
+"objects":["spoon","drawer","table","table"],"characters":[{"id":"ana","body":{"age":"elderly"},"outfit":"dress"}],
 "beats":[{"happens":"ana opens a drawer","lines":[{"by":"ana","text":"Not that one."}]},
 {"happens":"she closes it","lines":[]}]}`
 
 func writeWithPlan(t *testing.T, req Request, replies ...string) (Result, *fakeGenerator, *fakeChecker) {
 	t.Helper()
 	generator, checker := &fakeGenerator{replies: replies}, &fakeChecker{}
-	result, err := New(generator, checker, "", "", testPlaces).Write(context.Background(), req)
+	result, err := New(generator, checker, "", "", testPlaces, testObjects).Write(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +41,36 @@ func TestStoryIsPlannedThenEditedThenWritten(t *testing.T) {
 	}
 	if result.Logline == "" {
 		t.Error("the result has no logline")
+	}
+}
+
+func TestStoriesOnlyUseObjectsThatExist(t *testing.T) {
+	missing := strings.Replace(testStory, `"spoon"`, `"dragon"`, 1)
+	for name, test := range map[string]struct {
+		pack    string
+		replies []string
+		want    string
+	}{
+		"fixed by the edit":        {"", []string{missing, testStory, `{}`}, "spoon drawer table table"},
+		"fixed by the second edit": {"", []string{missing, missing, testStory, `{}`}, "spoon drawer table table"},
+		"never fixed":              {"", []string{missing, missing, missing, `{}`}, "drawer table table"},
+		"only in another style": {"voxel", []string{
+			strings.Replace(testStory, `"spoon"`, `"tank_toy"`, 1), testStory, `{}`,
+		}, "spoon drawer table table"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := Request{Prompt: "hi", Pack: test.pack}
+			_, generator, checker := writeWithPlan(t, req, test.replies...)
+			if len(generator.inputs) != len(test.replies) {
+				t.Errorf("asked %d times, want %d", len(generator.inputs), len(test.replies))
+			}
+			if !strings.Contains(generator.inputs[1], "no object called") {
+				t.Error("the edit wasn't told about the object")
+			}
+			if got := strings.Join(checker.briefs[0].Objects, " "); got != test.want {
+				t.Errorf("the script needs %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 
@@ -97,7 +127,7 @@ func TestNotesFindWeakSpots(t *testing.T) {
 }
 
 func TestPromptsAreFilledIn(t *testing.T) {
-	w := New(&fakeGenerator{}, &fakeChecker{}, "VOCABULARY", "EXAMPLES", testPlaces)
+	w := New(&fakeGenerator{}, &fakeChecker{}, "VOCABULARY", "EXAMPLES", testPlaces, testObjects)
 	for name, prompt := range map[string]string{"script": w.system, "story": w.storySystem} {
 		if strings.Contains(prompt, "{{") || !strings.Contains(prompt, "small_kid") ||
 			!strings.Contains(prompt, "VOCABULARY") {

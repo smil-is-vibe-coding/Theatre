@@ -2,12 +2,13 @@
  * The parts of Theatre that the Go server needs. `build.ts` bundles this into one JavaScript
  * file, which the server runs. That keeps a single copy of the rules for scripts.
  */
+import { CATALOG } from "@theatre/assets";
 import { compileText, describeVocabulary, PLACES } from "@theatre/director";
 import { formatIssue } from "@theatre/schema";
 import blossoms from "../../examples/scripts/cherry-blossoms.json";
 import coffee from "../../examples/scripts/free-coffee.json";
 import bottle from "../../examples/scripts/message-in-a-bottle.json";
-import { applyCast, compare, fit, hasUnwantedFire, type Brief } from "./brief";
+import { applyCast, compare, missingObjects, fit, hasUnwantedFire, type Brief } from "./brief";
 
 interface Report {
   /** Whether the script can be played. */
@@ -47,6 +48,7 @@ Object.assign(globalThis, {
         );
       }
       if (timeline) warnings.push(...compare(timeline, brief));
+      if (timeline) warnings.push(...missingObjects(input, brief));
       if (timeline && hasUnwantedFire(input, brief)) {
         warnings.push(
           "world: The request doesn't seem to mention a campfire or camping, so choose a " +
@@ -66,6 +68,13 @@ Object.assign(globalThis, {
     },
     vocabulary: describeVocabulary,
     places: () => JSON.stringify(PLACES),
+    /** Which styles have each object. An empty list means all of them. */
+    objects: () =>
+      JSON.stringify(
+        Object.fromEntries(
+          [...CATALOG.values()].map(({ id, packs }) => [id, packs === "all" ? [] : packs]),
+        ),
+      ),
     // Each one has a different place and layout, because models copy what the examples share.
     examples: () => [blossoms, coffee, bottle].map((script) => JSON.stringify(script)).join("\n\n"),
   },

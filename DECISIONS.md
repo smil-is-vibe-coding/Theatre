@@ -384,16 +384,25 @@ layered, faces don't change, there is no speech, and shots need a duration.
 - **Up to 20% of the planned lines can be cut,** so that a long script can be made to fit.
 - **Planning is optional, and limited to 100 seconds.** A review only starts in the first 60 seconds.
 - **A plan that can't be used gets one more try.** Models sometimes make mistakes in the JSON.
-- **Phase 8 isn't finished.** PLAN.md asks for five ideas that mostly work without edits. Early tests
-  gave one out of five, but the code changed between them and Gemini was often overloaded. Next, the
-  AI needs to avoid stories about objects we don't have. Then all five need to be tested again on
-  the same version, including the full `pnpm story` command.
+- **Plans list their objects by name, and code checks them.** Before, a story about flying a kite was
+  made without one, because we had no kite. Objects also have to exist in the chosen style. The
+  editor is now given the list, and a story gets a second edit if it still needs something that
+  doesn't exist. Anything left after that is taken off the list, so the script isn't asked for it.
+  This can't find things that are only mentioned in the text, so it relies on the list being complete.
+- **Phase 8 is nearly finished.** The first test, while the code was still changing, gave one good
+  story out of five. The second ran all five on one version, only using Gemini's backup model
+  (`gemini-3.5-flash-lite`). It took seven tries, because Gemini was overloaded twice. All five were
+  planned and gave working scripts, and the kite story flies a kite. Three were within 8% of the
+  right length, and only one had no warnings. The puppy story was 10 s short and the kite story was
+  5 s long. Four had someone bumping into a person or a door. One line mentions a poster that
+  isn't there. These were checked by reading the scripts and looking at four frames from each video.
+  Still to do: fix those problems, and test the whole `pnpm story` command, from idea to MP4.
 - **There's no Claude version or provider interface yet.** PLAN.md lists both, but Claude needs a paid
   key, and nobody has asked for it. `writer.Generator` is already a small interface that another
   provider could use.
 - **`pnpm story` runs the Go writer, then the renderer.** The AI code is only in Go.
 
-### Climbing, vehicles and caves
+### Climbing, vehicles, caves and kites
 
 - **A walk can also say how high someone is along the way.** They stay up there after climbing. Before
   they walk anywhere else, they come back down.
@@ -403,3 +412,14 @@ layered, faces don't change, there is no speech, and shots need a duration.
 - **Boats, planes, helicopters and trains were rebuilt,** because riders were inside solid parts.
 - **Caves keep the same space clear as other block worlds,** so people can build in them. Cameras stay
   below the roof.
+- **A flying kite is still held,** by its string. Its place compared with the hand only depends on the
+  time, so people can walk or pass on the string. It comes down before they use that hand for
+  something else, but if they fall over, they keep hold of it.
+
+### The list of what people can use
+
+- **The studio's object list uses the director's own checks,** such as whether something can be picked
+  up or kicked. A test tries to pick up, push, kick and open every object, and to sit on everything
+  except vehicles, so the list can't disagree with what really happens. Another test makes sure that
+  every action is included. The descriptions of physics are written by hand.
+- **It follows the chosen style,** so it never suggests an object that the style doesn't have.

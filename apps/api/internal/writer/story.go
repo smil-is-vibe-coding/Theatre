@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,6 +35,9 @@ const (
 	// defaultDuration is the length to plan for when the user doesn't choose one, in seconds.
 	defaultDuration = 35
 	longestLine     = 14 // words
+	leastObjects    = 4
+	// maxEdits is more than 1 so that a story can be changed if it needs something we don't have.
+	maxEdits = 2
 )
 
 // errBadPlan means that Gemini replied, but not with a plan that can be used.
@@ -45,7 +49,9 @@ type Story struct {
 	Logline    string      `json:"logline"`
 	Setting    string      `json:"setting"`
 	Characters []Character `json:"characters"`
-	Beats      []Beat      `json:"beats"`
+	// Objects are the names of the things that the story needs.
+	Objects []string `json:"objects"`
+	Beats   []Beat   `json:"beats"`
 }
 
 // Character is someone in a story. The last four fields are the same as in a script.
@@ -99,28 +105,89 @@ func (w *Writer) plan(ctx context.Context, req Request, brief string, waits *int
 		slog.Warn("Could not plan a story", "error", err)
 		return nil
 	}
-	if time.Since(started) > reviewBefore {
-		return story
+	for edit := 1; edit <= maxEdits && time.Since(started) < reviewBefore; edit++ {
+		edited := w.review(ctx, req, brief, story, waits)
+		if edited == nil {
+			break
+		}
+		story = edited
+		if len(w.unknown(story, req)) == 0 {
+			break // only something that can't be shown is worth another request
+		}
 	}
+	// The script can't use these, so don't ask for them.
+	if unknown := w.unknown(story, req); len(unknown) > 0 {
+		slog.Warn("The story still needs objects that don't exist", "count", len(unknown))
+		story.Objects = slices.DeleteFunc(story.Objects, func(object string) bool {
+			return slices.Contains(unknown, object)
+		})
+	}
+	return story
+}
 
+// review has a story edited. It returns nil if that doesn't work, or makes it worse.
+func (w *Writer) review(
+	ctx context.Context, req Request, brief string, story *Story, waits *int,
+) *Story {
 	plan, err := json.Marshal(story)
 	if err != nil {
-		return story
+		return nil
 	}
-	input := fmt.Sprintf("%s\n\n<plan>\n%s\n</plan>", brief, plan)
-	if notes := story.notes(req); len(notes) > 0 {
+	input := fmt.Sprintf("%s\n\n<plan>\n%s\n</plan>\n\nThese are the only objects that exist: %s",
+		brief, plan, strings.Join(w.available(req), ", "))
+	notes := w.allNotes(story, req)
+	if len(notes) > 0 {
 		input += "\n\nThese problems were found automatically, so fix them too. Leave any lines " +
 			"that the request gives as they are:\n- " + strings.Join(notes, "\n- ")
 	}
 	edited, err := w.askForStory(ctx, reviewPrompt, input, req, waits)
 	if err != nil {
 		slog.Warn("Could not review the story", "error", err)
-		return story
+		return nil
 	}
-	if len(edited.notes(req)) > len(story.notes(req)) {
-		return story // the review made it worse
+	if len(w.allNotes(edited, req)) > len(notes) {
+		return nil
 	}
 	return edited
+}
+
+// available lists the objects in the chosen style, in order.
+func (w *Writer) available(req Request) []string {
+	var names []string
+	for name, packs := range w.objects {
+		if req.Pack == "" || len(packs) == 0 || slices.Contains(packs, req.Pack) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names) // maps have no fixed order
+	return names
+}
+
+// unknown lists the objects in a story that can't be shown.
+func (w *Writer) unknown(story *Story, req Request) []string {
+	var unknown []string
+	available := w.available(req)
+	for _, object := range story.Objects {
+		if _, found := slices.BinarySearch(available, object); !found {
+			unknown = append(unknown, object)
+		}
+	}
+	return unknown
+}
+
+// allNotes lists everything that code can find wrong with a story.
+func (w *Writer) allNotes(story *Story, req Request) []string {
+	notes := story.notes(req)
+	for _, object := range w.unknown(story, req) {
+		notes = append(notes, fmt.Sprintf("There is no object called %q, so nobody would see it. "+
+			"Use one that exists and means the same to the story. If nothing does, change the "+
+			"beats and lines so that they don't need it.", object))
+	}
+	if len(story.Objects) < leastObjects {
+		notes = append(notes, fmt.Sprintf("List at least %d \"objects\": everything that the "+
+			"beats mention, and others that show where this is.", leastObjects))
+	}
+	return notes
 }
 
 func (w *Writer) askForStory(ctx context.Context, system, input string, req Request, waits *int) (*Story, error) {
@@ -133,7 +200,7 @@ func (w *Writer) askForStory(ctx context.Context, system, input string, req Requ
 		// The parser's message can quote the story, so it isn't kept.
 		return nil, fmt.Errorf("%w: it isn't valid JSON", errBadPlan)
 	}
-	slog.Debug("Planned a story", "model", reply.Model, "story", reply.Text, "notes", story.notes(req))
+	slog.Debug("Planned a story", "model", reply.Model, "story", reply.Text, "notes", w.allNotes(&story, req))
 	if err := story.check(); err != nil {
 		return nil, fmt.Errorf("%w: %w", errBadPlan, err)
 	}

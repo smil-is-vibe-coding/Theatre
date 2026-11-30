@@ -282,6 +282,10 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       cylinder(DARK_WOOD, [0.06, 0.5, 0.06], [0, 0.25, 0]),
       cone("#ffae3d", [0.14, 0.22, 0.14], [0, 0.6, 0], { glow: true, flame: true }),
     ]),
+    kite: {
+      parts: r.kite("#e8663c"),
+      attach: { grip: [0, 0.45, 0], string: [0, 0.6, 0] },
+    },
     umbrella: grip(0.1, [
       cylinder(DARK, [0.03, 0.85, 0.03], [0, 0.425, 0]),
       cone("#5a68b8", [1, 0.28, 1], [0, 0.94, 0], { paint: true }),

@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Hold On Tight",
+    "description": "Grandpa lets go of the string for the first time.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "backdrop": "hills"
+  },
+  "spots": [
+    {
+      "id": "open_grass",
+      "relation": {
+        "type": "at",
+        "x": 3,
+        "z": 1
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "grandpa",
+      "archetype": "character",
+      "voice": "male_gravelly",
+      "body": {
+        "age": "elderly",
+        "gender": "male",
+        "height": "tall",
+        "build": "thin"
+      },
+      "look": {
+        "hair": "bald",
+        "beard": true,
+        "glasses": true,
+        "skin_tone": 4,
+        "top_color": "white",
+        "bottom_color": "brown"
+      },
+      "place": {
+        "type": "at",
+        "x": -1.2,
+        "z": 0.5
+      }
+    },
+    {
+      "id": "tara",
+      "archetype": "character",
+      "voice": "female_bright",
+      "body": {
+        "age": "small_kid",
+        "gender": "female"
+      },
+      "outfit": "dress",
+      "look": {
+        "hair": "pigtails",
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "yellow"
+      },
+      "place": {
+        "type": "at",
+        "x": 0.6,
+        "z": 0.8
+      },
+      "facing": "grandpa"
+    },
+    {
+      "id": "kite",
+      "archetype": "kite",
+      "place": {
+        "type": "held_by",
+        "target": "grandpa"
+      }
+    },
+    {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
+        "type": "at",
+        "x": -5,
+        "z": -3
+      }
+    },
+    {
+      "id": "oak",
+      "archetype": "tree_oak",
+      "place": {
+        "type": "at",
+        "x": -9,
+        "z": -9
+      }
+    },
+    {
+      "id": "pine",
+      "archetype": "tree_pine",
+      "place": {
+        "type": "at",
+        "x": 10,
+        "z": -11
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flower_patch",
+      "place": {
+        "type": "at",
+        "x": 5,
+        "z": -3
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "launch",
+      "actions": [
+        {
+          "actor": "tara",
+          "do": "say",
+          "text": "You said I could do it.",
+          "style": "stubborn"
+        },
+        {
+          "actor": "grandpa",
+          "do": "say",
+          "text": "I said one day.",
+          "style": "calm"
+        },
+        {
+          "actor": "grandpa",
+          "do": "fly_kite"
+        },
+        {
+          "actor": "tara",
+          "do": "emote",
+          "face": "surprised",
+          "t": 5.5
+        }
+      ]
+    },
+    {
+      "id": "handover",
+      "actions": [
+        {
+          "actor": "tara",
+          "do": "say",
+          "text": "Is it one day yet?",
+          "style": "hopeful"
+        },
+        {
+          "actor": "grandpa",
+          "do": "emote",
+          "face": "thoughtful",
+          "t": 1
+        },
+        {
+          "actor": "grandpa",
+          "do": "give",
+          "item": "kite",
+          "to": "tara"
+        }
+      ]
+    },
+    {
+      "id": "alone",
+      "actions": [
+        {
+          "actor": "tara",
+          "do": "walk_to",
+          "target": "open_grass"
+        },
+        {
+          "actor": "tara",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "tara",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "tara",
+          "do": "say",
+          "text": "Grandpa! You let go!",
+          "style": "amazed"
+        },
+        {
+          "actor": "grandpa",
+          "do": "look_at",
+          "target": "tara",
+          "t": 0
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "actions": [
+        {
+          "actor": "grandpa",
+          "do": "emote",
+          "face": "loving"
+        },
+        {
+          "actor": "grandpa",
+          "do": "say",
+          "text": "So I did.",
+          "style": "quiet and proud"
+        },
+        {
+          "actor": "tara",
+          "do": "emote",
+          "face": "happy",
+          "t": 1
+        }
+      ]
+    },
+    {
+      "id": "sky",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "actor": "grandpa",
+          "do": "walk_to",
+          "target": "tara"
+        },
+        {
+          "actor": "grandpa",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "grandpa",
+          "do": "wait",
+          "duration": 1.5
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

@@ -700,6 +700,23 @@ export function train(l: number, color: string, stripe: string): Model {
   };
 }
 
+/** A diamond-shaped kite with a tail. It's held, and tied to its string, near the bottom. */
+export function kite(color: string): Part[] {
+  const middle = 0.72;
+  const bows = ["#e0443a", "#3c78d8", "#4fae5a"];
+  return [
+    box(color, [0.42, 0.42, 0.015], [0, middle, 0], {
+      turn: { axis: "z", angle: 45 },
+      paint: true,
+    }),
+    box("#f4d36b", [0.2, 0.2, 0.02], [0, middle, 0], { turn: { axis: "z", angle: 45 } }),
+    box(WOOD, [0.015, 0.6, 0.03], [0, middle, -0.005]),
+    box(WOOD, [0.6, 0.015, 0.03], [0, middle, -0.005]),
+    box("#f3eee4", [0.012, 0.4, 0.012], [0, 0.22, 0]),
+    ...bows.map((bow, i) => box(bow, [0.1, 0.045, 0.02], [0, 0.07 + i * 0.12, 0])),
+  ];
+}
+
 /** The size of each step, and how far in front of the middle of the stairs they start. */
 export const STAIR = { rise: 0.2, run: 0.3, start: 1.4 };
 

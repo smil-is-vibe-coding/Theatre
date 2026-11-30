@@ -20,6 +20,7 @@ import {
   type PartName,
 } from "@theatre/rig";
 import { heightAlong, type Heights } from "./climb";
+import { kiteAt, type KiteChange, type KiteState } from "./kite";
 import { vehicleAt, type DriveSegment, type Pose, type VehiclePose } from "./drive";
 import { lerp, smoothstep, walkedBy } from "./easing";
 import { toWorld, type Position } from "./footprint";
@@ -227,6 +228,10 @@ export interface PropPlan {
   travel: Travel;
   /** When its door or lid moves, in time order. It starts closed. */
   swings: Swing[];
+  /** When a kite goes up and comes down, in time order. */
+  kite?: KiteChange[];
+  /** Where its string is tied on, above its base. */
+  stringHeight?: number;
 }
 
 /** Where an object starts out. */
@@ -379,7 +384,7 @@ export type PropState = {
       rolled?: number;
       spun?: number;
     }
-  | { held: true; actor: string; hands: Hands }
+  | { held: true; actor: string; hands: Hands; kite?: KiteState }
 );
 
 export interface FrameState {
@@ -710,7 +715,7 @@ function blinkAt(id: string, t: number): number {
 // --- Objects and camera ---------------------------------------------------------------------
 
 export function propAt(
-  { history, swings }: PropPlan,
+  { history, swings, kite: changes }: PropPlan,
   t: number,
 ): PropState extends infer S ? (S extends unknown ? Omit<S, "id"> : never) : never {
   const entry = latest(history, t) ?? history[0]!;
@@ -718,7 +723,10 @@ export function propAt(
     swings.filter(({ seat }) => seat === undefined),
     t,
   );
-  if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands, open };
+  if ("actor" in entry) {
+    const kite = changes && kiteAt(changes, t);
+    return { held: true, actor: entry.actor, hands: entry.hands, open, ...(kite && { kite }) };
+  }
   if ("motion" in entry) return { held: false, ...flightAt(entry, t), open };
   const doors = doorsAt(swings, t);
   if ("path" in entry) return { held: false, ...drivenTo(history, t), open, ...doors };

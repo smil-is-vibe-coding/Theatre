@@ -98,6 +98,7 @@ Using things (they walk over first if they need to):
 - drink, eat: raises whatever they're holding to their mouth. "times" is optional, from 1 to 5. They must already be holding it, such as a mug with "held_by". Each sip or bite takes about 2.4 seconds, and they can't speak during it.
 - type: "target" (a laptop or computer, marked "keyboard" below), "duration". Someone sitting with a laptop from "held_by" puts it on their lap, where it stays. A laptop or computer on a table also works.
 - read: "duration". Looks down at whatever they're holding, such as a book.
+- fly_kite: only outdoors, while holding a "kite". It takes 2.2 seconds to go up. It stays up until they need that hand, or for "duration" seconds and then comes down. They can walk, talk, and "give" it to someone while it's flying, so whoever takes it is then flying it. The giver has to launch it first. Start the next person's turn in a new shot. "drop" brings it down. Leave out "camera", so that the kite is in the picture.
 - reach: "target", and for a character "point". Keeps touching it until "relax".
 
 Streets and vehicles:

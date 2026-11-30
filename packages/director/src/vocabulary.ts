@@ -23,7 +23,9 @@ export function describeVocabulary(): string {
     const [w, h, d] = [0, 1, 2].map((i) => Number((max[i]! - min[i]!).toFixed(1)));
     const where = packs === "all" ? "" : ` only:${packs.join("+")}`;
     const seats = Object.keys(attach).filter((name) => name.startsWith("seat")).length;
-    const spots = Object.keys(attach).filter((name) => !/^(seat|grip|top|bottom|floor)/.test(name));
+    const spots = Object.keys(attach).filter(
+      (name) => !/^(seat|grip|top|bottom|floor|string)/.test(name),
+    );
     const rides = ridesIn(attach);
     const extra =
       (seats > 0 && category !== "vehicle" ? ` seats:${seats}` : "") +
@@ -33,6 +35,7 @@ export function describeVocabulary(): string {
         ? { road: " drives", water: " sails", rails: " rails", air: " flies" }[travel]
         : "") +
       (attach.top ? " climbs" : "") +
+      (attach.string ? " fly_kite" : "") +
       (loose ? " loose" : "") +
       (parts.some(({ hinge }) => hinge && !hinge.seat) ? " opens" : "") +
       (category === "building" ? ` spots:${spots.join("+")}` : "");
