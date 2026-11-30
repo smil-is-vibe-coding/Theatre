@@ -512,3 +512,70 @@ describe("places", () => {
     expect(problems({ environment: "stage", backdrop: "sea" })).toMatch(/stage has no backdrop/);
   });
 });
+
+describe("action", () => {
+  const crate = (id: string, x: number) => ({ id, archetype: "crate", place: at(x) });
+
+  it.each([{ type: "auto" }, { type: "wide" }])(
+    "shows things flying and exploding: %o",
+    (camera) => {
+      const actions = [{ do: "effect", t: 1, type: "explosion_cartoon", target: "box" }];
+      const timeline = compile(camera, actions, {
+        entities: [person("a", -1.5), crate("box", 0.4), crate("other", 1.3)],
+        meta: { title: "Test", resolution: [1920, 1080] },
+      });
+      const [x, y, z] = timeline.effects[0]!.at;
+      expect(Math.abs(project(timeline, 1.2, [x, y, z]).x)).toBeLessThan(0.95);
+      let checked = 0;
+      for (let t = 1; t < 2; t += 0.1) {
+        const box = sampleTimeline(timeline, t).props.find(({ id }) => id === "other")!;
+        if (box.held) throw new Error("nobody should be holding it");
+        const start = timeline.actors[0]!.start;
+        // Things that fly far away aren't followed, because that would make people tiny.
+        if (Math.hypot(box.x - start.x, box.z - start.z) > 4.2) continue;
+        checked++;
+        const spot = project(timeline, t, [box.x, Math.min(2, box.y + 0.4), box.z]);
+        expect(Math.abs(spot.x)).toBeLessThan(1);
+        expect(Math.abs(spot.y)).toBeLessThan(1);
+        expectVisible(timeline, "a", t);
+      }
+      expect(checked).toBeGreaterThan(3);
+    },
+  );
+
+  it("keeps people large in tall videos, even when things fly off to the side", () => {
+    const size = (actions: object[]) =>
+      head(
+        compile({ type: "wide" }, actions, {
+          entities: [
+            person("a", -1.2),
+            person("b", 1.2),
+            { id: "ball", archetype: "ball", place: { type: "held_by", target: "a" } },
+          ],
+        }),
+        "a",
+        2.5,
+      ).size;
+    const thrown = { actor: "a", do: "throw", item: "ball", at: "b", on_hit: "bounce" };
+    expect(size([thrown])).toBeGreaterThan(size([]) * 0.8);
+  });
+
+  it("shows both people when one throws to the other, even while someone is talking", () => {
+    const actions = [
+      { actor: "a", do: "throw", item: "ball", at: "b" },
+      { actor: "a", do: "say", text: "Catch it, quick, before it lands in the mud!" },
+    ];
+    const timeline = compile({ type: "auto" }, actions, {
+      entities: [
+        person("a", -1.6),
+        person("b", 1.6),
+        { id: "ball", archetype: "ball", place: { type: "held_by", target: "a" } },
+      ],
+      shots: [{ id: "s1", camera: { type: "auto" }, actions }],
+    });
+    const { start } = timeline.props[0]!.history.find((entry) => "motion" in entry)!;
+    for (const t of [start, start + 0.4, start + 0.7]) {
+      for (const id of ["a", "b"]) expectVisible(timeline, id, t);
+    }
+  });
+});

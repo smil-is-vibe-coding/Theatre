@@ -75,18 +75,19 @@ describe("every clip", () => {
     }
   });
 
-  it.each(Object.entries(CLIPS).filter(([name, c]) => !c.loop && !/^(sit|stand)_/.test(name)))(
-    "%s starts and ends standing",
-    (_, clip) => {
-      for (const t of [0, clip.duration]) {
-        for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot"]) {
-          const a = poseTransform(clip.pose(t), bone).position;
-          const b = poseTransform(CLIPS.idle!.pose(t), bone).position;
-          a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 3));
-        }
+  it.each(
+    Object.entries(CLIPS).filter(
+      ([name, c]) => !c.loop && !/^((sit|stand)_|fall_back|get_up)/.test(name),
+    ),
+  )("%s starts and ends standing", (_, clip) => {
+    for (const t of [0, clip.duration]) {
+      for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot"]) {
+        const a = poseTransform(clip.pose(t), bone).position;
+        const b = poseTransform(CLIPS.idle!.pose(t), bone).position;
+        a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 3));
       }
-    },
-  );
+    }
+  });
 });
 
 describe("clap", () => {
@@ -190,6 +191,45 @@ describe("run clip", () => {
       expect(Math.abs(ball(p)[2] + p * RUN.strideLength - start)).toBeLessThan(0.02);
     }
     expect(Math.min(ball(0.4)[1], ball(0.4, "Right")[1])).toBeGreaterThan(0.02);
+  });
+});
+
+describe("falling over", () => {
+  const at = (clip: string, t: number, bone: string) =>
+    poseTransform(CLIPS[clip]!.pose(t), bone).position;
+
+  it("joins up with standing and lying down", () => {
+    const same = (a: Vec3, b: Vec3) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 2));
+    for (const bone of ["Head", "LeftHand", "RightHand", "LeftFoot"]) {
+      same(at("fall_back", 0, bone), at("idle", 0, bone));
+      same(at("fall_back", CLIPS.fall_back!.duration, bone), at("lie", 0, bone));
+      same(at("get_up", 0, bone), at("lie", 0, bone));
+      same(at("get_up", CLIPS.get_up!.duration, bone), at("idle", 0, bone));
+    }
+  });
+
+  it("ends up flat on their back, without going through the floor", () => {
+    expect(at("lie", 0, "Head")[1]).toBeLessThan(0.35);
+    expect(at("lie", 0, "Head")[2]).toBeLessThan(-0.9);
+    for (const clip of ["fall_back", "lie", "get_up"]) {
+      for (let i = 0; i <= 40; i++) {
+        const t = (i / 40) * CLIPS[clip]!.duration;
+        for (const bone of ["Hips", "Spine2", "Head", "LeftHand", "RightHand", "LeftLeg"]) {
+          expect(at(clip, t, bone)[1], `${bone} at ${t}s of ${clip}`).toBeGreaterThan(0.02);
+        }
+      }
+    }
+  });
+
+  it("never jumps from one frame to the next", () => {
+    for (const clip of ["fall_back", "get_up"]) {
+      for (let t = 0; t < CLIPS[clip]!.duration; t += 1 / 60) {
+        for (const bone of ["Hips", "Head", "LeftFoot"]) {
+          const [a, b] = [at(clip, t, bone), at(clip, t + 1 / 60, bone)];
+          expect(Math.hypot(...a.map((v, i) => v - b[i]!))).toBeLessThan(0.16);
+        }
+      }
+    }
   });
 });
 

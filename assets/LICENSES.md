@@ -51,6 +51,11 @@ but it uses `phonemizer` for any English words in a Hindi line.
 Gemini voices are only used with `--voices gemini`. Check Google's current terms before publishing
 them, including any rules about saying that they were made by AI.
 
+## Physics
+
+`cannon-es` (MIT) works out how things move. It's part of the studio, the renderer and the server. Its
+license has to be included with any copies that are shared.
+
 ## Making videos in the browser
 
 | Part                                    | License | Notes                                            |

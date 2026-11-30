@@ -1,12 +1,12 @@
-import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import { CreateCylinder } from "@babylonjs/core/Meshes/Builders/cylinderBuilder";
 import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
-import type { Part } from "@theatre/assets";
-import type { PropPlan } from "@theatre/director";
+import type { Hinge, Part } from "@theatre/assets";
+import type { PropPlan, Rotation } from "@theatre/director";
 import type { Style } from "../materials/style";
 import { hash } from "../materials/textures";
 import type { SetDesign } from "../world/set";
@@ -16,6 +16,9 @@ export class Prop {
   private readonly root: TransformNode;
   /** These move by themselves, so they can't be joined to the rest. */
   private readonly flames: { mesh: Mesh; seed: number }[] = [];
+  /** Doors and lids, which turn around their own hinges. */
+  private readonly hinges: { node: TransformNode; hinge: Hinge }[] = [];
+  private yaw = 0;
   private readonly flameAt: Vector3;
   private readonly sways: boolean;
   private readonly seed: number;
@@ -38,21 +41,51 @@ export class Prop {
         this.addFlame(part, scene, style);
         continue;
       }
-      const key = `${part.color} ${part.glow ?? false} ${part.alpha ?? 1}`;
+      const key = JSON.stringify([part.color, part.glow, part.alpha, part.hinge]);
       surfaces.set(key, [...(surfaces.get(key) ?? []), part]);
     }
     for (const parts of surfaces.values()) {
-      const pieces = parts.flatMap((part) => buildPart(part, scene, style.boxy));
+      const { hinge } = parts[0]!;
+      const pieces = parts.flatMap((part) => {
+        // Measured from the hinge, so that turning it moves the part around it.
+        const at = part.at.map((v, i) => v - (hinge?.at[i] ?? 0)) as Part["at"];
+        return buildPart({ ...part, at }, scene, style.boxy);
+      });
       const mesh = Mesh.MergeMeshes(pieces, true, true);
       if (!mesh) throw new Error(`Could not build ${plan.id}`);
       const { color, glow, alpha } = parts[0]!;
       mesh.name = plan.id;
       mesh.material = style.material({ color, glow, alpha });
-      mesh.parent = this.root;
+      mesh.parent = hinge ? this.hingeNode(hinge, scene) : this.root;
       if (glow || (alpha ?? 1) < 1) continue; // light sources and glass don't cast shadows
       set.castShadow(mesh);
       style.finish(mesh);
     }
+  }
+
+  private hingeNode(hinge: Hinge, scene: Scene): TransformNode {
+    const key = JSON.stringify(hinge);
+    const existing = this.hinges.find((item) => JSON.stringify(item.hinge) === key);
+    if (existing) return existing.node;
+    const node = new TransformNode(`${this.root.name} hinge`, scene);
+    node.position.set(...hinge.at);
+    node.parent = this.root;
+    this.hinges.push({ node, hinge });
+    return node;
+  }
+
+  /** Opens its doors or lids. 0 is closed, and 1 or -1 is open. */
+  swing(open: number): void {
+    for (const { node, hinge } of this.hinges) {
+      node.rotation[hinge.axis] = (hinge.angle * open * Math.PI) / 180;
+    }
+  }
+
+  /** Moves it into a position and rotation that physics worked out. */
+  tumble(x: number, y: number, z: number, rotation: Rotation, yaw: number, time: number): void {
+    this.place(x, y, z, yaw, time);
+    this.root.rotationQuaternion ??= new Quaternion();
+    this.root.rotationQuaternion.set(...rotation);
   }
 
   /** Each flame is a few overlapping tongues, which all move differently. */
@@ -82,6 +115,9 @@ export class Prop {
   /** Moves it into place, along with anything that moves by itself. */
   place(x: number, y: number, z: number, yaw: number, time: number, tip = 0): void {
     this.root.position.set(x, y, z);
+    this.yaw = yaw;
+    // If this were set, the angles below would be ignored.
+    this.root.rotationQuaternion = null;
     this.root.rotation.set(tip, yaw, 0);
     if (this.sways) {
       const wind = Math.sin(time * 0.9 + this.seed) + 0.5 * Math.sin(time * 1.7 + this.seed * 2);
@@ -99,7 +135,7 @@ export class Prop {
   /** Where its flame is in the world. */
   flamePosition(result: Vector3): void {
     const { x, y, z } = this.root.position;
-    const yaw = this.root.rotation.y;
+    const { yaw } = this;
     const { x: fx, y: fy, z: fz } = this.flameAt;
     result.set(
       x + fx * Math.cos(yaw) + fz * Math.sin(yaw),

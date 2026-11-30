@@ -5,6 +5,7 @@ import {
   deg,
   lerp,
   mul,
+  poseTransform,
   reachWith,
   rotate,
   rotX,
@@ -521,6 +522,138 @@ function listenPose(t: number): Pose {
   };
 }
 
+// --- Falling over ---------------------------------------------------------------------------
+
+/** Blends two whole poses. */
+function between(a: Pose, b: Pose, u: number): Pose {
+  const still: Quat = [0, 0, 0, 1];
+  const names = new Set([...Object.keys(a.rotations), ...Object.keys(b.rotations)]);
+  return {
+    hips: a.hips.map((v, i) => lerp(v, b.hips[i]!, u)) as Vec3,
+    rotations: Object.fromEntries(
+      [...names].map((name) => [
+        name,
+        slerp(a.rotations[name] ?? still, b.rotations[name] ?? still, u),
+      ]),
+    ),
+  };
+}
+
+/** Raises someone just enough to keep their feet out of the floor. */
+function aboveFloor(pose: Pose): Pose {
+  let lowest = 0;
+  for (const side of ["Left", "Right"]) {
+    const foot = poseTransform(pose, `${side}Foot`);
+    for (const point of [BALL, HEEL]) {
+      lowest = Math.min(lowest, foot.position[1] + rotate(foot.rotation, point)[1]);
+    }
+  }
+  const [x, y, z] = pose.hips;
+  return { ...pose, hips: [x, y - lowest, z] };
+}
+
+/** Both legs, with positive angles lifting them forward and bending the knees. */
+const legs = (forward: number, bend: number, foot = 0): Record<string, Quat> =>
+  Object.fromEntries(
+    ["Left", "Right"].flatMap((side, i) => [
+      [`${side}UpLeg`, rotX(deg(-forward - i * 7))],
+      [`${side}Leg`, rotX(deg(bend + i * 9))],
+      [`${side}Foot`, rotX(deg(foot))],
+    ]),
+  );
+
+/** Flat on their back. `t` makes them breathe. */
+function liePose(t: number): Pose {
+  const breath = Math.sin((TAU * t) / IDLE_DURATION);
+  return {
+    hips: [0, 0.175, -0.6],
+    rotations: {
+      Hips: rotX(deg(-86)),
+      Spine2: rotX(deg(2 - 1.5 * breath)),
+      Head: rotX(deg(7 + breath)),
+      ...legs(9, 14, 8),
+      ...arm("Left", deg(4), deg(58), deg(24)),
+      ...arm("Right", deg(4), deg(47), deg(38)),
+    },
+  };
+}
+
+const FALL = { duration: 1.5, tip: 0.22, landing: 0.78 };
+/** Loses balance with their arms waving, falls back with their feet in the air, and lands. */
+function fallPose(t: number): Pose {
+  const { tip, landing, duration } = FALL;
+  const wave = Math.sin(t * 24) * (1 - smoothstep(landing - 0.1, landing, t));
+  const flail = smoothstep(0, 0.2, t) * (1 - smoothstep(landing, landing + 0.35, t));
+  const base = idlePose(0);
+  const lying = liePose(0);
+  // Falling speeds up, like anything that falls.
+  const fallen = Math.min(1, Math.max(0, (t - tip) / (landing - tip))) ** 2;
+  const pose = between(base, lying, fallen);
+  // Their feet fly up as they go over, then drop.
+  const kick = smoothstep(tip + 0.1, landing, t) * (1 - smoothstep(landing, duration - 0.25, t));
+  for (const [name, q] of Object.entries(legs(62, 48))) {
+    pose.rotations[name] = slerp(pose.rotations[name] ?? q, q, kick);
+  }
+  for (const [side, s] of [
+    ["Left", 1],
+    ["Right", -1],
+  ] as const) {
+    for (const [name, q] of Object.entries(arm(side, deg(75 + 35 * wave * s), deg(62), deg(25)))) {
+      pose.rotations[name] = slerp(pose.rotations[name] ?? q, q, flail);
+    }
+  }
+  // A small bounce after landing.
+  const bounce = Math.min(1, Math.max(0, (t - landing) / 0.26));
+  const [x, y, z] = pose.hips;
+  return aboveFloor({ ...pose, hips: [x, y + 0.07 * Math.sin(Math.PI * bounce), z] });
+}
+
+const GET_UP_DURATION = 2.4;
+/** Sits up, gathers their feet under them, and stands. */
+function getUpPose(t: number): Pose {
+  const sitting: Pose = {
+    hips: [0, 0.17, -0.55],
+    rotations: {
+      Hips: rotX(deg(-12)),
+      Spine: rotX(deg(16)),
+      Spine2: rotX(deg(12)),
+      Head: rotX(deg(6)),
+      ...legs(62, 78, -14),
+      ...arm("Left", deg(-32), deg(20), deg(12)),
+      ...arm("Right", deg(-32), deg(20), deg(12)),
+    },
+  };
+  const low = 0.42;
+  const flat: Foot = { z: 0, lift: 0, pitch: 0 };
+  const crouching: Pose = {
+    hips: [0, low, -0.26],
+    rotations: {
+      ...leg("Left", low, flat, 0, -0.26),
+      ...leg("Right", low, flat, 0, -0.26),
+      Spine: rotX(deg(34)),
+      Spine2: rotX(deg(16)),
+      Head: rotX(deg(-24)),
+      ...arm("Left", deg(52), deg(14), deg(30)),
+      ...arm("Right", deg(52), deg(14), deg(30)),
+    },
+  };
+  if (t < 0.9) return aboveFloor(between(liePose(0), sitting, smoothstep(0, 0.9, t)));
+  if (t < 1.5) return aboveFloor(between(sitting, crouching, smoothstep(0.9, 1.5, t)));
+  // The feet stay where they are while the rest of the body rises.
+  const u = smoothstep(1.5, GET_UP_DURATION, t);
+  const end = idlePose(0);
+  const pose = between(crouching, end, u);
+  const [, y, z] = pose.hips;
+  return {
+    hips: pose.hips,
+    rotations: {
+      ...pose.rotations,
+      ...leg("Left", y, flat, 0, z),
+      ...leg("Right", y, flat, 0, z),
+    },
+  };
+}
+
 const POINT_DURATION = 2;
 function pointPose(t: number): Pose {
   return gesture(t, envelope(t, POINT_DURATION, 0.4, 0.5), {
@@ -579,6 +712,27 @@ export const CLIPS: Record<string, Clip> = {
     legs: true,
     pose: (t) => sitPose(0, 1 - smoothstep(0, SIT_DURATION, t)),
     cues: [{ at: 0.2, sound: "swish", volume: 0.6 }],
+  },
+  fall_back: {
+    duration: FALL.duration,
+    loop: false,
+    legs: true,
+    pose: fallPose,
+    cues: [
+      { at: 0.1, sound: "swish", volume: 0.9 },
+      { at: FALL.landing / FALL.duration, sound: "land", volume: 1 },
+    ],
+  },
+  lie: { duration: IDLE_DURATION, loop: true, legs: true, pose: liePose },
+  get_up: {
+    duration: GET_UP_DURATION,
+    loop: false,
+    legs: true,
+    pose: getUpPose,
+    cues: [
+      { at: 0.15, sound: "swish", volume: 0.6 },
+      { at: 0.7, sound: "footstep", volume: 0.4 },
+    ],
   },
   talk: { duration: TALK_DURATION, loop: true, pose: talkPose },
   warm_hands: { duration: WARM_DURATION, loop: true, pose: warmHandsPose },

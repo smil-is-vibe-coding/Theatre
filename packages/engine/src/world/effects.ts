@@ -7,7 +7,7 @@ import { CreateSphere } from "@babylonjs/core/Meshes/Builders/sphereBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { Scene } from "@babylonjs/core/scene";
-import type { Timeline } from "@theatre/director";
+import type { EffectPlan, Timeline } from "@theatre/director";
 import { hash } from "../materials/textures";
 import type { Prop } from "../actors/prop";
 
@@ -27,6 +27,8 @@ interface Swarm {
   place(index: number, time: number, position: Vector3): number;
   /** Turns particles as they move, such as falling petals. */
   spin?: boolean;
+  /** Makes particles longer in some directions, such as falling rain. */
+  stretch?: [number, number, number];
 }
 
 /** How bright a flame is. Several speeds together look random, but repeat exactly. */
@@ -37,15 +39,18 @@ export function flicker(time: number, seed: number): number {
 
 export class Effects {
   private readonly swarms: Swarm[] = [];
+  private readonly camera = new Vector3();
   private readonly lights: { light: PointLight; prop: Prop; seed: number; power: number }[] = [];
+  private readonly flashes: { light: PointLight; start: number; power: number }[] = [];
   private readonly materials: StandardMaterial[] = [];
 
   constructor(
     private readonly scene: Scene,
-    { world, props: plans }: Timeline,
+    { world, props: plans, effects }: Timeline,
     props: ReadonlyMap<string, Prop>,
   ) {
     const outdoor = world.environment === "outdoor";
+    const weather = outdoor ? world.weather : "none";
     const sky = world.environment === "outdoor" ? world.sky : undefined;
     const dark = sky === "night" || sky === "sunset";
 
@@ -65,19 +70,28 @@ export class Effects {
       .entries()) {
       this.addPetals(props.get(id)!, index);
     }
-    if (dark) this.addStars(sky === "night" ? 1 : 0.35);
-    if (sky === "night") {
+    for (const [index, effect] of effects.entries()) this.addBurst(effect, index);
+    if (weather === "rain") this.addRain();
+    if (weather === "snow") this.addSnow();
+    // Clouds cover the stars and the moon.
+    if (dark && weather === "none") this.addStars(sky === "night" ? 1 : 0.35);
+    if (sky === "night" && weather === "none") {
       this.addMoon();
       if (world.ground === "grass" || world.ground === "dirt") this.addFireflies();
     }
     if (outdoor && (sky === "day_clear" || sky === "day_cloudy" || sky === "sunrise")) {
-      this.addClouds(sky === "day_cloudy" ? 9 : 5);
+      this.addClouds(sky === "day_cloudy" || weather !== "none" ? 9 : 5);
     }
     this.update(0);
   }
 
   /** Moves everything to where it is at a moment. Call this after placing the props. */
-  update(time: number): void {
+  update(time: number, camera: readonly [number, number, number] = [0, 0, 99]): void {
+    this.camera.set(...camera);
+    for (const { light, start, power } of this.flashes) {
+      const age = time - start;
+      light.intensity = age < 0 || age > 0.5 ? 0 : power * (1 - age / 0.5) ** 2;
+    }
     for (const { light, prop, seed, power } of this.lights) {
       const level = flicker(time, seed);
       prop.flamePosition(light.position);
@@ -90,10 +104,13 @@ export class Effects {
     const size = new Vector3();
     const rotation = Quaternion.Identity();
     const matrix = new Matrix();
-    for (const { mesh, count, place, spin } of this.swarms) {
+    for (const { mesh, count, place, spin, stretch } of this.swarms) {
+      // Otherwise, this would still be turned the same way as the swarm before it.
+      rotation.set(0, 0, 0, 1);
       const buffer = new Float32Array(count * 16);
       for (let i = 0; i < count; i++) {
         size.setAll(Math.max(1e-4, place(i, time, position)));
+        if (stretch) size.set(size.x * stretch[0], size.y * stretch[1], size.z * stretch[2]);
         if (spin) {
           Quaternion.RotationYawPitchRollToRef(time * 1.3 + i, time * 1.7 + i * 2, i, rotation);
         }
@@ -106,7 +123,7 @@ export class Effects {
 
   dispose(): void {
     for (const { mesh } of this.swarms) mesh.dispose();
-    for (const { light } of this.lights) light.dispose();
+    for (const { light } of [...this.lights, ...this.flashes]) light.dispose();
     for (const material of this.materials) material.dispose();
   }
 
@@ -157,6 +174,202 @@ export class Effects {
         );
         // Grows as it rises. It starts and ends small, because it can't fade out.
         return flame.size * Math.sin(Math.PI * age) ** 0.7 * (0.16 + age * 0.42);
+      },
+    });
+  }
+
+  // --- Bursts -------------------------------------------------------------------------------
+
+  private addBurst({ start, type, at: [x, y, z] }: EffectPlan, index: number): void {
+    const random = (i: number, n: number) => hash(index * 5000 + i * 23 + n);
+    /** A random direction, as x, y and z. `up` limits it to at least that far above level. */
+    const direction = (i: number, up = -1): [number, number, number] => {
+      const rise = up + (1 - up) * random(i, 1);
+      const around = random(i, 2) * Math.PI * 2;
+      const flat = Math.sqrt(1 - rise * rise);
+      return [Math.cos(around) * flat, rise, Math.sin(around) * flat];
+    };
+    /** Particles that fly out from the middle and slow down. A size of 0 hides them. */
+    const burst = (
+      color: string,
+      count: number,
+      options: {
+        seconds: number;
+        /** How far they go, in meters. */
+        reach: number;
+        size: number;
+        /** How fast they fall or rise, in meters per second squared. */
+        fall?: number;
+        delay?: number;
+        up?: number;
+        alpha?: number;
+        round?: boolean;
+        offset?: number;
+        shape(age: number): number;
+      },
+    ) => {
+      const { seconds, reach, size, fall = 0, delay = 0, up, alpha, shape } = options;
+      const { round = true, offset = 0 } = options;
+      this.addSwarm("burst", color, count, {
+        round,
+        spin: !round,
+        alpha,
+        fog: false,
+        place(i, time, position) {
+          const n = i + offset;
+          const age = time - start - delay * random(n, 3);
+          if (age <= 0 || age >= seconds) return 0;
+          const u = age / seconds;
+          const [dx, dy, dz] = direction(n, up);
+          const out = reach * (0.45 + 0.55 * random(n, 4)) * (1 - (1 - u) ** 3);
+          const height = y + dy * out - (fall * age * age) / 2;
+          position.set(x + dx * out, Math.max(0.03, height), z + dz * out);
+          return size * (0.55 + 0.45 * random(n, 5)) * shape(u);
+        },
+      });
+    };
+    const swell = (u: number) => Math.sin(Math.PI * Math.min(1, u * 1.15 + 0.08)) ** 0.7;
+    const shrink = (u: number) => (1 - u) ** 0.8;
+
+    switch (type) {
+      case "smoke":
+        for (const [i, color] of ["#d7d9de", "#b9bcc4"].entries()) {
+          burst(color, 12, {
+            seconds: 1.7,
+            reach: 0.95,
+            size: 0.62,
+            fall: -0.5,
+            delay: 0.25,
+            up: -0.2,
+            alpha: 0.5,
+            offset: i * 50,
+            shape: swell,
+          });
+        }
+        break;
+      case "sparkle":
+        for (const [i, color] of ["#fff3b0", "#ffd24a", "#ffffff"].entries()) {
+          burst(color, 16, {
+            seconds: 1.6,
+            reach: 1,
+            size: 0.075,
+            fall: 0.35,
+            delay: 0.7,
+            round: false,
+            offset: i * 50,
+            shape: (u) => shrink(u) * (0.55 + 0.45 * Math.sin(u * 34)),
+          });
+        }
+        break;
+      case "explosion_cartoon": {
+        burst("#4b4650", 16, {
+          seconds: 1.9,
+          reach: 1.9,
+          size: 1,
+          fall: -0.9,
+          delay: 0.12,
+          up: -0.1,
+          alpha: 0.72,
+          shape: swell,
+        });
+        for (const [i, [color, reach, size]] of (
+          [
+            ["#ff5a1f", 1.25, 1.05],
+            ["#ff9d2e", 1, 0.85],
+            ["#ffe27a", 0.65, 0.7],
+          ] as const
+        ).entries()) {
+          burst(color, 13, {
+            seconds: 0.62 - i * 0.08,
+            reach,
+            size,
+            up: -0.15,
+            offset: 100 + i * 50,
+            shape: (u) => Math.min(1, u * 7) * shrink(u),
+          });
+        }
+        for (const [i, color] of ["#ffd24a", "#ff7a2f", "#ffffff"].entries()) {
+          burst(color, 12, {
+            seconds: 1.15,
+            reach: 3.4,
+            size: 0.12,
+            fall: 5,
+            up: 0.1,
+            round: false,
+            offset: 300 + i * 50,
+            shape: shrink,
+          });
+        }
+        const light = new PointLight("flash", new Vector3(x, y + 0.6, z), this.scene);
+        light.diffuse = Color3.FromHexString("#ffc36b");
+        light.specular = Color3.Black();
+        light.range = 11;
+        light.intensity = 0;
+        // Materials only use a few lights each, and the first ones count most.
+        light.renderPriority = 1;
+        this.flashes.push({ light, start, power: 1.7 });
+        break;
+      }
+    }
+  }
+
+  // --- Weather ------------------------------------------------------------------------------
+
+  /** Everywhere between the camera and the far side of the set. */
+  private fallingPlace(i: number, across: number, position: Vector3, y: number): void {
+    position.set((hash(i * 3 + 11) - 0.5) * across, y, -15 + hash(i * 3 + 12) * 34);
+  }
+
+  /** Right in front of the camera, a drop or a snowflake would look huge. */
+  private isClose(position: Vector3): boolean {
+    return Vector3.DistanceSquared(position, this.camera) < 9;
+  }
+
+  private addRain(): void {
+    const [top, speed] = [10, 12];
+    const isClose = this.isClose.bind(this);
+    const fallingPlace = this.fallingPlace.bind(this);
+    this.addSwarm("rain", "#dcebf7", 2600, {
+      alpha: 0.62,
+      fog: false,
+      stretch: [0.55, 22, 0.55],
+      place(i, time, position) {
+        const distance = time * speed * (0.9 + hash(i + 700) * 0.2) + hash(i + 300) * top;
+        fallingPlace(i, 24, position, top - (distance % top));
+        // The wind blows all of it a little to one side.
+        position.x += (top - position.y) * 0.05;
+        return isClose(position) ? 0 : 0.022;
+      },
+    });
+    // Each drop makes a small splash, which spreads out and disappears.
+    this.addSwarm("splashes", "#eef6fc", 420, {
+      alpha: 0.55,
+      round: true,
+      fog: false,
+      stretch: [1, 0.12, 1],
+      place(i, time, position) {
+        const turns = time * 2.6 + hash(i + 50);
+        const age = turns % 1;
+        fallingPlace(i + Math.floor(turns) * 997, 20, position, 0.02);
+        return age < 0.45 ? 0.03 + age * 0.22 : 0;
+      },
+    });
+  }
+
+  private addSnow(): void {
+    const top = 9;
+    const isClose = this.isClose.bind(this);
+    const fallingPlace = this.fallingPlace.bind(this);
+    this.addSwarm("snow", "#ffffff", 1000, {
+      round: true,
+      fog: false,
+      place(i, time, position) {
+        const distance = time * (0.7 + hash(i + 700) * 0.6) + hash(i + 300) * top;
+        fallingPlace(i, 24, position, top - (distance % top));
+        position.x += Math.sin(time * (0.6 + hash(i) * 0.6) + i) * 0.35;
+        position.z += Math.cos(time * 0.5 + i * 2) * 0.25;
+        if (isClose(position)) return 0;
+        return 0.026 + hash(i + 900) * 0.032;
       },
     });
   }
@@ -276,7 +489,7 @@ export class Effects {
       alpha = 1,
       fog = true,
       ...swarm
-    }: Pick<Swarm, "place" | "spin"> & {
+    }: Pick<Swarm, "place" | "spin" | "stretch"> & {
       round?: boolean;
       flat?: boolean;
       alpha?: number;

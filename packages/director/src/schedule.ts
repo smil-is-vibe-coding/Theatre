@@ -1,4 +1,4 @@
-import { HUMANOID_CLIPS } from "@theatre/assets";
+import { boundsOf, HUMANOID_CLIPS, type Bounds, type Hinge, type Vec3 } from "@theatre/assets";
 import type { ArmGoal, PartGoals, PartName, Side, Target } from "@theatre/rig";
 import {
   didYouMean,
@@ -19,20 +19,41 @@ import {
   type Footprint,
   type Position,
 } from "./footprint";
+import {
+  aim,
+  fromYaw,
+  GRAVITY,
+  isRound,
+  MOTION_STEP,
+  simulate,
+  turned,
+  type Launch,
+  type Loose,
+  type Rotation,
+  type Simulation,
+  type Solid,
+} from "./physics";
+import { ROOM } from "./places";
 import { PERSON_BOUNDS, SEAT_TO_FEET, surface, type Placed } from "./layout";
 import { findPath, heading, pathLength, pointAlong, turnBetween } from "./nav";
 import { Scene, type SceneProp } from "./scene";
 import { estimateDuration, speechKey, type SpeechLibrary } from "./speech";
 import {
+  fallAmount,
   positionAt,
+  propAt,
+  restsAt,
   STEP,
+  SWING_TIME,
   yawAt,
   type ActorTrack,
   type ClipSegment,
   type Hands,
   type MoveSegment,
   type PartKey,
+  type PropStay,
   type SpeechLine,
+  type World,
 } from "./timeline";
 
 /* Works out when each action in a shot happens, and what it does. */
@@ -60,6 +81,13 @@ export const SUPPORTED = [
   "place_on",
   "drop",
   "give",
+  "throw",
+  "kick",
+  "push",
+  "open",
+  "close",
+  "interact",
+  "knock_down",
   "drink",
   "eat",
   "type",
@@ -67,6 +95,7 @@ export const SUPPORTED = [
   "wait",
   "sfx",
   "show_text",
+  "effect",
 ] as const;
 
 /** People can look at or face the audience, as well as things in the scene. */
@@ -77,6 +106,25 @@ type Of<K extends Action["do"]> = Extract<Action, { do: K }>;
 
 /** Something that only one action can control at a time. */
 type Channel = "legs" | "turn" | "upper" | "voice" | PartName;
+
+/** Actions that use whatever someone is holding. */
+const USES_HELD: ReadonlySet<string> = new Set([
+  "throw",
+  "give",
+  "drop",
+  "place_on",
+  "drink",
+  "eat",
+  "read",
+]);
+
+/** The most things that physics moves at once. The rest stay where they are. */
+const MOST_LOOSE = 10;
+const FARTHEST_THROW = 12;
+/** How far away an explosion moves things, in meters. */
+const BLAST_RADIUS = 3;
+/** How long someone stays on the ground, in seconds. */
+const LYING_TIME = 0.9;
 
 const SPEED_LIMITS = { min: 0.3, max: 6 };
 /** Above this speed, people run. */
@@ -114,6 +162,7 @@ const gap = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.z - b.z);
 export interface Context {
   scene: Scene;
   library: SpeechLibrary;
+  world: World;
   narrator: VoiceName;
   /** How fast everyone talks, where 1 is normal. */
   pace: number;
@@ -148,7 +197,9 @@ class Plan {
   end: number;
   readonly uses = new Set<Channel>();
   /** What it needs from other people. */
-  readonly partners = new Map<string, { start: number; uses: Set<Channel> }>();
+  readonly partners = new Map<string, { start: number; end?: number; uses: Set<Channel> }>();
+  /** Something worth seeing goes on until then, but doesn't keep them busy. */
+  linger = 0;
   position: Position;
   yaw: number;
   /** They got up from a seat earlier in this plan. The scene only changes once it's committed. */
@@ -239,6 +290,19 @@ class ShotScheduler {
       );
       const next = waiting
         .filter(({ items }) => items[0]!.action.do !== "say" || items[0]!.index === nextLine)
+        // The same goes for things that get passed around. Nothing only ever waits for something
+        // that was written earlier, so this can't get stuck.
+        .filter(({ items }) => {
+          const { action, index } = items[0]!;
+          const item = handles(action);
+          return (
+            item === undefined ||
+            action.t !== undefined ||
+            !waiting.some((other) =>
+              other.items.some((o) => o.index < index && handles(o.action) === item),
+            )
+          );
+        })
         .map((queue) => ({ queue, start: nextStart(queue) }))
         .sort((a, b) => a.start - b.start)[0];
       if (!next) break;
@@ -280,13 +344,17 @@ class ShotScheduler {
     }
     const actor = action.actor === undefined ? undefined : this.scene.actors.get(action.actor);
     if (action.actor !== undefined && !actor) return; // checkId() has already reported this
-    const queue = this.queueFor(actor);
+    // Effects wait for their time, because what they're on might move. They never clash.
+    const queue = this.queueFor(
+      action.do === "effect" ? undefined : actor,
+      action.do === "effect" ? `effect ${index}` : undefined,
+    );
     queue.items.push({ action, index });
   }
 
-  private queueFor(actor: ActorTrack | undefined): Queue {
+  private queueFor(actor: ActorTrack | undefined, name = "the narrator"): Queue {
     // Ids can't contain spaces, so this can't be the name of a character.
-    const key = actor?.id ?? "the narrator";
+    const key = actor?.id ?? name;
     let queue = this.queues.get(key);
     if (!queue) {
       queue = {
@@ -348,7 +416,9 @@ class ShotScheduler {
     const { name, last } = queue;
     // People take turns to speak, so a line waits for any that has already started.
     const turn = action.do === "say" ? this.voiceFree() : 0;
-    const start = Math.max(earliest, turn);
+    // They can't use something until they have it, such as a ball that's still in the air.
+    const has = queue.actor && USES_HELD.has(action.do) ? this.holdingSince(queue.actor) : 0;
+    const start = Math.max(earliest, turn, has);
     if (action.do === "say") queue.spoke = true;
     const path = [...this.path, "actions", index];
     const timePath = action.t === undefined ? path : [...path, "t"];
@@ -393,7 +463,11 @@ class ShotScheduler {
     const time = this.start + start;
     let end: number;
     if (!queue.actor) {
-      if (action.do !== "say") return; // only `say` can leave out the actor
+      if (action.do === "effect") {
+        this.addEffect(action, time, path);
+        return;
+      }
+      if (action.do !== "say") return; // nothing else can leave out the actor
       end = this.addLine(action, undefined, time) - this.start;
       queue.bookings.push({ index, start, end, uses: new Set(["voice"]) });
     } else {
@@ -404,7 +478,12 @@ class ShotScheduler {
         [queue, { index, start, end, uses: plan.uses }],
         ...[...plan.partners].map(([id, partner]): [Queue, Booking] => [
           this.queueFor(this.scene.actors.get(id)),
-          { index, start: partner.start - this.start, end, uses: partner.uses },
+          {
+            index,
+            start: partner.start - this.start,
+            end: partner.end === undefined ? end : partner.end - this.start,
+            uses: partner.uses,
+          },
         ]),
       ];
       for (const [owner, booking] of bookings) {
@@ -426,6 +505,7 @@ class ShotScheduler {
         return;
       }
       for (const [owner, booking] of bookings) owner.bookings.push(booking);
+      this.needed = Math.max(this.needed, plan.linger - this.start);
       plan.commit(this.start + this.duration);
     }
 
@@ -439,6 +519,13 @@ class ShotScheduler {
     // Something open-ended doesn't need more time, beyond a moment to be seen.
     this.needed = Math.max(this.needed, loops ? start + 1.5 : end);
     if (!parallel) queue.last = { index, start, end, loops };
+  }
+
+  /** When someone got what they're holding, with a moment to get a good grip on it. */
+  private holdingSince({ id }: ActorTrack): number {
+    const held = this.scene.holding.get(id);
+    const last = held && this.scene.props.get(held.prop)?.history.at(-1);
+    return last && last.start > this.start ? last.start - this.start + 0.4 : 0;
   }
 
   /** When the last line that's been scheduled in this shot ends. */
@@ -509,6 +596,19 @@ class ShotScheduler {
         return this.planPutDown(plan, action);
       case "give":
         return this.planGive(plan, action);
+      case "throw":
+        return this.planThrow(plan, action);
+      case "kick":
+        return this.planKick(plan, action);
+      case "push":
+        return this.planPush(plan, action);
+      case "open":
+      case "close":
+        return this.planSwing(plan, action.target, action.do === "open");
+      case "interact":
+        return this.planInteract(plan, action);
+      case "knock_down":
+        return this.fall(plan, actor, start, action.duration);
       case "drink":
       case "eat":
         return this.planConsume(plan, action);
@@ -887,8 +987,11 @@ class ShotScheduler {
     const shapes: Footprint[] = [];
     for (const prop of this.scene.props.values()) {
       const stay = this.scene.stay(prop, t);
-      if (prop.obstacle && stay && prop.id !== ignore)
+      // People can walk through an open door.
+      const open = isDoor(prop) && Math.abs(propAt(prop, t).open) > 0.5;
+      if (prop.obstacle && stay && prop.id !== ignore && !open) {
         shapes.push({ ...stay, bounds: prop.bounds });
+      }
     }
     for (const other of this.scene.actors.values()) {
       if (other === plan.actor || other.id === ignore || this.scene.seated.has(other.id)) continue;
@@ -1366,12 +1469,14 @@ class ShotScheduler {
     if (!isCarryable(prop)) {
       return this.error(targetPath, `"${target}" is too big to pick up.`);
     }
-    const stay = this.scene.stay(prop, start);
+    // If it's still rolling, wait for it to stop.
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const stay = this.restingPlace(prop, plan.end);
     if (!stay) return this.error(targetPath, `Someone else is holding "${target}".`);
 
     const hands = hand ?? bestHands(prop, this.sideToward(plan, stay));
     const { max, min } = prop.bounds;
-    const y = stay.y + Math.max(0.05, (max[1] + min[1]) / 2);
+    const y = stay.y + Math.max(0.05, stay.rotation ? 0 : (max[1] + min[1]) / 2);
     if (!this.goTo(plan, stay, y, `"${target}"`, target)) return undefined;
     const grabbed = this.reachDown(plan, hands, [stay.x, y, stay.z], gripWidth(prop.bounds));
     plan.at(start, () => this.scene.contacts.add(`${actor.id} ${target}`));
@@ -1397,6 +1502,7 @@ class ShotScheduler {
     }
     this.liftFromLap(plan);
     const hands: Hands = held.hands === "lap" ? "both" : held.hands;
+    if (action.do === "drop" && action.fall) return this.letGo(plan, prop, hands);
     const height = prop.bounds.max[1] - prop.bounds.min[1];
     let spot = toWorld({ ...plan.position, yaw: plan.yaw }, { x: 0, z: 0.5 });
     let y = 0;
@@ -1442,6 +1548,786 @@ class ShotScheduler {
     }
     plan.end = released + 0.7;
     return plan;
+  }
+
+  // --- Physics ----------------------------------------------------------------------------
+
+  /** Where something is. If it was tipped over, this is its middle instead of its base. */
+  private restingPlace(prop: SceneProp, t: number): PropStay | undefined {
+    const stay = this.scene.stay(prop, t);
+    if (!stay?.rotation) return stay;
+    const { min, max } = prop.bounds;
+    const middle: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+    const [x, y, z] = turned(middle, stay.rotation);
+    return { ...stay, x: stay.x + x, y: stay.y + y, z: stay.z + z };
+  }
+
+  /**
+   * Works out what happens when things start moving, then adds it to the plan. `held` is where
+   * something is when someone lets go of it. `near` is roughly where it will all happen.
+   */
+  private setMoving(
+    plan: Pick<Plan, "at" | "linger">,
+    time: number,
+    launches: readonly Launch[],
+    near: readonly Position[],
+    { held, ignore = [] }: { held?: Loose; ignore?: readonly string[] } = {},
+  ): Simulation {
+    const close = (place: Position, distance: number) =>
+      near.some((point) => gap(point, place) < distance);
+    const loose: { item: Loose; distance: number }[] = [];
+    const solids: Solid[] = wallsOf(this.context.world);
+    const taken = new Set([...this.scene.seated.values()].map(({ prop }) => prop));
+
+    for (const prop of this.scene.props.values()) {
+      const { id, bounds, parts, history } = prop;
+      const stay = this.scene.stay(prop, time);
+      if (!stay || id === held?.id) continue;
+      const launched = launches.some((launch) => launch.id === id);
+      const height = bounds.max[1] - bounds.min[1];
+      // Something that's already moving, or about to be picked up, can't also be moved by this.
+      const busy =
+        restsAt(prop, time) > time + EPSILON || history[history.length - 1]!.start > time + EPSILON;
+      if (prop.loose && !taken.has(id)) {
+        if (busy || (!launched && !close(stay, 3))) continue;
+        loose.push({
+          distance: launched ? 0 : Math.min(...near.map((point) => gap(point, stay))),
+          item: {
+            id,
+            bounds,
+            round: isRound(parts, bounds),
+            position: [stay.x, stay.y, stay.z],
+            rotation: stay.rotation ?? fromYaw(stay.yaw),
+          },
+        });
+        continue;
+      }
+      const matters = prop.obstacle || stay.y > 0.02 || height > 1.9 || hingeOf(prop);
+      if (!matters || height < 0.05 || !close(stay, 7 + bounds.max[0])) continue;
+      const open = Math.abs(propAt(prop, time).open) > 0.5;
+      // Tall things have gaps, such as under a tree or through a doorway.
+      const pieces =
+        height > 1.2
+          ? parts.filter((part) => !part.flame && !(part.hinge && open)).map((p) => boundsOf([p]))
+          : [bounds];
+      for (const piece of pieces) {
+        solids.push({ id, position: [stay.x, stay.y, stay.z], yaw: stay.yaw, bounds: piece });
+      }
+    }
+    for (const actor of this.scene.actors.values()) {
+      if (ignore.includes(actor.id) || fallAmount(actor, time) > 0.3) continue;
+      const { x, z } = positionAt(actor, time);
+      const top = this.scene.seated.has(actor.id) ? 1.4 : 1.72;
+      const bounds: Bounds = { min: [-0.2, 0, -0.16], max: [0.2, top, 0.16] };
+      solids.push({ id: actor.id, position: [x, 0, z], yaw: yawAt(actor, time), bounds });
+    }
+
+    const nearest = loose.sort((a, b) => a.distance - b.distance).slice(0, MOST_LOOSE);
+    const items = nearest.map(({ item }) => item);
+    const result = simulate(held ? [held, ...items] : items, solids, launches);
+
+    plan.at(time, () => {
+      for (const { id, motion } of result.motions) {
+        this.scene.props.get(id)!.history.push({ start: time, motion });
+      }
+      for (const { time: after, id, speed } of result.impacts.slice(0, 16)) {
+        const prop = this.scene.props.get(id)!;
+        const sound = isRound(prop.parts, prop.bounds) ? "bounce" : "thud";
+        const volume = clamp(speed / 9, 0.08, 1) * (sound === "thud" ? 0.6 : 1);
+        this.scene.sfx.push({ time: time + after, sound, volume });
+      }
+    });
+    const longest = Math.max(0, ...result.motions.map(({ motion }) => motion.length / 7 - 1));
+    plan.linger = Math.max(plan.linger, time + Math.min(2.2, longest * MOTION_STEP) + 0.3);
+    return result;
+  }
+
+  /** Something held, at the moment when its middle is at a point and it's let go. */
+  private released(prop: SceneProp, at: Vec3, yaw: number): Loose {
+    return {
+      id: prop.id,
+      bounds: prop.bounds,
+      round: isRound(prop.parts, prop.bounds),
+      position: [at[0], at[1] - prop.gripHeight, at[2]],
+      rotation: fromYaw(yaw + (prop.facesHolder ? Math.PI : 0)),
+    };
+  }
+
+  /** Moves the hands to a point that's relative to the person, along with what they hold. */
+  private handsTo(
+    plan: Plan,
+    prop: SceneProp,
+    hands: Hands,
+    local: Vec3,
+    start: number,
+    duration: number,
+  ): Vec3 {
+    const me = { ...plan.position, yaw: plan.yaw };
+    const width = hands === "both" ? gripWidth(prop.bounds) : 0;
+    const world = (x: number): Vec3 => {
+      const point = toWorld(me, { x, z: local[2] });
+      return [point.x, local[1], point.z];
+    };
+    for (const side of sidesOf(hands)) {
+      const at = world(local[0] + ((side === "Left" ? 1 : -1) * width) / 2);
+      this.setPart(
+        plan,
+        plan.actor,
+        armPart(side),
+        { reach: { type: "world", at } },
+        start,
+        duration,
+      );
+      plan.use(armPart(side));
+    }
+    return world(local[0]);
+  }
+
+  private letGo(plan: Plan, prop: SceneProp, hands: Hands): Plan {
+    const { actor } = plan;
+    const x = hands === "both" ? 0 : hands === "left" ? 0.2 : -0.2;
+    const local: Vec3 = [x, this.isSitting(plan) ? 0.9 : 1.15, 0.5];
+    const at = this.handsTo(plan, prop, hands, local, plan.end, 0.3);
+    const time = plan.end + 0.3;
+    const held = this.released(prop, at, plan.yaw);
+    this.setMoving(plan, time, [{ id: prop.id, velocity: [0, 0, 0] }], [plan.position], {
+      held,
+      ignore: [actor.id],
+    });
+    plan.at(time, () => this.scene.holding.delete(actor.id));
+    for (const side of sidesOf(hands)) {
+      this.setPart(plan, actor, armPart(side), null, time + 0.1, 0.5);
+    }
+    plan.end = time + 0.6;
+    return plan;
+  }
+
+  private planThrow(plan: Plan, { item, at, on_hit }: Of<"throw">): Plan | undefined {
+    const { actor, path } = plan;
+    const atPath = [...path, "at"];
+    const carried = this.scene.holding.get(actor.id);
+    const prop = this.scene.props.get(item);
+    if (!this.context.checkId(item, "prop", [...path, "item"]) || !prop) return undefined;
+    if (carried?.prop !== item) {
+      return this.error(
+        [...path, "item"],
+        `${actor.id} isn't holding "${item}". Use "pick_up" first.`,
+      );
+    }
+    if (!this.checkTarget(plan, at, atPath)) return undefined;
+    if (at === item) return this.error(atPath, `"${item}" can't be thrown at itself.`);
+
+    const partner = this.scene.actors.get(at);
+    const theirs = partner && this.scene.holding.get(partner.id);
+    if (on_hit && !partner) {
+      return this.error([...path, "on_hit"], `Only a character can react, and "${at}" isn't one.`);
+    }
+    if (on_hit === "catch" && theirs) {
+      return this.error(
+        [...path, "on_hit"],
+        `${at} can't catch, because they're holding "${theirs.prop}".`,
+      );
+    }
+    const reaction = on_hit ?? (theirs ? "bounce" : "catch");
+    this.liftFromLap(plan);
+    const hands: Hands = carried.hands === "lap" ? "both" : carried.hands;
+    if (partner) this.waitForArrival(plan, partner);
+
+    const there = this.locate(at, plan.end);
+    if (!there) return undefined;
+    const distance = gap(plan.position, there);
+    if (distance < 0.9) {
+      return this.error(
+        atPath,
+        `"${at}" is too close to throw at. Move back first, or use "give".`,
+      );
+    }
+    if (distance > FARTHEST_THROW) {
+      return this.error(atPath, `"${at}" is more than ${FARTHEST_THROW} m away, which is too far.`);
+    }
+    if (!this.isSitting(plan)) this.turn(plan, heading(plan.position, there) ?? plan.yaw);
+
+    // Leans back with it, then swings it forward and lets go at an exact point.
+    const ready = plan.end;
+    const swing = ready + 0.5;
+    const time = swing + 0.2;
+    const one = hands !== "both";
+    const s = hands === "left" ? 1 : -1;
+    const low = this.isSitting(plan) ? 0.5 : 0;
+    for (const side of sidesOf(hands)) {
+      const x = one ? s * 0.36 : ((side === "Left" ? 1 : -1) * gripWidth(prop.bounds)) / 2;
+      const back: Vec3 = one ? [x, 0.24, -0.08] : [x, 0.3, 0.16];
+      const goal: ArmGoal = { reach: { type: "chest", at: back } };
+      this.setPart(plan, actor, armPart(side), goal, ready, 0.45);
+    }
+    const local: Vec3 = one ? [s * 0.2, 1.5 - low, 0.5] : [0, 1.32 - low, 0.48];
+    const from = this.handsTo(plan, prop, hands, local, swing, time - swing);
+    const twist = one ? -s * 20 : 0;
+    this.setPart(plan, actor, "torso", { lean: -10, turn: twist }, ready, 0.45);
+    this.setPart(plan, actor, "torso", { lean: 14, turn: -twist * 0.6 }, swing, 0.25);
+    this.setPart(plan, actor, "torso", null, time + 0.25, 0.6);
+    for (const side of sidesOf(hands)) {
+      this.setPart(plan, actor, armPart(side), null, time + 0.12, 0.6);
+    }
+    plan.use("torso");
+    plan.at(swing, () =>
+      this.scene.sfx.push({ time: swing, sound: "whoosh", volume: 0.5, actor: actor.id }),
+    );
+    plan.at(time, () => this.scene.holding.delete(actor.id));
+    plan.end = time + 0.75;
+
+    if (partner && reaction === "knock_down" && !this.scene.seated.has(partner.id)) {
+      // They look up just before it hits them, so that they fall away from it.
+      const before = yawAt(partner, ready);
+      const back = heading(there, plan.position) ?? before;
+      this.turnPerson(plan, partner, before, back, ready);
+      this.usePartner(plan, partner, ready, "turn", "legs");
+    }
+    if (partner && reaction === "catch") {
+      return this.catchIt(plan, prop, partner, from, ready, time);
+    }
+
+    const target = this.scene.props.get(at);
+    const stay = target && this.restingPlace(target, time);
+    const middle = target && stay && !stay.rotation ? target.bounds.max[1] / 2 : 0;
+    const seated = partner && this.scene.seated.has(partner.id);
+    const height = partner ? (seated ? 0.95 : 1.2) : stay ? stay.y + middle : 0.1;
+    const seconds = clamp(distance / (target ? 10.5 : partner ? 8 : 5.5), 0.2, 1.2);
+    const velocity = aim(from, [there.x, height, there.z], seconds);
+    const { yaw } = plan;
+    const spin: Vec3 = one ? [5 * Math.cos(yaw), 0, -5 * Math.sin(yaw)] : [0, 0, 0];
+    const result = this.setMoving(
+      plan,
+      time,
+      [{ id: item, velocity, spin }],
+      [plan.position, midpoint(plan.position, there), there],
+      { held: this.released(prop, from, yaw), ignore: [actor.id] },
+    );
+    if (!partner) return plan;
+    const hit = result.impacts.find((impact) => impact.id === item && impact.hit === partner.id);
+    if (hit) {
+      const when = time + hit.time;
+      if (reaction === "knock_down") {
+        return this.fall(plan, partner, when, LYING_TIME, heading(there, plan.position));
+      }
+      this.flinch(plan, partner, when);
+    } else if (reaction === "knock_down") {
+      return this.error(
+        atPath,
+        `"${item}" doesn't reach ${at}. Move whatever is in the way, or move them closer.`,
+      );
+    }
+    return plan;
+  }
+
+  /** The other person catches it. It follows an exact path, so that it lands in their hands. */
+  private catchIt(
+    plan: Plan,
+    prop: SceneProp,
+    partner: ActorTrack,
+    from: Vec3,
+    ready: number,
+    time: number,
+  ): Plan | undefined {
+    const there = positionAt(partner, ready);
+    const before = yawAt(partner, ready);
+    const seated = this.scene.seated.has(partner.id);
+    const yaw = seated ? before : (heading(there, plan.position) ?? before);
+    if (seated && Math.cos((heading(there, plan.position) ?? yaw) - yaw) < 0.2) {
+      return this.error(
+        [...plan.path, "at"],
+        `${partner.id} is sitting facing the other way, so they can't catch it.`,
+      );
+    }
+    if (!seated) this.turnPerson(plan, partner, before, yaw, ready);
+
+    const hands: Hands = isLarge(prop) ? "both" : "right";
+    const me = { ...there, yaw };
+    const point = toWorld(me, { x: hands === "both" ? 0 : -0.1, z: 0.46 });
+    const to: Vec3 = [point.x, seated ? 0.95 : 1.22, point.z];
+    const steps = Math.round(clamp(gap(plan.position, there) / 6.5, 0.45, 1.2) / MOTION_STEP);
+    const seconds = steps * MOTION_STEP;
+    const velocity = aim(from, to, seconds);
+    const extra = prop.facesHolder ? Math.PI : 0;
+    const by = turnBetween(plan.yaw, yaw);
+    // Small things turn over in the air, and end up the right way around.
+    const flips = hands === "both" ? 0 : Math.max(1, Math.round(seconds * 1.6));
+
+    const motion: number[] = [];
+    const shapes = this.obstacles(plan, partner.id);
+    for (let i = 0; i <= steps; i++) {
+      const t = i * MOTION_STEP;
+      const u = i / steps;
+      const middle: Vec3 = [
+        from[0] + velocity[0] * t,
+        from[1] + velocity[1] * t - (GRAVITY * t * t) / 2,
+        from[2] + velocity[2] * t,
+      ];
+      const blocker = shapes.find(
+        (shape) =>
+          middle[1] < shape.bounds.max[1] && covers(shape, { x: middle[0], z: middle[2] }, 0.05),
+      );
+      if (blocker) {
+        return this.error(
+          [...plan.path, "at"],
+          `Something is between ${plan.actor.id} and ${partner.id}, so "${prop.id}" would hit it. ` +
+            `Move it, or move one of them.`,
+        );
+      }
+      const [tx, tw] = [Math.sin(flips * Math.PI * u), Math.cos(flips * Math.PI * u)];
+      const [, qy, , qw] = fromYaw(plan.yaw + extra + by * u);
+      const rotation: Rotation = [qw * tx, qy * tw, -qy * tx, qw * tw];
+      const [ox, oy, oz] = turned([0, prop.gripHeight, 0], rotation);
+      motion.push(middle[0] - ox, middle[1] - oy, middle[2] - oz, ...rotation);
+    }
+
+    const caught = time + seconds;
+    const start = Math.max(ready, caught - 0.5);
+    const width = hands === "both" ? gripWidth(prop.bounds) : 0.16;
+    // Both hands go up. If it's small, only the right one ends up holding it.
+    for (const side of ["Left", "Right"] as const) {
+      const x =
+        hands === "both" || side === "Left" ? ((side === "Left" ? 1 : -1) * width) / 2 : -0.1;
+      const palm = toWorld(me, { x, z: 0.46 });
+      const at: Vec3 = [palm.x, to[1], palm.z];
+      const goal: ArmGoal = { reach: { type: "world", at } };
+      this.setPart(plan, partner, armPart(side), goal, start, caught - start - 0.04);
+      this.usePartner(plan, partner, ready, armPart(side));
+    }
+    if (hands === "right") this.setPart(plan, partner, "left_arm", null, caught + 0.15, 0.5);
+    this.usePartner(plan, partner, ready, "turn", "legs");
+    plan.partners.get(partner.id)!.end = caught + 0.75;
+    plan.at(time, () => prop.history.push({ start: time, motion }));
+    plan.at(caught, () => {
+      prop.history.push({ start: caught, actor: partner.id, hands });
+      this.scene.holding.set(partner.id, { prop: prop.id, hands });
+      this.scene.sfx.push({ time: caught, sound: "thud", volume: 0.2, actor: partner.id });
+    });
+    this.carry(plan, partner, hands, prop, caught + 0.12);
+    plan.linger = Math.max(plan.linger, caught + 1);
+    return plan;
+  }
+
+  private planKick(plan: Plan, { item, at }: Of<"kick">): Plan | undefined {
+    const { actor, path } = plan;
+    const itemPath = [...path, "item"];
+    const atPath = [...path, "at"];
+    if (!this.context.checkId(item, "prop", itemPath)) return undefined;
+    if (!this.checkTarget(plan, at, atPath)) return undefined;
+    const prop = this.scene.props.get(item);
+    if (!prop) return undefined;
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const stay = this.restingPlace(prop, plan.end);
+    if (!stay) return this.error(itemPath, `Someone is holding "${item}", so it can't be kicked.`);
+    if (!prop.loose || prop.bounds.max[1] > 0.7 || this.scene.stay(prop, plan.end)!.y > 0.15) {
+      return this.error(
+        itemPath,
+        `"${item}" can't be kicked. Use something small on the ground, such as a ball.`,
+      );
+    }
+    const there = at === item ? undefined : this.locate(at, plan.end);
+    if (!there || gap(there, stay) < 0.5) {
+      return this.error(atPath, `"${at}" is too close to "${item}" to kick it there.`);
+    }
+
+    // Stands behind it, in line with where it should go.
+    const yaw = heading(stay, there)!;
+    const back = 0.36 + (prop.bounds.max[2] - prop.bounds.min[2]) / 2;
+    const spot = {
+      x: stay.x - Math.sin(yaw) * back + Math.cos(yaw) * 0.1,
+      z: stay.z - Math.cos(yaw) * back - Math.sin(yaw) * 0.1,
+    };
+    this.standUp(plan);
+    if (this.obstacles(plan, item).some((shape) => covers(shape, spot, 0.16))) {
+      return this.error(
+        itemPath,
+        `There's no room behind "${item}" to kick it. Move whatever is there.`,
+      );
+    }
+    this.travel(plan, spot, SPEEDS.brisk, { ignore: item });
+    this.turn(plan, yaw);
+    const swing = plan.end + 0.3;
+    const time = swing + 0.11;
+    this.setPart(plan, actor, "right_leg", { forward: -32, bend: 62 }, plan.end, 0.3);
+    this.setPart(plan, actor, "right_leg", { forward: 52, bend: 4 }, swing, 0.2);
+    this.setPart(plan, actor, "right_leg", null, swing + 0.32, 0.4);
+    this.setPart(plan, actor, "torso", { lean: 8 }, plan.end, 0.3);
+    this.setPart(plan, actor, "torso", { lean: -9 }, swing, 0.2);
+    this.setPart(plan, actor, "torso", null, swing + 0.32, 0.4);
+    plan.use("legs", "right_leg", "torso");
+    plan.at(time, () =>
+      this.scene.sfx.push({ time, sound: "thud", volume: 0.45, actor: actor.id }),
+    );
+
+    const distance = gap(stay, there);
+    // Kicks at objects are hard enough to knock them over. Others are easier to follow.
+    const target = this.scene.props.get(at);
+    const seconds = clamp(distance / (target ? 13 : 7), 0.15, 1);
+    const height = target ? Math.min(0.8, target.bounds.max[1] * 0.8) : 0.3;
+    const [vx, vy, vz] = aim([stay.x, 0.2, stay.z], [there.x, height, there.z], seconds);
+    const result = this.setMoving(
+      plan,
+      time,
+      [
+        {
+          id: item,
+          velocity: [vx, Math.max(1.2, vy), vz],
+          spin: [8 * Math.cos(yaw), 0, -8 * Math.sin(yaw)],
+        },
+      ],
+      [stay, midpoint(stay, there), there],
+      { ignore: [actor.id] },
+    );
+    const partner = this.scene.actors.get(at);
+    const hit = result.impacts.find((impact) => impact.id === item && impact.hit === at);
+    if (partner && hit) this.flinch(plan, partner, time + hit.time);
+    plan.end = swing + 0.75;
+    return plan;
+  }
+
+  private planPush(plan: Plan, { target }: Of<"push">): Plan | undefined {
+    const { actor, path } = plan;
+    const targetPath = [...path, "target"];
+    if (!this.context.checkId(target, "prop", targetPath)) return undefined;
+    const prop = this.scene.props.get(target);
+    if (!prop) return undefined;
+    plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    const stay = this.restingPlace(prop, plan.end);
+    if (!stay) return this.error(targetPath, `Someone is holding "${target}".`);
+    if ([...this.scene.seated.values()].some((seat) => seat.prop === target)) {
+      return this.error(targetPath, `Someone is sitting on "${target}".`);
+    }
+    if (!prop.loose) {
+      return this.error(
+        targetPath,
+        `"${target}" is too heavy to push. Use something like a crate, barrel, chair or ball.`,
+      );
+    }
+    const held = this.scene.holding.get(actor.id);
+    if (held && held.hands !== "lap") {
+      return this.error(path, `${actor.id} needs free hands, but is holding "${held.prop}".`);
+    }
+    const height = stay.rotation ? 0.1 : prop.bounds.max[1] * 0.75;
+    this.standUp(plan);
+    const spot = this.edgeOf(plan, stay, plan.position);
+    if (!spot) return this.error(targetPath, `${actor.id} can't get close enough to "${target}".`);
+    this.travel(plan, spot, SPEEDS.walk, { ignore: target });
+    this.turn(plan, heading(plan.position, stay) ?? plan.yaw);
+
+    const reach = plan.end;
+    const shove = reach + 0.45;
+    const time = shove + 0.1;
+    const { yaw } = plan;
+    const me = { ...plan.position, yaw };
+    const y = clamp(stay.y + height, 0.35, 1.25);
+    const low = clamp((0.95 - y) / 0.85, 0, 1);
+    const near = Math.max(0.3, gap(plan.position, stay) - 0.35);
+    for (const side of ["Left", "Right"] as const) {
+      const x = side === "Left" ? 0.15 : -0.15;
+      for (const [z, start, duration] of [
+        [near, reach, 0.45],
+        [near + 0.25, shove, 0.18],
+      ] as const) {
+        const palm = toWorld(me, { x, z });
+        const goal: ArmGoal = { reach: { type: "world", at: [palm.x, y, palm.z] } };
+        this.setPart(plan, actor, armPart(side), goal, start, duration);
+      }
+      this.setPart(plan, actor, armPart(side), null, time + 0.35, 0.5);
+      plan.use(armPart(side));
+    }
+    this.setPart(plan, actor, "torso", { lean: 14 + 34 * low }, reach, 0.45);
+    this.setPart(plan, actor, "torso", { lean: 26 + 34 * low }, shove, 0.18);
+    this.setPart(plan, actor, "torso", null, time + 0.35, 0.5);
+    this.setPart(plan, actor, "body", { crouch: 0.28 * low }, reach, 0.45);
+    this.setPart(plan, actor, "body", null, time + 0.35, 0.5);
+    plan.use("torso", "body", "legs");
+    plan.at(time, () => this.scene.sfx.push({ time, sound: "thud", volume: 0.3, actor: actor.id }));
+
+    const [dx, dz] = [Math.sin(yaw), Math.cos(yaw)];
+    const ahead = { x: stay.x + dx * 1.5, z: stay.z + dz * 1.5 };
+    this.setMoving(
+      plan,
+      time,
+      // Pushing near the top tips things over, as well as moving them.
+      [{ id: target, velocity: [dx * 3, 0.5, dz * 3], spin: [dz * 2.6, 0, -dx * 2.6] }],
+      [stay, ahead],
+      { ignore: [actor.id] },
+    );
+    plan.end = time + 0.85;
+    return plan;
+  }
+
+  /** Waits for someone who is walking or turning. */
+  private waitForArrival(plan: Plan, other: ActorTrack): void {
+    for (;;) {
+      const moving = [...other.moves, ...other.turns, ...other.falls].find(
+        ({ start, end }) => start <= plan.end + EPSILON && end > plan.end + EPSILON,
+      );
+      if (!moving) return;
+      plan.end = moving.end;
+    }
+  }
+
+  /** A small, surprised jerk backward. */
+  private flinch(plan: Plan, person: ActorTrack, time: number): void {
+    const before = person.faces.findLast(({ start }) => start <= time)?.face ?? "neutral";
+    plan.at(time, () => {
+      insert(person.faces, { start: time, face: "surprised" });
+      insert(person.faces, { start: time + 1.6, face: before });
+    });
+    this.setPart(plan, person, "torso", { lean: -14 }, time, 0.12);
+    this.setPart(plan, person, "torso", null, time + 0.25, 0.6);
+    this.usePartner(plan, person, time, "torso");
+    plan.partners.get(person.id)!.end = time + 0.85;
+    plan.linger = Math.max(plan.linger, time + 1.2);
+  }
+
+  /** Falls onto their back, stays there for a moment, and gets up. */
+  private fall(
+    plan: Plan,
+    person: ActorTrack,
+    start: number,
+    stay = LYING_TIME,
+    /** Which way they'll face by then, if this plan turns them. */
+    facing = yawAt(person, start),
+  ): Plan | undefined {
+    if (person === plan.actor ? this.isSitting(plan) : this.scene.seated.has(person.id)) {
+      return this.error(
+        plan.path,
+        `${person.id} is sitting, so they can't fall over. Use "stand_up" first.`,
+      );
+    }
+    const place = { ...positionAt(person, start), yaw: facing };
+    const space: Position[] = [0.5, 0.9, 1.3].map((back) => toWorld(place, { x: 0, z: -back }));
+    const under = [...this.scene.props.values()].find((prop) => {
+      const at = this.scene.stay(prop, start);
+      if (!at || !prop.obstacle) return false;
+      return space.some((point) => covers({ ...at, bounds: prop.bounds }, point, 0.2));
+    });
+    if (under) {
+      this.warn(
+        plan.path,
+        `${person.id} would fall onto ${under.id}. Leave 1.6 m clear behind them, or turn them.`,
+      );
+    }
+
+    const down = HUMANOID_CLIPS.fall_back!.duration;
+    const up = HUMANOID_CLIPS.get_up!.duration;
+    const end = start + down + stay + up;
+    const before = person.faces.findLast((face) => face.start <= start)?.face ?? "neutral";
+    plan.at(start, () => {
+      // These don't stop at the end of the shot, or they'd jump to their feet at the cut.
+      insert(person.clips, { clip: "fall_back", start, end: start + down });
+      insert(person.clips, { clip: "get_up", start: end - up, end });
+      person.falls.push({ start, end });
+      insert(person.faces, { start, face: "surprised" });
+      insert(person.faces, { start: end - 0.8, face: before });
+    });
+    for (const part of PART_NAMES) this.setPart(plan, person, part, null, start, 0.2);
+
+    const carried = this.scene.holding.get(person.id);
+    const prop = carried && this.scene.props.get(carried.prop);
+    if (prop) {
+      const x = carried.hands === "left" ? 0.17 : carried.hands === "right" ? -0.17 : 0;
+      const hand = toWorld(place, { x, z: 0.42 });
+      const [dx, dz] = [Math.sin(place.yaw), Math.cos(place.yaw)];
+      const time = start + 0.04;
+      this.setMoving(
+        plan,
+        time,
+        [{ id: prop.id, velocity: [dx * 1.2, 2.6, dz * 1.2], spin: [dz * 4, 1, -dx * 4] }],
+        [place],
+        { held: this.released(prop, [hand.x, 1.08, hand.z], place.yaw), ignore: [person.id] },
+      );
+      plan.at(time, () => this.scene.holding.delete(person.id));
+    }
+
+    const all: Channel[] = ["legs", "turn", "upper", ...PART_NAMES];
+    if (person === plan.actor) {
+      plan.use(...all);
+      plan.end = end;
+    } else {
+      this.usePartner(plan, person, start, ...all);
+      plan.partners.get(person.id)!.end = end;
+      plan.linger = Math.max(plan.linger, end);
+    }
+    return plan;
+  }
+
+  // --- Doors and lids -----------------------------------------------------------------------
+
+  private planSwing(plan: Plan, target: string, open: boolean): Plan | undefined {
+    const { actor, path } = plan;
+    const targetPath = [...path, "target"];
+    if (!this.context.checkId(target, "prop", targetPath)) return undefined;
+    const prop = this.scene.props.get(target);
+    if (!prop) return undefined;
+    if (!hingeOf(prop)) {
+      return this.error(
+        targetPath,
+        `"${target}" doesn't open. Use a door, gate, chest or gift_box.`,
+      );
+    }
+    const now = prop.swings[prop.swings.length - 1]?.to ?? 0;
+    if ((now !== 0) === open) {
+      return this.error(targetPath, `"${target}" is already ${open ? "open" : "closed"}.`);
+    }
+    const swing = (time: number, to: number) => {
+      plan.at(time, () => {
+        prop.swings.push({ start: time, to });
+        const [sound, volume] = isDoor(prop)
+          ? (["door_creak", 0.8] as const)
+          : (["whoosh", 0.25] as const);
+        this.scene.sfx.push({ time, sound, volume, actor: actor.id });
+      });
+      plan.linger = Math.max(plan.linger, time + SWING_TIME + 0.5);
+    };
+
+    const carried = this.scene.holding.get(actor.id);
+    if (carried?.prop === target) {
+      // Opens something that they're already holding, such as a present.
+      const time = plan.end + 0.2;
+      swing(time, open ? 1 : 0);
+      this.borrow(plan, "head", { nod: 20 }, plan.end, time + SWING_TIME, 0.4);
+      plan.end = time + SWING_TIME + 0.4;
+      return plan;
+    }
+    const stay = this.restingPlace(prop, plan.end);
+    if (!stay) return this.error(targetPath, `Someone else is holding "${target}".`);
+
+    if (isDoor(prop)) {
+      // Straight to the side of it that they're on, and a little toward the handle.
+      const local = toLocal(stay, plan.position);
+      const front = local.z >= 0 ? 1 : -1;
+      const spot = toWorld(stay, { x: 0.1, z: front * 0.68 });
+      this.standUp(plan);
+      this.travel(plan, spot, SPEEDS.walk);
+      const handle = toWorld(stay, { x: 0.34, z: front * 0.06 });
+      this.turn(plan, heading(plan.position, toWorld(stay, { x: 0.1, z: 0 })) ?? plan.yaw);
+      const side = this.sideToward(plan, handle);
+      const height = stay.y + Math.min(1.05, prop.bounds.max[1] * 0.75);
+      const goal: ArmGoal = { reach: { type: "world", at: [handle.x, height, handle.z] } };
+      this.borrow(plan, armPart(side), goal, plan.end, plan.end + 0.85, 0.4);
+      const time = plan.end + 0.4;
+      // Doors open away from whoever opens them. Closing one brings it back the same way.
+      swing(time, open ? front : 0);
+      plan.end = time + SWING_TIME + 0.1;
+      return plan;
+    }
+
+    const hands: Hands = carried?.hands === "right" ? "left" : "right";
+    if (carried && carried.hands !== "right" && carried.hands !== "left") {
+      return this.error(path, `${actor.id} needs a free hand, but is holding "${carried.prop}".`);
+    }
+    const top = stay.y + prop.bounds.max[1] * 0.85;
+    const ignore = prop.obstacle ? undefined : target;
+    if (!this.goTo(plan, stay, top, `"${target}"`, ignore)) return undefined;
+    plan.at(plan.start, () => this.scene.contacts.add(`${actor.id} ${target}`));
+    const edge = toward(stay, plan.position, 0.2);
+    const time = this.reachDown(plan, hands, [edge.x, top, edge.z], 0.2);
+    swing(time, open ? 1 : 0);
+    plan.end = time + 0.35;
+    this.straighten(plan);
+    for (const side of sidesOf(hands)) {
+      this.setPart(plan, actor, armPart(side), null, plan.end, 0.6);
+    }
+    plan.end += 0.6;
+    return plan;
+  }
+
+  /** Uses something in whatever way makes sense: opens or closes it, or just touches it. */
+  private planInteract(plan: Plan, { target, clip }: Of<"interact">): Plan | undefined {
+    const { actor, path } = plan;
+    const targetPath = [...path, "target"];
+    if (!this.context.checkId(target, "prop", targetPath)) return undefined;
+    const prop = this.scene.props.get(target);
+    if (!prop) return undefined;
+    if (clip !== undefined && !isGesture(clip)) {
+      const hint = didYouMean(clip, gestureNames()) || ` Use one of: ${list(gestureNames())}`;
+      return this.error([...path, "clip"], `There is no clip called "${clip}".${hint}`);
+    }
+    if (hingeOf(prop)) {
+      const open = (prop.swings[prop.swings.length - 1]?.to ?? 0) !== 0;
+      if (!this.planSwing(plan, target, !open)) return undefined;
+    } else {
+      const stay = this.restingPlace(prop, plan.end);
+      if (!stay) return this.error(targetPath, `Someone is holding "${target}".`);
+      const height = stay.y + (stay.rotation ? 0 : Math.min(1.3, prop.bounds.max[1] * 0.8));
+      if (!this.goTo(plan, stay, height, `"${target}"`)) return undefined;
+      plan.at(plan.start, () => this.scene.contacts.add(`${actor.id} ${target}`));
+      const side = this.sideToward(plan, stay);
+      const near = toward(stay, plan.position, 0.15);
+      const goal: ArmGoal = { reach: { type: "world", at: [near.x, height, near.z] } };
+      this.borrow(plan, armPart(side), goal, plan.end, plan.end + 0.9, 0.4);
+      plan.end += 1.4;
+    }
+    if (clip !== undefined) this.addClip(plan, clip);
+    return plan;
+  }
+
+  // --- Effects ------------------------------------------------------------------------------
+
+  private addEffect({ type, target }: Of<"effect">, time: number, path: Path): void {
+    if (type === "rain" || type === "speed_lines") {
+      const fix =
+        type === "rain"
+          ? 'Use "weather": "rain" in "world".'
+          : "Use smoke, sparkle or an explosion.";
+      this.error([...path, "type"], `"${type}" isn't available as an effect. ${fix}`);
+      return;
+    }
+    if (target !== undefined && !this.context.checkId(target, "target", [...path, "target"])) {
+      return;
+    }
+    const place = target === undefined ? { x: 0, z: 0 } : this.locate(target, time);
+    if (!place) return;
+    const prop = target === undefined ? undefined : this.scene.props.get(target);
+    const stay = prop && this.scene.stay(prop, time);
+    const person = target !== undefined && this.scene.actors.has(target);
+    const y = person ? 1 : prop && stay ? stay.y + Math.min(2, prop.bounds.max[1] / 2) : 0.4;
+    this.scene.effects.push({ start: time, type, at: [place.x, y, place.z] });
+    this.needed = Math.max(this.needed, time - this.start + 2);
+    const sound = { smoke: "whoosh", sparkle: "magic", explosion_cartoon: "boom" } as const;
+    this.scene.sfx.push({
+      time,
+      sound: sound[type],
+      volume: type === "explosion_cartoon" ? 1 : 0.6,
+    });
+    if (type !== "explosion_cartoon") return;
+
+    // Throws everything loose outward. Closer things go faster.
+    const launches: Launch[] = [];
+    for (const item of this.scene.props.values()) {
+      const at = this.scene.stay(item, time);
+      if (!at || !item.loose) continue;
+      const distance = gap(at, place);
+      if (distance > BLAST_RADIUS) continue;
+      const power = 1 - distance / (BLAST_RADIUS * 1.25);
+      const out = distance < 0.1 ? 0 : 1 / distance;
+      const [dx, dz] = [(at.x - place.x) * out, (at.z - place.z) * out];
+      launches.push({
+        id: item.id,
+        velocity: [dx * 5 * power, 3 + 4 * power, dz * 5 * power],
+        spin: [dz * 7 * power + 1, 2 * power, -dx * 7 * power],
+      });
+    }
+    if (launches.length === 0) {
+      // It can still be the whole joke, but not if there are things around for it to hit.
+      const loose = [...this.scene.props.values()].filter((item) => {
+        return item.loose && this.scene.stay(item, time);
+      });
+      if (loose.length > 0) {
+        this.warn(
+          path,
+          `The explosion doesn't move anything, because nothing loose is within ` +
+            `${BLAST_RADIUS} m. Move ${loose[0]!.id} closer, such as 1 to 2 m away.`,
+        );
+      }
+      return;
+    }
+    const blast: Pick<Plan, "at" | "linger"> = { linger: 0, at: (_, step) => step(FOREVER) };
+    this.setMoving(blast, time, launches.slice(0, MOST_LOOSE), [place]);
+    this.needed = Math.max(this.needed, blast.linger - this.start);
   }
 
   private planGive(plan: Plan, { item, to }: Of<"give">): Plan | undefined {
@@ -1669,7 +2555,7 @@ class ShotScheduler {
     if (!prop) return spots.get(id);
     const entry = prop.history.findLast((item) => item.start <= t + EPSILON);
     if (entry && "actor" in entry) return positionAt(actors.get(entry.actor)!, t);
-    return entry;
+    return this.scene.stay(prop, t);
   }
 
   private checkTarget({ actor }: Plan, id: string, path: Path): boolean {
@@ -1792,6 +2678,56 @@ export function isCarryable(prop: Pick<SceneProp, "bounds" | "attach">): boolean
   return prop.attach.grip !== undefined || (longest! <= 1.1 && middle! <= 0.62);
 }
 
+/** The hinge of a door or lid. */
+function hingeOf({ parts }: Pick<SceneProp, "parts">): Hinge | undefined {
+  return parts.find(({ hinge }) => hinge)?.hinge;
+}
+
+/** Whether people walk through it when it's open. Lids turn the other way. */
+function isDoor(prop: Pick<SceneProp, "parts">): boolean {
+  return hingeOf(prop)?.axis === "y";
+}
+
+/** What an action picks up, passes on or moves. */
+function handles(action: Action): string | undefined {
+  switch (action.do) {
+    case "throw":
+    case "give":
+    case "kick":
+      return action.item;
+    case "pick_up":
+    case "push":
+      return action.target;
+    default:
+      return undefined;
+  }
+}
+
+const midpoint = (a: Position, b: Position): Position => ({
+  x: (a.x + b.x) / 2,
+  z: (a.z + b.z) / 2,
+});
+
+/** The edges of the set, which things bounce off. Outdoors has none. */
+function wallsOf(world: World): Solid[] {
+  const wall = (x: number, z: number, width: number, depth: number, from = 0): Solid => ({
+    position: [x, from, z],
+    yaw: 0,
+    bounds: { min: [-width / 2, 0, -depth / 2], max: [width / 2, from > 0 ? 1 : 7, depth / 2] },
+  });
+  if (world.environment === "stage") return [wall(0, -3.1, 24, 1)];
+  if (world.environment === "outdoor") return [];
+  const { halfWidth, back, front, height } = ROOM;
+  const [middle, depth] = [(front + back) / 2, front - back];
+  return [
+    wall(0, back - 0.5, halfWidth * 2 + 2, 1),
+    wall(0, front + 0.5, halfWidth * 2 + 2, 1),
+    wall(-halfWidth - 0.5, middle, 1, depth),
+    wall(halfWidth + 0.5, middle, 1, depth),
+    wall(0, middle, halfWidth * 2, depth, height),
+  ];
+}
+
 /** Whether something needs both hands. */
 function isLarge(prop: SceneProp): boolean {
   return !prop.attach.grip && sizes(prop)[1]! > 0.24;
@@ -1843,7 +2779,11 @@ function gripWidth({ min, max }: SceneProp["bounds"]): number {
 /** Clips that `play` can use. Moving and sitting have their own actions. */
 function isGesture(clip: string): boolean {
   const info = HUMANOID_CLIPS[clip];
-  return info !== undefined && info.strideLength === undefined && !/^(sit|stand)_/.test(clip);
+  return (
+    info !== undefined &&
+    info.strideLength === undefined &&
+    !/^((sit|stand)_|fall_back$|lie$|get_up$)/.test(clip)
+  );
 }
 
 export function gestureNames(): string[] {

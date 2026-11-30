@@ -116,7 +116,10 @@ export class Theatre {
       props.set(plan.id, { parts, prop: new Prop(plan, this.scene, style, set) });
     }
 
-    const key = JSON.stringify(timeline.props.map(({ id, parts, life }) => [id, parts, life]));
+    const key = JSON.stringify([
+      timeline.effects,
+      timeline.props.map(({ id, parts, life }) => [id, parts, life]),
+    ]);
     const production = this.production!;
     if (production.effects?.key !== key) {
       production.effects?.effects.dispose();
@@ -177,8 +180,11 @@ export class Theatre {
 
     propStates.forEach((state, i) => {
       const { prop } = props.get(state.id)!;
+      prop.swing(state.open);
       if (!state.held) {
-        prop.place(state.x, state.y, state.z, state.yaw, time);
+        const { x, y, z, yaw, rotation } = state;
+        if (rotation) prop.tumble(x, y, z, rotation, yaw, time);
+        else prop.place(x, y, z, yaw, time);
         return;
       }
       const holder = actors.find(({ id }) => id === state.actor)!;
@@ -206,7 +212,7 @@ export class Theatre {
         -tip,
       );
     });
-    effects?.effects.update(time);
+    effects?.effects.update(time, camera.position);
     this.camera.position.set(...camera.position);
     this.camera.setTarget(new Vector3(...camera.target));
   }

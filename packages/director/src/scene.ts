@@ -2,12 +2,23 @@ import type { Vec3 } from "@theatre/assets";
 import type { VoiceName } from "@theatre/schema";
 import type { Position } from "./footprint";
 import { seatsOf } from "./layout";
-import type { ActorTrack, Hands, PropPlan, PropStay, SfxPlan, SpeechLine, Title } from "./timeline";
+import type {
+  ActorTrack,
+  EffectPlan,
+  Hands,
+  PropPlan,
+  PropStay,
+  SfxPlan,
+  SpeechLine,
+  Title,
+} from "./timeline";
 import { propAt } from "./timeline";
 
 /** What the director needs to know about an object, as well as what is in the timeline. */
 export interface SceneProp extends PropPlan {
   attach: Record<string, Vec3>;
+  /** Moves when something hits it. */
+  loose: boolean;
 }
 
 /** Everything that actions can change. */
@@ -19,6 +30,7 @@ export class Scene {
   sfx: SfxPlan[] = [];
   speech: SpeechLine[] = [];
   titles: Title[] = [];
+  effects: EffectPlan[] = [];
   /** What each person is holding. */
   holding = new Map<string, { prop: string; hands: Hands }>();
   /** Where each person is sitting. */
@@ -29,18 +41,23 @@ export class Scene {
   /** Saves the current state, and returns a function that goes back to it. */
   save(): () => void {
     const actors = [...this.actors.values()].map((actor) => ({ actor, copy: copyTrack(actor) }));
-    const props = [...this.props.values()].map((prop) => ({ prop, history: [...prop.history] }));
-    const { sfx, speech, titles, holding, seated } = this;
+    const props = [...this.props.values()].map((prop) => ({
+      prop,
+      history: [...prop.history],
+      swings: [...prop.swings],
+    }));
+    const { sfx, speech, titles, effects, holding, seated } = this;
     const lists = {
       sfx: [...sfx],
       speech: [...speech],
       titles: [...titles],
+      effects: [...effects],
       holding: new Map(holding),
       seated: new Map(seated),
     };
     return () => {
       for (const { actor, copy } of actors) Object.assign(actor, copy);
-      for (const { prop, history } of props) prop.history = history;
+      for (const { prop, history, swings } of props) Object.assign(prop, { history, swings });
       Object.assign(this, lists);
     };
   }
@@ -53,7 +70,9 @@ export class Scene {
   /** Where an object is, unless someone is holding it. */
   stay(prop: PropPlan, t: number): PropStay | undefined {
     const state = propAt(prop, t);
-    return state.held ? undefined : { start: t, ...state };
+    if (state.held) return undefined;
+    const { x, y, z, yaw, rotation } = state;
+    return { start: t, x, y, z, yaw, rotation };
   }
 }
 
@@ -67,6 +86,7 @@ function copyTrack(track: ActorTrack): Partial<ActorTrack> {
     // Standing up changes when a seat ends, so these need real copies.
     seats: track.seats.map((seat) => ({ ...seat })),
     sips: [...track.sips],
+    falls: [...track.falls],
     faces: [...track.faces],
     lines: [...track.lines],
     parts: Object.fromEntries(Object.entries(track.parts).map(([name, keys]) => [name, [...keys]])),

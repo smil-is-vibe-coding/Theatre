@@ -66,6 +66,45 @@
     ],
     "legs": true
   },
+  "fall_back": {
+    "duration": 1.5,
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.1,
+        "sound": "swish",
+        "volume": 0.9
+      },
+      {
+        "at": 0.52,
+        "sound": "land",
+        "volume": 1
+      }
+    ],
+    "legs": true
+  },
+  "lie": {
+    "duration": 3,
+    "loop": true,
+    "legs": true
+  },
+  "get_up": {
+    "duration": 2.4,
+    "loop": false,
+    "cues": [
+      {
+        "at": 0.15,
+        "sound": "swish",
+        "volume": 0.6
+      },
+      {
+        "at": 0.7,
+        "sound": "footstep",
+        "volume": 0.4
+      }
+    ],
+    "legs": true
+  },
   "talk": {
     "duration": 3.6,
     "loop": true

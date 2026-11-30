@@ -1,5 +1,5 @@
 import type { Pack } from "@theatre/schema";
-import { box, cone, corners, cylinder, sphere, type Part, type Vec3 } from "./parts";
+import { box, cone, corners, cylinder, sphere, type Part, type Vec3, hinged } from "./parts";
 import * as r from "./recipes";
 
 /* Every archetype in PLAN.md section 7, except characters, which use the humanoid rig. */
@@ -253,10 +253,15 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       })),
     ),
     gift_box: [
-      box("#c9485b", [0.36, 0.3, 0.36], [0, 0.15, 0], { paint: true }),
-      box("#f4d36b", [0.07, 0.31, 0.37], [0, 0.155, 0]),
-      box("#f4d36b", [0.37, 0.31, 0.07], [0, 0.155, 0]),
-      sphere("#f4d36b", [0.2, 0.1, 0.12], [0, 0.35, 0]),
+      box("#c9485b", [0.34, 0.24, 0.34], [0, 0.12, 0], { paint: true }),
+      box("#f4d36b", [0.07, 0.24, 0.35], [0, 0.12, 0]),
+      box("#f4d36b", [0.35, 0.24, 0.07], [0, 0.12, 0]),
+      ...hinged({ at: [0, 0.24, -0.18], axis: "x", angle: -110 }, [
+        box("#c9485b", [0.37, 0.065, 0.37], [0, 0.27, 0], { paint: true }),
+        box("#f4d36b", [0.07, 0.07, 0.375], [0, 0.272, 0]),
+        box("#f4d36b", [0.375, 0.07, 0.07], [0, 0.272, 0]),
+        sphere("#f4d36b", [0.2, 0.1, 0.12], [0, 0.35, 0]),
+      ]),
     ],
     key: [
       cylinder("#d4a93c", [0.08, 0.02, 0.08], [0, 0.01, -0.06]),
@@ -278,7 +283,27 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
     ],
     gate: [
       ...[1, -1].map((s) => box(DARK_WOOD, [0.16, 1.3, 0.16], [s * 0.72, 0.65, 0])),
-      ...[0.3, 0.65, 1].map((y) => box(WOOD, [1.3, 0.12, 0.06], [0, y, 0], { paint: true })),
+      ...hinged({ at: [-0.64, 0, 0], axis: "y", angle: 95 }, [
+        ...[0.3, 0.65, 1].map((y) => box(WOOD, [1.28, 0.12, 0.06], [0, y, 0], { paint: true })),
+        ...[-0.5, 0.5].map((x) => box(WOOD, [0.1, 0.9, 0.05], [x, 0.65, 0], { paint: true })),
+      ]),
+    ],
+    chest: [
+      box(WOOD, [0.8, 0.4, 0.5], [0, 0.2, 0], { paint: true }),
+      box("#3a2418", [0.7, 0.02, 0.4], [0, 0.405, 0]),
+      ...[
+        [-0.2, 0.03],
+        [0.05, -0.07],
+        [0.22, 0.06],
+        [-0.02, 0.1],
+      ].map(([x, z]) => sphere("#f2c14e", [0.2, 0.08, 0.18], [x!, 0.43, z!])),
+      ...hinged({ at: [0, 0.4, -0.25], axis: "x", angle: -105 }, [
+        ...[1, -1].map((s) => box(WOOD, [0.04, 0.2, 0.5], [s * 0.38, 0.5, 0], { paint: true })),
+        ...[1, -1].map((s) => box(WOOD, [0.72, 0.2, 0.04], [0, 0.5, s * 0.23], { paint: true })),
+        box(WOOD, [0.8, 0.04, 0.5], [0, 0.62, 0], { paint: true }),
+        ...[1, -1].map((s) => box(METAL, [0.07, 0.245, 0.52], [s * 0.25, 0.525, 0])),
+        box("#d4a93c", [0.12, 0.14, 0.03], [0, 0.45, 0.265]),
+      ]),
     ],
     mailbox: r.post(
       1,
@@ -331,8 +356,10 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
     door: [
       ...[1, -1].map((s) => box(DARK_WOOD, [0.1, 2.15, 0.16], [s * 0.5, 1.075, 0])),
       box(DARK_WOOD, [1.1, 0.1, 0.16], [0, 2.2, 0]),
-      box(WOOD, [0.9, 2.14, 0.06], [0, 1.07, 0], { paint: true }),
-      sphere("#d4a93c", [0.08, 0.08, 0.1], [0.34, 1.05, 0.06]),
+      ...hinged({ at: [-0.45, 0, 0], axis: "y", angle: 100 }, [
+        box(WOOD, [0.9, 2.14, 0.06], [0, 1.07, 0], { paint: true }),
+        sphere("#d4a93c", [0.08, 0.08, 0.1], [0.34, 1.05, 0.06]),
+      ]),
     ],
     window: [
       box(WHITE, [1.3, 1.3, 0.08], [0, 0.65, 0], { paint: true }),
@@ -545,15 +572,24 @@ const blocks: Record<string, Entry> = {
     ...r.block("#6d6f74"),
     box("#f08a2e", [0.5, 0.35, 0.04], [0, 0.35, 0.5], { glow: true }),
   ],
-  block_chest: like("crate", [
-    ...r.block("#a86f32", "#8a5a28"),
-    box("#d4b13c", [0.16, 0.22, 0.06], [0, 0.75, 0.52]),
+  block_chest: like("chest", [
+    box("#a86f32", [1, 0.66, 1], [0, 0.33, 0]),
+    box("#3a2418", [0.86, 0.02, 0.86], [0, 0.665, 0]),
+    ...hinged({ at: [0, 0.66, -0.5], axis: "x", angle: -100 }, [
+      box("#8a5a28", [1, 0.34, 1], [0, 0.84, 0]),
+      box("#d4b13c", [0.16, 0.22, 0.06], [0, 0.72, 0.52]),
+    ]),
   ]),
   block_torch: like("torch", [
     box(DARK_WOOD, [0.14, 0.6, 0.14], [0, 0.3, 0]),
     box("#ffc04a", [0.16, 0.16, 0.16], [0, 0.68, 0], { glow: true }),
   ]),
-  block_door: like("door", [box("#a1703f", [1, 2, 0.2], [0, 1, 0], { paint: true })]),
+  block_door: like(
+    "door",
+    hinged({ at: [-0.5, 0, 0], axis: "y", angle: 90 }, [
+      box("#a1703f", [1, 2, 0.2], [0, 1, 0], { paint: true }),
+    ]),
+  ),
   block_bed: like("bed", [
     box(WOOD, [1, 0.3, 2], [0, 0.15, 0]),
     box("#4f7fc0", [1, 0.25, 1.4], [0, 0.42, 0.3], { paint: true }),

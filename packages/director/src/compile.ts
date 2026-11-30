@@ -89,6 +89,7 @@ function areasFor(world: World): (typeof AREAS)[World["environment"]] {
 
 /** Parts of the script format that can be used so far. */
 export const GROUNDS = ["grass", "dirt", "sand", "snow", "stone", "road_asphalt"] as const;
+export const WEATHER = ["none", "rain", "snow"] as const;
 export const SKIES = ["day_clear", "day_cloudy", "sunrise", "sunset", "night"] as const;
 
 /** A shot with no set duration is at least this long, and ends with a short pause. */
@@ -169,6 +170,7 @@ class Compiler {
     const context: Context = {
       scene: this.scene,
       library: this.library,
+      world,
       narrator,
       pace: audio.pace,
       checkId: (id, kind, path) => this.checkId(id, kind, path),
@@ -206,6 +208,7 @@ class Compiler {
       actors,
       props: [...this.scene.props.values()],
       speech,
+      effects: this.scene.effects,
       world,
       resolution: meta.resolution,
     };
@@ -227,10 +230,11 @@ class Compiler {
       audio,
       subtitles,
       captions: planCaptions(speech, subtitles, meta.resolution),
+      effects: this.scene.effects.sort((a, b) => a.start - b.start),
       titles: this.scene.titles.sort((a, b) => a.start - b.start),
       speech,
       props: [...this.scene.props.values()].map(
-        ({ id, parts, bounds, obstacle, life, facesHolder, gripHeight, history }): PropPlan => ({
+        ({
           id,
           parts,
           bounds,
@@ -239,6 +243,17 @@ class Compiler {
           facesHolder,
           gripHeight,
           history,
+          swings,
+        }): PropPlan => ({
+          id,
+          parts,
+          bounds,
+          obstacle,
+          life,
+          facesHolder,
+          gripHeight,
+          history,
+          swings,
         }),
       ),
       sfx: this.scene.sfx.sort((a, b) => a.time - b.time),
@@ -351,15 +366,12 @@ class Compiler {
     if (terrain !== undefined && terrain !== "flat") {
       this.error(["world", "terrain"], 'Only "flat" terrain is supported for now.');
     }
-    if (weather !== undefined && weather !== "none") {
-      this.error(["world", "weather"], 'Weather isn\'t supported yet. Use "none" for now.');
-    }
     if (time_of_day !== undefined) {
       this.error(["world", "time_of_day"], 'Use "sky" instead. It sets the time of day too.');
     }
 
     if (environment === "stage") {
-      for (const [key, value] of Object.entries({ ground, sky, backdrop, room })) {
+      for (const [key, value] of Object.entries({ ground, sky, backdrop, room, weather })) {
         if (value === undefined) continue;
         const better = key === "room" ? "indoor" : "outdoor";
         this.error(["world", key], `The stage has no ${key}. Set "environment" to "${better}".`);
@@ -367,9 +379,10 @@ class Compiler {
       return { environment: "stage", ground: "wood" };
     }
     if (environment === "indoor") {
-      for (const [key, value] of Object.entries({ ground, backdrop })) {
+      for (const [key, value] of Object.entries({ ground, backdrop, weather })) {
         if (value === undefined) continue;
-        this.error(["world", key], `Rooms choose their own ${key}. Leave this out.`);
+        const problem = key === "weather" ? "have no" : "choose their own";
+        this.error(["world", key], `Rooms ${problem} ${key}. Leave this out.`);
       }
       if (room === undefined) {
         this.error(["world", "room"], `Choose a room: ${ROOM_NAMES.join(", ")}.`);
@@ -397,6 +410,7 @@ class Compiler {
       ground: this.chooseWorld("ground", ground, GROUNDS),
       sky: this.chooseWorld<Sky>("sky", sky, SKIES),
       backdrop: this.chooseWorld("backdrop", backdrop, BACKDROPS),
+      weather: this.chooseWorld("weather", weather, WEATHER),
     };
   }
 
@@ -493,6 +507,7 @@ class Compiler {
           lines: [],
           attention: [],
           sips: [],
+          falls: [],
           idleOffset: index * 0.7,
         });
         if (seat) startSeated(this.scene, this.scene.actors.get(id)!, seat);
@@ -515,6 +530,8 @@ class Compiler {
         gripHeight: attach.grip?.[1] ?? (bounds.min[1] + bounds.max[1]) / 2,
         attach,
         history: [{ start: 0, x, y, z, yaw }],
+        swings: [],
+        loose: model?.loose ?? false,
       });
     }
     for (const member of this.members) this.placeInHands(member);

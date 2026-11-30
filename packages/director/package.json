@@ -12,6 +12,7 @@
   "dependencies": {
     "@theatre/assets": "workspace:*",
     "@theatre/rig": "workspace:*",
-    "@theatre/schema": "workspace:*"
+    "@theatre/schema": "workspace:*",
+    "cannon-es": "0.20.0"
   }
 }

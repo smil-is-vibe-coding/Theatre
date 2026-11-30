@@ -1,6 +1,6 @@
 import { blocks, covers, overlap, type Footprint, type Position } from "./footprint";
 import type { Area } from "./layout";
-import { firstStay, positionAt, sampleTimeline, type Timeline } from "./timeline";
+import { firstStay, positionAt, propAt, sampleTimeline, type Timeline } from "./timeline";
 
 /** Things shorter than this don't hide anyone's face. */
 const BLOCKING_HEIGHT = 1.1;
@@ -39,7 +39,8 @@ export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Opti
   // Things that get picked up move around, so only check the ones that stay put.
   const obstacles = props
     .filter((prop) => prop.obstacle && prop.history.length === 1 && firstStay(prop).y === 0)
-    .map((prop): Footprint & { id: string } => ({
+    .map((prop): Footprint & { id: string; plan: typeof prop } => ({
+      plan: prop,
       ...firstStay(prop),
       id: prop.id,
       bounds: prop.bounds,
@@ -58,6 +59,8 @@ export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Opti
       checkArea(id, a, areas.people, ` at ${secs(t)}`);
       for (const prop of obstacles) {
         if (contacts.has(`${id} ${prop.id}`) || !covers(prop, a, 0.1)) continue;
+        // People can walk through an open door.
+        if (Math.abs(propAt(prop.plan, t).open) > 0.5) continue;
         once(`${id} ${prop.id}`, id, `${id} walks into ${prop.id} at ${secs(t)}.`);
       }
       for (let j = i + 1; j < actors.length; j++) {

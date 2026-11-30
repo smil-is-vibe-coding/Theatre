@@ -10,7 +10,7 @@ export {
   type Life,
   type ResolvedModel,
 } from "./manifest";
-export { boundsOf, type Bounds, type Part, type Vec3 } from "./parts";
+export { boundsOf, type Bounds, type Hinge, type Part, type Vec3 } from "./parts";
 
 /** A moment in a clip that makes a sound. */
 export interface ClipCue {

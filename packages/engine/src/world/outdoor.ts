@@ -79,12 +79,15 @@ const FIRELIT_NIGHT: (typeof SKIES)[Sky] = {
 /** Open ground under a sky. */
 export function buildOutdoors(
   scene: Scene,
-  { ground, sky, backdrop }: Outdoors,
+  { ground, sky, backdrop, weather }: Outdoors,
   style: Style,
   /** Whether a fire lights the scene. At night, everything else is then darker. */
   hasFire: boolean,
 ): SetDesign {
-  const { top, horizon, ...light } = hasFire && sky === "night" ? FIRELIT_NIGHT : SKIES[sky];
+  // It can't rain or snow from a clear daytime sky.
+  const cloudy = weather !== "none" && sky !== "night" && sky !== "sunset";
+  const { top, horizon, ...light } =
+    hasFire && sky === "night" ? FIRELIT_NIGHT : SKIES[cloudy ? "day_cloudy" : sky];
   const haze = Color3.FromHexString(horizon);
   scene.clearColor = Color4.FromColor3(haze);
   // Fades the far edge of the ground into the sky.

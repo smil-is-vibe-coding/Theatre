@@ -1,6 +1,6 @@
 import { CATALOG, HUMANOID_CLIPS, resolveModel } from "@theatre/assets";
 import { COLORS, FACES, MAX_DURATION, PACKS, SFX, TOUCH_POINTS, VOICES } from "@theatre/schema";
-import { AREAS, GROUNDS, SKIES } from "./compile";
+import { AREAS, GROUNDS, SKIES, WEATHER } from "./compile";
 import { BACKDROPS, ROOM_NAMES, ROOMS } from "./places";
 import { gestureNames, SUPPORTED } from "./schedule";
 
@@ -16,7 +16,8 @@ export function describeVocabulary(): string {
 
   const groups = new Map<string, string[]>();
   for (const { id, category, packs, attach } of CATALOG.values()) {
-    const { min, max } = resolveModel(id, undefined)!.bounds;
+    const { bounds, parts, loose } = resolveModel(id, undefined)!;
+    const { min, max } = bounds;
     const [w, h, d] = [0, 1, 2].map((i) => Number((max[i]! - min[i]!).toFixed(1)));
     const where = packs === "all" ? "" : ` only:${packs.join("+")}`;
     const seats = Object.keys(attach).filter((name) => name.startsWith("seat")).length;
@@ -24,6 +25,8 @@ export function describeVocabulary(): string {
     const extra =
       (seats > 0 && category !== "vehicle" ? ` seats:${seats}` : "") +
       (spots.includes("keyboard") ? " keyboard" : "") +
+      (loose ? " loose" : "") +
+      (parts.some(({ hinge }) => hinge) ? " opens" : "") +
       (category === "building" ? ` spots:${spots.join("+")}` : "");
     const entry = `${id} ${w}x${h}x${d}${extra}${where}`;
     groups.set(category, [...(groups.get(category) ?? []), entry]);
@@ -47,6 +50,7 @@ export function describeVocabulary(): string {
     `Packs (visual styles): ${PACKS.join(", ")}`,
     `Grounds: ${GROUNDS.join(", ")}`,
     `Skies: ${SKIES.join(", ")}`,
+    `Weather (outdoors only): ${WEATHER.join(", ")}`,
     `Backdrops (outdoors only): ${BACKDROPS.join(", ")}`,
     "Rooms (indoors only), and what each one already has along its back wall:",
     ...ROOM_NAMES.map((name) => `- ${name}: ${ROOMS[name].has}`),

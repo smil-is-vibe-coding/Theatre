@@ -355,6 +355,9 @@ export const SFX = [
   "keyboard",
   "page_turn",
   "magic",
+  "bounce",
+  "boom",
+  "door_creak",
 ] as const;
 
 const ACTIONS = [
@@ -395,14 +398,25 @@ const ACTIONS = [
   act("handshake", { target: id }),
   act("high_five", { target: id }),
   act("pick_up", { target: id, hand }),
-  act("drop", { target: id.optional() }),
+  act("drop", {
+    target: id.optional(),
+    /** Lets go of it, instead of putting it down. */
+    fall: z.boolean().optional(),
+  }),
   act("place_on", { target: id }),
   act("give", { item: id, to: id }),
   act("drink", { times: z.int().min(1).max(5).optional() }),
   act("eat", { times: z.int().min(1).max(5).optional() }),
   act("type", { target: id, duration: moveTime }),
   act("read", { duration: moveTime }),
-  act("throw", { item: id, at: id }),
+  act("throw", {
+    item: id,
+    at: id,
+    /** What happens if it's thrown at a person. They catch it if their hands are free. */
+    on_hit: z.enum(["catch", "bounce", "knock_down"]).optional(),
+  }),
+  act("kick", { item: id, at: id }),
+  act("push", { target: id }),
   act("sit_on", { target: id, seat: z.int().min(1).optional() }),
   act("stand_up", {}),
   act("lie_on", { target: id }),
@@ -413,7 +427,8 @@ const ACTIONS = [
   act("drive_to", { target: id, speed: speed.optional(), route: z.string().optional() }),
   act("interact", { target: id, clip: z.string().optional() }),
   act("fight", { target: id, style: z.string().optional() }),
-  act("knock_down", {}),
+  /** `duration` is how long they stay on the ground. */
+  act("knock_down", { duration: moveTime }),
   act("wait", { duration: seconds }),
   event("place_block", { pos: gridPosition, block: z.string() }),
   event("break_block", { pos: gridPosition }),

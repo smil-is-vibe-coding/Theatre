@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "The Treasure Test",
+    "description": "Two treasure hunters find a chest, a ball and one very unstable barrel.",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "sky": "day_clear",
+    "backdrop": "mountains"
+  },
+  "subtitles": {
+    "style": "reel",
+    "highlight": "yellow"
+  },
+  "entities": [
+    {
+      "id": "pip",
+      "archetype": "character",
+      "voice": "female_bright",
+      "look": {
+        "skin_tone": 3,
+        "hair_color": "auburn",
+        "top_color": "yellow",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "at",
+        "x": -1.5,
+        "z": 0.4
+      },
+      "facing": "max"
+    },
+    {
+      "id": "max",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "look": {
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "teal",
+        "bottom_color": "brown"
+      },
+      "place": {
+        "type": "at",
+        "x": 1.0,
+        "z": 0.4
+      },
+      "facing": "pip"
+    },
+    {
+      "id": "ball",
+      "archetype": "ball",
+      "variant": "red",
+      "place": {
+        "type": "held_by",
+        "target": "pip"
+      }
+    },
+    {
+      "id": "chest",
+      "archetype": "chest",
+      "place": {
+        "type": "at",
+        "x": -0.2,
+        "z": -1.3
+      }
+    },
+    {
+      "id": "barrel",
+      "archetype": "barrel",
+      "variant": "red",
+      "place": {
+        "type": "at",
+        "x": 1.5,
+        "z": -3.4
+      }
+    },
+    {
+      "id": "crate",
+      "archetype": "crate",
+      "place": {
+        "type": "at",
+        "x": 0.5,
+        "z": -3.5
+      }
+    },
+    {
+      "id": "box_a",
+      "archetype": "box_small",
+      "place": {
+        "type": "on_top_of",
+        "target": "crate"
+      }
+    },
+    {
+      "id": "box_b",
+      "archetype": "box_small",
+      "place": {
+        "type": "at",
+        "x": 2.4,
+        "z": -3.2
+      }
+    },
+    {
+      "id": "pines",
+      "archetype": "tree_pine",
+      "place": {
+        "type": "scatter",
+        "area": "all",
+        "count": 9
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flower_patch",
+      "place": {
+        "type": "scatter",
+        "area": "all",
+        "count": 6
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "catch",
+      "actions": [
+        {
+          "t": 0.2,
+          "actor": "pip",
+          "do": "throw",
+          "item": "ball",
+          "at": "max"
+        },
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "Think fast!",
+          "style": "quick and playful"
+        },
+        {
+          "t": 0.4,
+          "actor": "max",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "max",
+          "do": "say",
+          "text": "Ha! Nobody ever gets me.",
+          "style": "proud"
+        },
+        {
+          "actor": "max",
+          "do": "emote",
+          "face": "smirk"
+        },
+        {
+          "actor": "max",
+          "do": "throw",
+          "item": "ball",
+          "at": "pip"
+        }
+      ]
+    },
+    {
+      "id": "oops",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "pip",
+          "do": "emote",
+          "face": "smirk"
+        },
+        {
+          "actor": "pip",
+          "do": "throw",
+          "item": "ball",
+          "at": "max",
+          "on_hit": "knock_down"
+        },
+        {
+          "actor": "pip",
+          "do": "play",
+          "clip": "laugh"
+        },
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "You were saying?",
+          "style": "playful"
+        }
+      ]
+    },
+    {
+      "id": "chest",
+      "actions": [
+        {
+          "t": 0,
+          "actor": "pip",
+          "do": "open",
+          "target": "chest"
+        },
+        {
+          "t": 3.4,
+          "do": "effect",
+          "type": "sparkle",
+          "target": "chest"
+        },
+        {
+          "actor": "pip",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "Max! It's full of gold!",
+          "style": "excited"
+        },
+        {
+          "t": 3.6,
+          "actor": "max",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "max",
+          "do": "say",
+          "text": "Wait. Why is that barrel ticking?",
+          "style": "slow and nervous"
+        }
+      ]
+    },
+    {
+      "id": "boom",
+      "camera": {
+        "type": "wide",
+        "move": "shake"
+      },
+      "actions": [
+        {
+          "t": 0.5,
+          "do": "effect",
+          "type": "explosion_cartoon",
+          "target": "barrel"
+        },
+        {
+          "t": 0.5,
+          "actor": "pip",
+          "do": "emote",
+          "face": "scared"
+        },
+        {
+          "t": 0.5,
+          "actor": "max",
+          "do": "emote",
+          "face": "scared"
+        },
+        {
+          "t": 0.6,
+          "actor": "max",
+          "do": "knock_down"
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "fade_out": true,
+      "camera": {
+        "type": "medium",
+        "subject": "pip"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "actor": "pip",
+          "do": "face",
+          "target": "audience"
+        },
+        {
+          "actor": "pip",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "Best treasure hunt ever.",
+          "style": "cheerful"
+        },
+        {
+          "actor": "pip",
+          "do": "play",
+          "clip": "laugh"
+        }
+      ]
+    }
+  ]
+}

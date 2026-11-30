@@ -7,9 +7,11 @@ export {
   GROUNDS,
   missingSpeech,
   SKIES,
+  WEATHER,
   type Compiled,
 } from "./compile";
 export { BACKDROPS, PLACES, ROOM, ROOM_NAMES, ROOMS, type PlaceChoice } from "./places";
+export { MOTION_STEP, type Rotation } from "./physics";
 export { gestureNames, SUPPORTED as SUPPORTED_ACTIONS } from "./schedule";
 export {
   LEVELS_PER_SECOND,
@@ -21,6 +23,8 @@ export {
 } from "./speech";
 export {
   blackoutAt,
+  fallAmount,
+  restsAt,
   captionAt,
   loopsAt,
   positionAt,
@@ -31,6 +35,8 @@ export {
   tipAt,
   weightAt,
   type Backdrop,
+  type EffectPlan,
+  type Weather,
   type Room,
   type ActorLook,
   type ActorState,

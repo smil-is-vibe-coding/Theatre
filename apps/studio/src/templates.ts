@@ -7,6 +7,7 @@ import curtainCall from "../../../examples/scripts/curtain-call.json?raw";
 import danceParty from "../../../examples/scripts/dance-party.json?raw";
 import freeCoffee from "../../../examples/scripts/free-coffee.json?raw";
 import messageInABottle from "../../../examples/scripts/message-in-a-bottle.json?raw";
+import treasureTest from "../../../examples/scripts/treasure-test.json?raw";
 import hello from "../../../examples/scripts/hello.json?raw";
 import jumpContest from "../../../examples/scripts/jump-contest.json?raw";
 import niceToMeetYou from "../../../examples/scripts/nice-to-meet-you.json?raw";
@@ -33,6 +34,7 @@ export function template(id: string, text: string, custom?: boolean): Template {
 
 /** The example scripts, in the order the studio shows them. */
 export const TEMPLATES: readonly Template[] = [
+  template("treasure-test", treasureTest),
   template("free-coffee", freeCoffee),
   template("message-in-a-bottle", messageInABottle),
   template("cherry-blossoms", cherryBlossoms),

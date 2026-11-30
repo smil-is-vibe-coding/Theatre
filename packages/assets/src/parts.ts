@@ -23,7 +23,21 @@ export interface Part {
   flame?: boolean;
   /** 0 is invisible and 1, the default, is solid. */
   alpha?: number;
+  /** Part of a door or lid. All of an object's hinged parts that share a hinge move together. */
+  hinge?: Hinge;
 }
+
+export interface Hinge {
+  /** A point on the line that it turns around. */
+  at: Vec3;
+  axis: "x" | "y" | "z";
+  /** How far it opens, in degrees. */
+  angle: number;
+}
+
+/** Makes parts into a door or lid. */
+export const hinged = (hinge: Hinge, parts: readonly Part[]): Part[] =>
+  parts.map((part) => ({ ...part, hinge }));
 
 type Options = Pick<Part, "turn" | "paint" | "glow" | "flame" | "alpha">;
 

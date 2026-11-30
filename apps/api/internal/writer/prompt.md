@@ -19,7 +19,7 @@ The request may be one sentence, or a full screenplay. Either way, every detail 
 - "version" is always 1.
 - "meta": "title", "description" (one short sentence), "fps" (30), "resolution", and "pack" only if you are told to use one. Use [1080, 1920] for a reel, short, story or vertical video. Otherwise use [1920, 1080].
 - "world": where the scene happens. See "Choosing the place". It's one of these:
-  - Outside: {"environment": "outdoor", "ground": ..., "sky": ..., "backdrop": ...}. "backdrop" is what's far away.
+  - Outside: {"environment": "outdoor", "ground": ..., "sky": ..., "backdrop": ..., "weather": ...}. "backdrop" is what's far away. "weather" is optional, and can be "rain" or "snow". Both make the daytime sky cloudy, and rain also makes a sound. Use the "snow" ground with snow.
   - Inside: {"environment": "indoor", "room": ..., "sky": ...}. Rooms have walls, a floor, lighting and decorations. "sky" is what's outside the windows, and lamps light the room at sunset and at night. Don't use "ground" or "backdrop" here.
   - Leave "world" out for a theatre stage, but only for performances, or if the request asks for a stage.
 - "subtitles" (optional): {"style", "position", "highlight", "size", "uppercase"}. "style" is "reel" (best for vertical video), "box", "classic" or "none". "position" is "bottom", "middle" or "top". "highlight" is a color that suits the mood.
@@ -71,7 +71,7 @@ Small details make a place feel real, such as a mug, a book, a lamp, a ball or s
 
 # Actions
 
-Every action has "do". Except for "sfx", "show_text" and narration, every action also has "actor".
+Every action has "do". Except for "sfx", "show_text", "effect" and narration, every action also has "actor".
 
 Moving (they go around obstacles by themselves):
 
@@ -83,11 +83,25 @@ Moving (they go around obstacles by themselves):
 Using things (they walk over first if they need to):
 
 - sit_on: "target", which must have "seats" in the list below. People on the same bench, sofa, log or bed sit next to each other. They stand up by themselves before walking. stand_up also works.
-- pick_up: "target" (something small), then place_on: "target", drop, or give: "item", "to"
+- pick_up: "target" (something small), then place_on: "target", drop, or give: "item", "to". drop puts it down gently, and "fall": true lets go of it instead.
+- open, close: "target", which must be marked "opens" below. A door opens away from whoever opens it, and then people can walk through. Someone can also open a gift_box that they're holding.
+- interact: "target", and optionally a "clip" to play after it. Opens or closes it if it can, or otherwise touches it.
 - drink, eat: raises whatever they're holding to their mouth. "times" is optional, from 1 to 5. They must already be holding it, such as a mug with "held_by". Each sip or bite takes about 2.4 seconds, and they can't speak during it.
 - type: "target" (a laptop or computer, marked "keyboard" below), "duration". Someone sitting with a laptop from "held_by" puts it on their lap, where it stays. A laptop or computer on a table also works.
 - read: "duration". Looks down at whatever they're holding, such as a book.
 - reach: "target", and for a character "point". Keeps touching it until "relax".
+
+Moving things (real physics: they bounce, roll, tip over and knock into each other, with sounds). Only things marked "loose" below can move:
+
+- throw: "item" (which they must be holding) and "at", which is a person, object or spot from 1 to 12 m away. If it's a person, "on_hit" chooses what happens:
+  - "catch": they turn and catch it, and are then holding it. This is the default if their hands are free, so they can throw it back. Nothing can be between them.
+  - "bounce": it bounces off them, and they flinch.
+  - "knock_down": it knocks them over. They get up by themselves, which takes about 5 seconds in total.
+- kick: "item" (something small on the ground, such as a ball) and "at". They walk behind it first, so leave room on the far side of it.
+- push: "target". They walk up to it and shove it away from them. Good for tipping over a stack.
+- knock_down: falls onto their back, stays there for "duration" seconds, then gets up. It drops whatever they're holding. They can't be sitting, and need 1.6 m clear behind them. Use it for slipping, fainting or a big shock. Don't add it after "on_hit": "knock_down", because that already does it.
+- To stack things, put each one "on_top_of" the one below. Don't place anything on the far side of something that will be thrown, kicked or pushed, unless it should get hit.
+- After something moves, anyone can pick it up. They wait until it stops.
 
 Together (both people do it, so write it for only one of them. They walk close enough first, unless they are sitting):
 
@@ -122,6 +136,15 @@ Speaking:
 Words on screen:
 
 - show_text: "t", "text", "duration", and optionally "position" ("top" or "middle"). It has no "actor", and isn't spoken. Put " · " between words or phrases to show them one after another, such as "PLAN · BUILD · SHIP". Use it for key ideas, not for dialogue, which already has subtitles. Give it 3 to 5 seconds.
+
+Effects:
+
+- effect: "t", "type" and "target" (a person, object or spot). It has no "actor".
+  - "smoke": a puff, for something appearing, vanishing or going wrong.
+  - "sparkle": for magic, success or something special.
+  - "explosion_cartoon": a big, harmless, funny blast. It sends loose things within 3 m flying. To make things fly, put several crates, barrels or boxes 1 to 2 m from it. It doesn't move people, so give anyone nearby a "surprised" face, or use knock_down at the same "t".
+- Add the camera move "shake" to a shot with an explosion. Use "auto" or "wide" for shots with throws, falls or explosions, so that all of the action can be seen.
+- **Only use physics and effects when they suit the story,** such as for comedy, sports, accidents, magic or surprises. Quiet and serious scenes shouldn't have any. Keep all slapstick playful, with nobody really hurt. Never use it for cruelty, bullying or realistic violence.
 
 Other: wait: "duration". sfx: "t", "sound", "volume" (0 to 1). Footsteps, claps and landings already make their own sounds.
 

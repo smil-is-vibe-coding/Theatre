@@ -284,3 +284,30 @@ layered, faces don't change, there is no speech, and shots need a duration.
   they skipped the turn.
 - **When someone is inside a building or room object, each of its parts is checked separately.**
   Otherwise, every direction looks equally blocked.
+
+## Phase 6, physics and interaction
+
+- **`cannon-es` replaces Havok, which the plan asked for.** Havok has to run from the start, so skipping
+  around a video would show the wrong positions. It's also WebAssembly, which the AI server's
+  JavaScript engine can't run, so the checker couldn't tell where things land. `cannon-es` is
+  MIT-licensed plain JavaScript. In our test, Node and the server's engine agreed to 6 decimal
+  places. It was last updated in 2022, so the version is pinned.
+- **Physics runs once, while compiling, and the result is saved in the timeline.** It's slow in the
+  server's engine (5.5 seconds for our first test), so results are reused, untouched things stay
+  asleep, and only the 10 nearest loose things can move. An explosion with 8 loose things now takes
+  about 1 second, and a repeat takes 0.13. Throws take less than 0.1.
+- **Loose things are much lighter than in real life.** With realistic weights, a football moved a
+  crate by 4 cm, which isn't fun.
+- **People are solid, but physics doesn't move them.** Those that are walking count as standing where
+  they were when it started. Something that's already moving can't be hit by something else.
+- **Falling over is animated, instead of using a ragdoll.** It's predictable, looks better on cartoon
+  characters, and leads smoothly into getting up. People always fall backward.
+- **Actions that use the same object happen in the order they're written,** unless they have a `t`.
+  Otherwise, someone could throw a ball again before it had been thrown back.
+- **Group shots include flying things and effects,** up to 4.5 m from someone. Tall videos don't follow
+  things to the side, because that makes people tiny. `auto` uses a group shot for big moments.
+- **None of the AI's examples use physics.** After the campfires, we were worried that it would copy
+  it. In our small test with `gemini-3.5-flash-lite`, all 4 action stories used physics, and none of
+  the 3 quiet ones did. The checker warns if an explosion can't reach any of the loose things.
+- **Not done yet:** speed lines, fog, falling leaves, and `lie_on`, `fight`, `spawn` and `despawn`.
+  Vehicles and blocks are part of Phase 7.

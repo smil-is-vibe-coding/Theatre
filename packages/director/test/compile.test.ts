@@ -235,7 +235,7 @@ describe("checks", () => {
     ];
     const script = {
       ...scene([{ actor: "a", do: "lie_on", target: "tree" }], { entities }),
-      world: { environment: "village", weather: "rain", time_of_day: "noon" },
+      world: { environment: "village", weather: "fog", time_of_day: "noon" },
     };
     const found = messages(script);
     for (const place of ["environment", "weather", "time_of_day", "body", "do"]) {
@@ -286,7 +286,13 @@ describe("objects and worlds", () => {
 
   it("defaults to the stage, and gives the outdoors a ground and sky", () => {
     expect(compile(scene([])).world).toEqual({ environment: "stage", ground: "wood" });
-    const world = { environment: "outdoor", ground: "snow", sky: "night", backdrop: "none" };
+    const world = {
+      environment: "outdoor",
+      ground: "snow",
+      sky: "night",
+      backdrop: "none",
+      weather: "none",
+    };
     expect(compile(scene([], { world })).world).toEqual(world);
     expect(messages(scene([], { world: { sky: "night" } }))[0]).toMatch(/stage has no sky/);
     expect(messages(scene([], { world: { ...world, sky: "storm" } }))[0]).toMatch(/Use day_clear/);

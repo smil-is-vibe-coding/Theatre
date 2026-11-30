@@ -7,7 +7,7 @@
 Turns scripts into 3D story videos. See [PLAN.md](PLAN.md) for the full plan and
 [DECISIONS.md](DECISIONS.md) for choices made along the way.
 
-**Status:** Phases 0 to 5 are done, except for dissolves, which fade in from black for now. AI
+**Status:** Phases 0 to 6 are done, except for dissolves, which fade in from black for now. AI
 scene writing, sound, speech and subtitles also work. Describe a scene and choose its length, or
 write it as JSON, then download it as an MP4. Characters can sit, hug, hold hands, drink, type,
 read, carry things, show emotions and talk.
@@ -64,7 +64,7 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
   the visual style: `voxel`, `brick`, `urban`, `realism` or `anime`. Leave it out for the default.
 - **`world`** is the theatre stage unless you set its `environment`:
   - `"outdoor"`, with a `ground`, a `sky` and a `backdrop` in the distance: `none`, `hills`,
-    `mountains`, `forest`, `city` or `sea`.
+    `mountains`, `forest`, `city` or `sea`. `weather` can be `rain` or `snow`.
   - `"indoor"`, with a `room`: `cafe`, `classroom`, `office`, `living_room`, `bedroom`, `kitchen` or
     `library`. `sky` sets the view from the windows, and whether lamps light the room.
 - **`subtitles`** has a `style` (`reel`, `box`, `classic` or `none`), and a `position`, `size`,
@@ -99,6 +99,10 @@ audience and 90 faces the audience's right.
 | Move, going around obstacles         | `walk_to`, `run_to`, `follow`, `face`                                |
 | Use things                           | `sit_on`, `stand_up`, `pick_up`, `place_on`, `drop`, `give`, `reach` |
 | Use what they're holding             | `drink`, `eat`, `read`, and `type` on a laptop or computer           |
+| Move things with physics             | `throw`, `kick`, `push`, and `drop` with `"fall": true`              |
+| Open and use things                  | `open`, `close`, `interact`                                          |
+| Fall over, then get up               | `knock_down`                                                         |
+| Add smoke, sparkles or an explosion  | `effect`                                                             |
 | Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                        |
 | Show feelings                        | `emote` (the face), `look_at`, `play` (a gesture)                    |
 | Control any part of the body         | `pose`, then `relax`                                                 |
@@ -108,6 +112,11 @@ audience and 90 faces the audience's right.
 
 For something that two characters do together, write the action for only one of them. They walk
 up to each other first if they need to.
+
+`throw` at a person has three endings, which `on_hit` chooses: `catch` (the default if their hands are
+free), `bounce` and `knock_down`. Only loose things move, such as balls, crates, barrels, chairs and
+anything small. Doors, gates, chests and gift boxes can open. An `explosion_cartoon` throws loose
+things within 3 m, but doesn't move people.
 
 `pose` moves parts of the body to exact angles, on top of whatever else the character is doing.
 It only changes the angles you give, so you can build up a movement in small steps:
@@ -153,6 +162,13 @@ covers English, most European languages and Hindi.
 
 **Don't publish the built studio or its Docker image with HD voices yet.** They include a copy of
 eSpeak NG (GPL v3), and we don't have its matching source. See [assets/LICENSES.md](assets/LICENSES.md).
+
+## Physics
+
+`packages/director/src/physics.ts` uses `cannon-es`, a physics engine in plain JavaScript. It runs while
+the script is compiled, and the timeline keeps the position and rotation of everything that moves,
+60 times a second. Frames can then be drawn in any order, and cameras and sounds know what will
+happen. Catches don't use the engine. They follow an exact path, so they always work.
 
 ## Sound
 

@@ -380,6 +380,51 @@ const SOUNDS: Record<SoundName, (rand: Random, ground: Ground) => Float32Array> 
     return out;
   },
 
+  bounce(rand) {
+    const out = buffer(0.35);
+    const pitch = 150 + rand() * 30;
+    thump(out, 0, 1, pitch * 1.7, pitch, 0.045);
+    noise(out, rand, {
+      length: 0.04,
+      level: 0.3,
+      frequency: 900 + rand() * 300,
+      q: 0.9,
+      envelope: decay(0.008),
+    });
+    return out;
+  },
+
+  boom(rand) {
+    const out = buffer(1.9);
+    thump(out, 0, 1, 130, 34, 0.32);
+    noise(out, rand, {
+      length: 1.8,
+      level: 0.8,
+      type: "low",
+      q: 0.6,
+      frequency: (t) => 180 + 2600 * Math.exp(-t * 7),
+      envelope: (t) => Math.min(1, t / 0.004) * Math.exp(-t * 3.4) * (1 - t / 1.8),
+    });
+    return out;
+  },
+
+  door_creak(rand) {
+    const out = buffer(0.95);
+    // Lots of tiny clicks, which speed up and slow down as the hinge turns.
+    for (let t = 0.04; t < 0.8; t += 0.006 + 0.011 * Math.abs(Math.sin(t * 5)) + rand() * 0.002) {
+      noise(out, rand, {
+        start: t,
+        length: 0.012,
+        level: 0.6 * Math.sin((Math.PI * t) / 0.84),
+        frequency: 700 + 500 * Math.sin(t * 4),
+        q: 6,
+        envelope: decay(0.004),
+      });
+    }
+    thump(out, 0.8, 0.5, 170, 110, 0.02);
+    return out;
+  },
+
   sip(rand) {
     const out = buffer(0.7);
     noise(out, rand, {
@@ -463,6 +508,31 @@ export function synthesize(sound: SoundName, seed: number, ground: Ground): Floa
 }
 
 // --- Ambience ---------------------------------------------------------------------------------
+
+/** Steady rain, made of a soft hiss and lots of separate drops. */
+export function synthesizeRain(seconds: number, seed: number): Float32Array {
+  const rand = random(seed);
+  const long = buffer(seconds + LOOP_OVERLAP);
+  noise(long, rand, {
+    length: seconds + LOOP_OVERLAP,
+    level: 0.75,
+    type: "high",
+    q: 0.5,
+    frequency: (t) => 1500 + 250 * Math.sin(t * 0.8),
+    envelope: (t) => 0.85 + 0.15 * Math.sin(t * 1.3),
+  });
+  for (let t = 0; t < seconds + LOOP_OVERLAP - 0.05; t += 0.008 + rand() * 0.03) {
+    noise(long, rand, {
+      start: t,
+      length: 0.02,
+      level: 0.15 + rand() * 0.4,
+      frequency: 1800 + rand() * 3200,
+      q: 2.5,
+      envelope: decay(0.004),
+    });
+  }
+  return loopSeamlessly(long, seconds);
+}
 
 /** A crackling fire: a low, uneven rumble with random pops. It repeats without a gap. */
 export function synthesizeFire(seconds: number, seed: number): Float32Array {

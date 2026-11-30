@@ -8,6 +8,7 @@ import {
   shotAt,
   SKIES,
   SUPPORTED_ACTIONS,
+  WEATHER,
 } from "@theatre/director";
 import {
   CAMERA_TYPES,
@@ -67,11 +68,14 @@ const CHEAT_SHEET: [name: string, values: string[]][] = [
   [
     "world",
     [
-      '{ "environment": "outdoor", "ground": …, "sky": …, "backdrop": … }',
+      '{ "environment": "outdoor", "ground": …, "sky": …, "backdrop": …, "weather": … }',
       '{ "environment": "indoor", "room": …, "sky": … }',
     ],
   ],
   ["backdrop", [...BACKDROPS]],
+  ["weather", [...WEATHER]],
+  ["throw: on_hit", ["catch", "bounce", "knock_down"]],
+  ["effect: type", ["smoke", "sparkle", "explosion_cartoon"]],
   ["room", [...ROOM_NAMES]],
   ["ground", [...GROUNDS]],
   ["sky", [...SKIES]],

@@ -1,4 +1,5 @@
 import { HUMANOID_CLIPS, type Bounds, type Life, type Part, type Vec3 } from "@theatre/assets";
+import { MOTION_STEP, yawOf, type Rotation } from "./physics";
 import type { Pack, SFX, Subtitles, VoiceName } from "@theatre/schema";
 import {
   PART_NAMES,
@@ -111,6 +112,8 @@ export interface ActorTrack {
   attention: { start: number; of: string | null }[];
   /** When they're drinking, which tips the cup. */
   sips: Segment[];
+  /** When they're on the ground, from the start of the fall until they're back on their feet. */
+  falls: Segment[];
   /** Offsets the idle loop, so that a group doesn't breathe in unison. */
   idleOffset: number;
 }
@@ -123,7 +126,31 @@ export interface PropStay extends Position {
   start: number;
   y: number;
   yaw: number;
+  /** How it's tipped and turned, for something that has been moved by physics. */
+  rotation?: Rotation;
 }
+
+/** Movement that was worked out by physics. At the end, the object stays where it stopped. */
+export interface PropFlight {
+  start: number;
+  /** A position and a rotation (7 numbers) for every `MOTION_STEP` seconds. */
+  motion: number[];
+}
+
+/** A time when something with a hinge starts to open or close. */
+export interface Swing {
+  start: number;
+  /** 0 is closed and 1 is open. Doors use -1 to open the other way, away from whoever opens them. */
+  to: number;
+}
+
+/** A short visual effect, such as a puff of smoke. */
+export interface EffectPlan {
+  start: number;
+  type: EffectType;
+  at: Vec3;
+}
+export type EffectType = "smoke" | "sparkle" | "explosion_cartoon";
 
 /** A time when someone is holding an object. */
 export interface PropHold {
@@ -144,7 +171,9 @@ export interface PropPlan {
   /** How far above its base it's held, in meters. */
   gripHeight: number;
   /** Where it is, or who has it. This is in time order, and starts with a stay at 0. */
-  history: (PropStay | PropHold)[];
+  history: (PropStay | PropFlight | PropHold)[];
+  /** When its door or lid moves, in time order. It starts closed. */
+  swings: Swing[];
 }
 
 /** Where an object starts out. */
@@ -154,6 +183,7 @@ export function firstStay({ history }: PropPlan): PropStay {
 
 export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
 export type Sky = "day_clear" | "day_cloudy" | "sunrise" | "sunset" | "night";
+export type Weather = "none" | "rain" | "snow";
 export type Backdrop = "none" | "hills" | "mountains" | "forest" | "city" | "sea";
 export type Room =
   "cafe" | "classroom" | "office" | "living_room" | "bedroom" | "kitchen" | "library";
@@ -170,6 +200,7 @@ export type World =
       ground: Exclude<Ground, "wood">;
       sky: Sky;
       backdrop: Backdrop;
+      weather: Weather;
     };
 
 /** A sound that the script asks for, rather than one made by an animation. */
@@ -235,6 +266,7 @@ export interface Timeline {
   speech: SpeechLine[];
   props: PropPlan[];
   sfx: SfxPlan[];
+  effects: EffectPlan[];
   /** Places to mark on the stage floor. */
   marks: Position[];
   actors: ActorTrack[];
@@ -261,8 +293,9 @@ export interface ActorState extends Position {
   face: FaceState;
 }
 
-export type PropState = { id: string } & (
-  | { held: false; x: number; y: number; z: number; yaw: number }
+/** `open` is how far its door or lid has opened. It is 0 when closed, and 1 or -1 when open. */
+export type PropState = { id: string; open: number } & (
+  | { held: false; x: number; y: number; z: number; yaw: number; rotation?: Rotation }
   | { held: true; actor: string; hands: Hands }
 );
 
@@ -380,6 +413,14 @@ export function seatAmount({ seats }: ActorTrack, t: number): { amount: number; 
   return { amount: down * (1 - up), height: seat.height };
 }
 
+/** How far someone has fallen over, from 0 (standing) to 1 (lying down). */
+export function fallAmount({ falls }: ActorTrack, t: number): number {
+  const fall = latest(falls, t);
+  if (!fall || t >= fall.end) return 0;
+  const down = smoothstep(fall.start + 0.25, fall.start + 0.8, t);
+  return down * (1 - smoothstep(fall.end - 1.5, fall.end - 0.2, t));
+}
+
 function liftAt(track: ActorTrack, t: number): number {
   const { amount, height } = seatAmount(track, t);
   return (height - CLIP_SEAT_HEIGHT) * amount;
@@ -417,7 +458,12 @@ function clipsAt(track: ActorTrack, t: number): WeightedClip[] {
   // The change from standing to sitting happens while the sit_down clip is in full control.
   const change = HUMANOID_CLIPS.sit_down!.duration / 2;
   const sitting = seat && t >= seat.start + change && t < seat.end - change;
-  const rest = sitting ? "sit_idle" : "idle";
+  const fall = latest(track.falls, t);
+  const lying =
+    fall &&
+    t >= fall.start + HUMANOID_CLIPS.fall_back!.duration / 2 &&
+    t < fall.end - HUMANOID_CLIPS.get_up!.duration / 2;
+  const rest = lying ? "lie" : sitting ? "sit_idle" : "idle";
   const { duration } = HUMANOID_CLIPS[rest]!;
   const restLayer = { name: rest, time: (t + track.idleOffset) % duration };
 
@@ -511,12 +557,48 @@ function blinkAt(id: string, t: number): number {
 // --- Objects and camera ---------------------------------------------------------------------
 
 export function propAt(
-  { history }: PropPlan,
+  { history, swings }: PropPlan,
   t: number,
 ): PropState extends infer S ? (S extends unknown ? Omit<S, "id"> : never) : never {
   const entry = latest(history, t) ?? history[0]!;
-  if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands };
-  return { held: false, x: entry.x, y: entry.y, z: entry.z, yaw: entry.yaw };
+  const open = opennessAt(swings, t);
+  if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands, open };
+  if ("motion" in entry) return { held: false, ...flightAt(entry, t), open };
+  const { x, y, z, yaw, rotation } = entry;
+  return { held: false, x, y, z, yaw, ...(rotation && { rotation }), open };
+}
+
+/** When something stops moving by itself, or 0 if it isn't moving. */
+export function restsAt({ history }: Pick<PropPlan, "history">, t: number): number {
+  const entry = latest(history, t);
+  if (!entry || !("motion" in entry)) return 0;
+  return entry.start + (entry.motion.length / 7 - 1) * MOTION_STEP;
+}
+
+function flightAt({ start, motion }: PropFlight, t: number) {
+  const last = motion.length / 7 - 1;
+  const at = Math.min(last, Math.max(0, (t - start) / MOTION_STEP));
+  const i = Math.min(Math.floor(at), Math.max(0, last - 1));
+  const u = at - i;
+  const value = (sample: number, n: number) => motion[Math.min(sample, last) * 7 + n]!;
+  // A rotation and its opposite look the same, so this blends whichever pair is closer.
+  const dot = [3, 4, 5, 6].reduce((sum, n) => sum + value(i, n) * value(i + 1, n), 0);
+  const sign = dot < 0 ? -1 : 1;
+  const mixed = (n: number) => lerp(value(i, n), value(i + 1, n) * (n < 3 ? 1 : sign), u);
+  const parts = [mixed(3), mixed(4), mixed(5), mixed(6)] as Rotation;
+  const length = Math.hypot(...parts) || 1;
+  const rotation = parts.map((part) => part / length) as Rotation;
+  return { x: mixed(0), y: mixed(1), z: mixed(2), yaw: yawOf(rotation), rotation };
+}
+
+/** How long a door or lid takes to open or close, in seconds. */
+export const SWING_TIME = 0.9;
+
+function opennessAt(swings: readonly Swing[], t: number): number {
+  const index = swings.findLastIndex(({ start }) => start <= t);
+  if (index < 0) return 0;
+  const { start, to } = swings[index]!;
+  return lerp(swings[index - 1]?.to ?? 0, to, smoothstep(start, start + SWING_TIME, t));
 }
 
 function cameraAt({ cuts }: ShotPlan, t: number): CameraPose {

@@ -35,6 +35,17 @@ export const ManifestSchema = z.array(AssetSchema);
 
 /** Small enough to be picked up or knocked over. */
 const DYNAMIC = new Set<Category>(["handheld", "item"]);
+/** Bigger or heavier things that still move when something hits them. */
+const LOOSE_IDS = new Set([
+  ..."crate barrel bin stool chair cone plate cup bottle pan lantern candle lamp".split(" "),
+  ..."mushroom coin gem_pickup trophy".split(" "),
+]);
+
+/** Whether something moves when it's hit. */
+export function isLoose({ id, category }: Archetype): boolean {
+  return DYNAMIC.has(category) || LOOSE_IDS.has(id);
+}
+
 /** Flat, or meant to be walked on or into. */
 const WALKABLE = new Set<Category>(["road", "room", "set", "platform"]);
 const WALKABLE_IDS = new Set(["cloud", "flower_patch", "grass_patch", "water_plane", "gate"]);
@@ -119,6 +130,8 @@ export interface ResolvedModel {
   bounds: Bounds;
   attach: Record<string, Vec3>;
   obstacle: boolean;
+  /** Moves when something hits it. */
+  loose: boolean;
   /** Explains why a substitute was used, if one was. */
   fallback?: string;
 }
@@ -163,6 +176,7 @@ export function resolveModel(
     ...part,
     size: resize(part.size),
     at: resize(part.at),
+    ...(part.hinge && { hinge: { ...part.hinge, at: resize(part.hinge.at) } }),
     color: paint && part.paint ? COLORS[paint as keyof typeof COLORS] : part.color,
   }));
   const bounds = boundsOf(parts);
@@ -174,6 +188,7 @@ export function resolveModel(
     bounds,
     attach,
     obstacle: isObstacle(model, bounds),
+    loose: isLoose(model),
     life: lifeOf(model, parts, bounds),
     fallback,
   };

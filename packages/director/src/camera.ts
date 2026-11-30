@@ -5,6 +5,7 @@ import { turnBetween } from "./nav";
 import { ROOM } from "./places";
 import { hashText } from "./random";
 import {
+  fallAmount,
   firstStay,
   positionAt,
   propAt,
@@ -13,6 +14,7 @@ import {
   type ActorTrack,
   type CameraCut,
   type CameraKey,
+  type EffectPlan,
   type PropPlan,
   type SpeechLine,
   type World,
@@ -61,6 +63,7 @@ export interface CameraContext {
   actors: readonly ActorTrack[];
   props: readonly PropPlan[];
   speech: readonly SpeechLine[];
+  effects: readonly EffectPlan[];
   world: World;
   resolution: [number, number];
 }
@@ -98,7 +101,10 @@ export function headAt(actor: ActorTrack, t: number): Vec3 {
   const yaw = yawAt(actor, t);
   const back = 0.4 * amount;
   const y = 1.55 + (height + 0.82 - 1.55) * amount;
-  return [x - Math.sin(yaw) * back, y, z - Math.cos(yaw) * back];
+  // Someone who has fallen over is lying on their back, with their feet where they stood.
+  const fallen = fallAmount(actor, t);
+  const behind = back + (1.2 - back) * fallen;
+  return [x - Math.sin(yaw) * behind, y + (0.3 - y) * fallen, z - Math.cos(yaw) * behind];
 }
 
 /** The direction someone's face points, including where they are looking. */
@@ -514,8 +520,67 @@ function film(view: View, move: Move, span: Span, context: CameraContext): Camer
   return { ...span, people: clear.people.map(({ id }) => id), keys };
 }
 
-/** Everyone, and any low things that they're gathered around, such as a campfire. */
-function groupView({ start, end }: Span, { actors, props }: CameraContext): View {
+/** How long after something is thrown or explodes it's still worth watching, in seconds. */
+const ACTION_TIME = 1.9;
+/** Anything that ends up farther than this from everyone isn't followed, in meters. */
+const ACTION_REACH = 4.5;
+
+/** When things are flying through the air, or someone is falling over. */
+function actionTimes({ actors, props, effects }: CameraContext): Span[] {
+  return [
+    ...props.flatMap(({ history }) =>
+      history.flatMap((entry) =>
+        "motion" in entry ? [{ start: entry.start - 0.6, end: entry.start + ACTION_TIME }] : [],
+      ),
+    ),
+    ...effects.map(({ start }) => ({ start: start - 0.5, end: start + ACTION_TIME })),
+    ...actors.flatMap(({ falls }) => falls),
+  ];
+}
+
+/** Where things fly and effects happen, so that the picture can include them. */
+function actionPoints(
+  { start, end }: Span,
+  { actors, props, effects, resolution: [width, height] }: CameraContext,
+): Vec3[] {
+  const people = actors.map((actor) => positionAt(actor, (start + end) / 2));
+  const near = ({ x, z }: Position) =>
+    people.length === 0 || people.some((p) => Math.hypot(p.x - x, p.z - z) < ACTION_REACH);
+  // Tall videos are narrow. Following something to the side would make everyone tiny, so things
+  // can fly out of the picture there.
+  const xs = people.map(({ x }) => x);
+  const room = height > width ? 0.5 : Infinity;
+  const fits = (x: number) =>
+    xs.length === 0 || (x > Math.min(...xs) - room && x < Math.max(...xs) + room);
+  const points: Vec3[] = [];
+  for (const prop of props) {
+    for (const entry of prop.history) {
+      if (!("motion" in entry)) continue;
+      const until = Math.min(end, entry.start + ACTION_TIME);
+      for (let t = Math.max(start, entry.start); t < until; t += 0.1) {
+        const state = propAt(prop, t);
+        if (state.held) break;
+        // It doesn't matter if something very high leaves the picture for a moment.
+        const top = Math.min(2.6, state.y + prop.bounds.max[1]);
+        if (near(state) && fits(state.x))
+          points.push([state.x, Math.max(0, state.y), state.z], [state.x, top, state.z]);
+      }
+    }
+  }
+  for (const { start: time, type, at } of effects) {
+    if (time > end || time + ACTION_TIME < start || !near({ x: at[0], z: at[2] })) continue;
+    const size = type === "explosion_cartoon" ? 1.3 : 0.7;
+    for (const side of [-size, size]) {
+      points.push([at[0] + side, 0.1, at[2]], [at[0] + side, at[1] + size, at[2]]);
+    }
+  }
+  return points;
+}
+
+/** Everyone, any action, and any low things that they're gathered around, such as a campfire. */
+function groupView(span: Span, context: CameraContext): View {
+  const { start, end } = span;
+  const { actors, props } = context;
   const places = actors.map((actor) => positionAt(actor, (start + end) / 2));
   const x = mean(places.map((p) => p.x));
   const z = mean(places.map((p) => p.z));
@@ -530,6 +595,7 @@ function groupView({ start, end }: Span, { actors, props }: CameraContext): View
       [state.x + reach, 0, state.z + reach],
     ];
   });
+  points.push(...actionPoints(span, context));
   return { people: actors, points, framing: "full", angle: 0, height: 4, space: 1.02 };
 }
 
@@ -792,7 +858,10 @@ function planAuto(
       ({ start, end }) => start < span.end && end > span.start && end - start > 0.5,
     ),
   );
+  // Big moments need to be seen, even if they're short.
+  const exciting = actionTimes(context);
   const isBusy = (a: number, b: number) =>
+    exciting.some(({ start, end }) => Math.min(b, end) - Math.max(a, start) > 0.4) ||
     busy.some(({ start, end }) => Math.min(b, end) - Math.max(a, start) > (b - a) * 0.4);
 
   let at = span.start;
