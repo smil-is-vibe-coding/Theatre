@@ -234,7 +234,7 @@ describe("checks", () => {
 
   it("rejects features that aren't ready, rather than leaving them out", () => {
     const entities = [
-      character("a", 0, { body: "kid" }),
+      character("a", 0, { variant: "red" }),
       { id: "tree", archetype: "tree_oak", place: { type: "near", target: "a" } },
     ];
     const script = {
@@ -242,7 +242,7 @@ describe("checks", () => {
       world: { environment: "village", weather: "fog", time_of_day: "noon" },
     };
     const found = messages(script);
-    for (const place of ["environment", "weather", "time_of_day", "body", "do"]) {
+    for (const place of ["environment", "weather", "time_of_day", "variant", "do"]) {
       expect(found.some((m) => m.startsWith("error") && m.includes(`${place}: `))).toBe(true);
     }
   });

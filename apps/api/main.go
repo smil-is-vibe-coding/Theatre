@@ -16,20 +16,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joho/godotenv"
-
 	"theatre/api/internal/compiler"
 	"theatre/api/internal/gemini"
+	"theatre/api/internal/settings"
 	"theatre/api/internal/voice"
 	"theatre/api/internal/web"
 	"theatre/api/internal/writer"
 )
 
-// In each list, later models are used when earlier ones aren't available.
-const (
-	defaultModels       = "gemini-4-hydrogen,gemini-3.5-flash-lite"
-	defaultSpeechModels = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
-)
+// Later models are used when earlier ones aren't available.
+const defaultSpeechModels = "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
 
 func main() {
 	if err := run(); err != nil {
@@ -39,20 +35,15 @@ func main() {
 }
 
 func run() error {
-	// In development, settings come from the .env file at the top of the repo. Real environment
-	// variables always win. It's fine if neither file exists.
-	for _, file := range []string{".env", "../../.env"} {
-		if err := godotenv.Load(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			// The parser's own error can quote the file, which would put the key in the logs.
-			return fmt.Errorf("%s is not a valid settings file", file)
-		}
+	if err := settings.Load(); err != nil {
+		return err
 	}
 
 	if os.Getenv("DEBUG") != "" {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
-	address := setting("ADDR", "127.0.0.1:8787")
+	address := settings.Get("ADDR", "127.0.0.1:8787")
 	if port := os.Getenv("PORT"); port != "" { // set by hosts such as Cloud Run
 		address = ":" + port
 	}
@@ -81,15 +72,15 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		models, err := listSetting("GEMINI_MODELS", defaultModels)
+		models, err := settings.List("GEMINI_MODELS", settings.DefaultModels)
 		if err != nil {
 			return err
 		}
-		speechModels, err := listSetting("SPEECH_MODELS", defaultSpeechModels)
+		speechModels, err := settings.List("SPEECH_MODELS", defaultSpeechModels)
 		if err != nil {
 			return err
 		}
-		dir := setting("SPEECH_DIR", filepath.Join(os.TempDir(), "theatre-speech"))
+		dir := settings.Get("SPEECH_DIR", filepath.Join(os.TempDir(), "theatre-speech"))
 		recorder, err := voice.New(
 			gemini.New(key, speechModels), dir, web.NewLimiter(speechLimit, time.Hour).Allow)
 		if err != nil {
@@ -129,31 +120,13 @@ func run() error {
 	return server.Shutdown(finish)
 }
 
-func setting(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
-}
-
 // limitSetting reads a whole number that is at least 1.
 func limitSetting(name, fallback string) (int, error) {
-	limit, err := strconv.Atoi(setting(name, fallback))
+	limit, err := strconv.Atoi(settings.Get(name, fallback))
 	if err != nil || limit < 1 {
 		return 0, fmt.Errorf("%s must be a whole number, and at least 1", name)
 	}
 	return limit, nil
-}
-
-// listSetting reads a list separated by commas or spaces.
-func listSetting(name, fallback string) ([]string, error) {
-	items := strings.FieldsFunc(setting(name, fallback), func(r rune) bool {
-		return r == ',' || r == ' '
-	})
-	if len(items) == 0 {
-		return nil, fmt.Errorf("%s must name at least one model", name)
-	}
-	return items, nil
 }
 
 // isLocal reports whether only this computer can connect to an address.

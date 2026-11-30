@@ -1,4 +1,4 @@
-import { box, cone, corners, cylinder, sphere, type Part } from "./parts";
+import { box, cone, corners, cylinder, hinged, sphere, type Part, type Vec3 } from "./parts";
 
 /* Building blocks shared by many archetypes. Each returns the parts of one model. */
 
@@ -314,6 +314,36 @@ export function cabinOf({ length, body = 0.55, span: [back, front], wheel = 0.66
   };
 }
 
+/** Where each row of seats is along a car, starting at the front. */
+export function rowsOf(shape: CarShape): number[] {
+  const { z, length } = cabinOf(shape);
+  if (length <= 1.75) return [z];
+  const front = z + Math.min(length / 2 - 0.62, 4);
+  return [front, front - 0.95];
+}
+
+/** Where each row's doors start and end. Each one is beside its seats. */
+function doorsOf(shape: CarShape): [from: number, to: number][] {
+  const { z, length } = cabinOf(shape);
+  const half = 0.45;
+  return rowsOf(shape).map((at) => [
+    Math.max(z - length / 2 + 0.04, at - half),
+    Math.min(z + length / 2 - 0.04, at + half),
+  ]);
+}
+
+/** The parts of a range that aren't in any of the others. */
+function gaps(from: number, to: number, taken: [number, number][]): [number, number][] {
+  const result: [number, number][] = [];
+  let start = from;
+  for (const [a, b] of [...taken].sort((p, q) => p[0] - q[0])) {
+    if (a - start > 0.01) result.push([start, a]);
+    start = Math.max(start, b);
+  }
+  if (to - start > 0.01) result.push([start, to]);
+  return result;
+}
+
 export function car(shape: CarShape): Part[] {
   const {
     length: l,
@@ -329,6 +359,7 @@ export function car(shape: CarShape): Part[] {
   const { top, z, length } = cabinOf(shape);
   const inner = w * 0.9;
   const [backZ, frontZ] = [z - length / 2, z + length / 2];
+  const doors = open ? [] : doorsOf(shape);
   const glass = { alpha: 0.28 };
   const pillar = (x: number, at: number) =>
     box(color, [0.07, cabin, 0.07], [x, top + cabin / 2, at], { paint: true });
@@ -346,15 +377,59 @@ export function car(shape: CarShape): Part[] {
         ...pillars.flatMap((at) => [pillar(inner / 2, at), pillar(-inner / 2, at)]),
         box(GLASS, [inner - 0.06, cabin, 0.03], [0, top + cabin / 2, frontZ], glass),
         box(GLASS, [inner - 0.06, cabin, 0.03], [0, top + cabin / 2, backZ], glass),
-        ...[1, -1].map((side) =>
-          box(GLASS, [0.03, cabin, length], [(side * inner) / 2, top + cabin / 2, z], glass),
-        ),
+        ...[1, -1].flatMap((side) => {
+          // The gaps between these windows are filled by the doors.
+          const rests = gaps(backZ, frontZ, doors);
+          return rests.map(([from, to]) =>
+            box(
+              GLASS,
+              [0.03, cabin, to - from],
+              [(side * inner) / 2, top + cabin / 2, (from + to) / 2],
+              glass,
+            ),
+          );
+        }),
       ];
+
+  const doorParts = doors.flatMap(([from, to], row) =>
+    [1, -1].flatMap((side) => {
+      const size = to - from;
+      const middle = (from + to) / 2;
+      const x = side * (w / 2 + 0.02);
+      const name = row === 0 ? ["driver", "passenger"] : ["back_right", "back_left"];
+      const hinge = {
+        at: [x, 0, to] as Vec3,
+        axis: "y" as const,
+        angle: -side * 64,
+        seat: name[side === -1 ? 0 : 1]!,
+      };
+      const low = base + 0.06;
+      return [
+        // Looks like the inside of the car when the door is open.
+        box(
+          DARK,
+          [0.012, top - low, size - 0.04],
+          [side * (w / 2 + 0.002), (top + low) / 2, middle],
+        ),
+        ...hinged(hinge, [
+          box(color, [0.04, top - low, size], [x, (top + low) / 2, middle], { paint: true }),
+          box(
+            GLASS,
+            [0.03, cabin - 0.06, size],
+            [(side * inner) / 2, top + cabin / 2, middle],
+            glass,
+          ),
+          box(METAL, [0.03, 0.04, 0.16], [x + side * 0.03, top - 0.12, from + 0.16]),
+        ]),
+      ];
+    }),
+  );
 
   return [
     box(color, [w, body, l], [0, base + body / 2, 0], { paint: true }),
     box(DARK, [inner - 0.1, 0.03, Math.max(0.3, length - 0.1)], [0, top + 0.01, z]),
     ...roof,
+    ...doorParts,
     ...corners(
       cylinder(DARK, [wheel, 0.26, wheel], [w / 2 - 0.08, wheel / 2, l * 0.32], {
         turn: { axis: "z", angle: 90 },
@@ -404,42 +479,247 @@ export function cycle(l: number, color: string, wheel: number, motor: boolean): 
   ];
 }
 
-export const boat = (l: number, w: number, color: string, cabin: boolean): Part[] => [
-  box(color, [w, w * 0.35, l * 0.75], [0, w * 0.175, -l * 0.125], { paint: true }),
-  box(color, [w * 0.62, w * 0.35, w * 0.62], [0, w * 0.175, l * 0.25], {
-    turn: { axis: "y", angle: 45 },
-    paint: true,
-  }),
-  box(WOOD, [w * 0.8, 0.06, l * 0.65], [0, w * 0.36, -l * 0.12]),
-  ...(cabin
-    ? [
-        box(GLASS, [w * 0.7, w * 0.35, 0.08], [0, w * 0.53, l * 0.08], {
-          turn: { axis: "x" as const, angle: -20 },
-        }),
-      ]
-    : []),
+/** Where people sit in a vehicle, by the name of the seat. The floor is under their feet. */
+export interface Model {
+  parts: Part[];
+  seats: Record<string, Vec3>;
+  floor: number;
+}
+
+/** A seat with a back. `at` is the middle of its top. */
+const bench = (width: number, [x, y, z]: Vec3, floor: number, color = "#5b4a3f"): Part[] => [
+  box(color, [width, y - floor, 0.4], [x, (y + floor) / 2, z]),
+  box(color, [width, 0.4, 0.08], [x, y + 0.2, z - 0.23]),
 ];
 
-/** A fuselage along Z with a tail, and wings if there are any. */
-export function aircraft(l: number, color: string, wings: boolean): Part[] {
-  const r = l * 0.2;
-  const y = r * 0.9;
+/** A boat that's hollow, so that people can sit in it. */
+export function boat(l: number, w: number, color: string, windscreen: boolean): Model {
+  const floor = 0.12;
+  const side = 0.62;
+  const seat = floor + 0.4;
+  const stern = -l / 2;
+  const bow = l / 2 - w / 2;
+  const length = bow - stern;
+  const front = windscreen ? l * 0.02 : -l * 0.12;
+  const x = windscreen ? w * 0.22 : 0;
+  return {
+    floor,
+    seats: {
+      seat_driver: [-x, seat, front],
+      ...(windscreen && { seat_passenger: [x, seat, front] as Vec3 }),
+    },
+    parts: [
+      box(color, [w, floor, length], [0, floor / 2, (bow + stern) / 2], { paint: true }),
+      ...[1, -1].map((s) =>
+        box(color, [0.1, side, length], [s * (w / 2 - 0.05), side / 2, (bow + stern) / 2], {
+          paint: true,
+        }),
+      ),
+      box(color, [w, side, 0.1], [0, side / 2, stern + 0.05], { paint: true }),
+      // A square turned by 45 degrees makes the pointed bow.
+      box(color, [w * 0.707, side, w * 0.707], [0, side / 2, bow], {
+        turn: { axis: "y", angle: 45 },
+        paint: true,
+      }),
+      box(WOOD, [w - 0.2, 0.03, length - 0.2], [0, floor + 0.015, (bow + stern) / 2]),
+      ...bench(w - 0.24, [0, seat, front], floor, WOOD),
+      ...(windscreen
+        ? [
+            box(GLASS, [w - 0.2, 0.42, 0.04], [0, side + 0.2, front + 0.95], {
+              turn: { axis: "x" as const, angle: -15 },
+              alpha: 0.3,
+            }),
+            box(DARK, [0.34, 0.5, 0.34], [0, 0.6, stern - 0.1]),
+          ]
+        : []),
+    ],
+  };
+}
+
+/** A small open plane, with a propeller. */
+export function plane(l: number, color: string): Model {
+  const [w, floor, side] = [0.8, 0.42, 1.0];
+  const seat = floor + 0.36;
+  const nose = l / 2 - 0.45;
+  const back = -0.75;
+  const middle = (nose + back) / 2;
+  const hub: Vec3 = [0, 0.8, l / 2 + 0.08];
+  const spin = { at: hub, axis: "z" as const };
+  return {
+    floor,
+    seats: { seat_driver: [0, seat, -0.3] },
+    parts: [
+      box(color, [w, 0.08, nose - back], [0, floor - 0.04, middle], { paint: true }),
+      ...[1, -1].map((s) =>
+        box(color, [0.07, side - floor, nose - back], [s * (w / 2), (side + floor) / 2, middle], {
+          paint: true,
+        }),
+      ),
+      // The engine covers everything in front of the pilot's feet.
+      box(color, [w + 0.05, 0.66, 0.5], [0, 0.76, l / 2 - 0.25], { paint: true }),
+      box(color, [w * 0.6, 0.45, l / 2 + back], [0, 0.8, (back - l / 2) / 2], { paint: true }),
+      box(color, [0.07, 0.65, 0.4], [0, 1.2, -l / 2 + 0.2], { paint: true }),
+      box(WHITE, [1.4, 0.05, 0.4], [0, 0.95, -l / 2 + 0.2]),
+      ...[1, -1].map((s) =>
+        box(WHITE, [l * 0.55, 0.07, 0.85], [s * (w / 2 + l * 0.275), floor + 0.1, 0.35]),
+      ),
+      ...bench(w - 0.15, [0, seat, -0.3], floor, DARK),
+      box(GLASS, [w, 0.3, 0.03], [0, side + 0.14, nose - 0.08], { alpha: 0.3 }),
+      box(METAL, [0.16, 0.16, 0.16], hub, { spin }),
+      box(DARK, [0.14, 1.15, 0.05], hub, { spin }),
+      ...[1, -1].map((s) => box(METAL, [0.06, 0.3, 0.06], [s * 0.45, 0.28, 0.5])),
+      ...[1, -1].map((s) =>
+        cylinder(DARK, [0.34, 0.12, 0.34], [s * 0.5, 0.17, 0.5], {
+          turn: { axis: "z", angle: 90 },
+          wheel: true,
+        }),
+      ),
+      box(METAL, [0.05, 0.6, 0.05], [0, 0.3, -l / 2 + 0.3]),
+    ],
+  };
+}
+
+/** A helicopter with a glass cabin. */
+export function helicopter(color: string): Model {
+  const [w, floor, top] = [1.8, 0.65, 2.15];
+  const seat = floor + 0.4;
+  const [back, nose] = [-1.2, 1.5];
+  const middle = (back + nose) / 2;
+  const length = nose - back;
+  const waist = floor + 0.45;
+  const glass = { alpha: 0.28 };
+  const mast: Vec3 = [0, top + 0.5, -0.2];
+  const rotor = { at: mast, axis: "y" as const };
+  const tail: Vec3 = [0.2, 2.05, -4.9];
+  const tailRotor = { at: tail, axis: "x" as const };
+  return {
+    floor,
+    seats: {
+      seat_driver: [-0.42, seat, 0.35],
+      seat_passenger: [0.42, seat, 0.35],
+      seat_back_right: [-0.42, seat, -0.7],
+      seat_back_left: [0.42, seat, -0.7],
+    },
+    parts: [
+      box(color, [w, 0.12, length], [0, floor - 0.06, middle], { paint: true }),
+      ...[1, -1].flatMap((s) => [
+        box(
+          color,
+          [0.06, waist - floor, length],
+          [s * (w / 2 - 0.03), (waist + floor) / 2, middle],
+          {
+            paint: true,
+          },
+        ),
+        box(
+          GLASS,
+          [0.03, top - waist, length],
+          [s * (w / 2 - 0.04), (top + waist) / 2, middle],
+          glass,
+        ),
+        ...[back, 0.0, nose].map((z) =>
+          box(color, [0.07, top - waist, 0.07], [s * (w / 2 - 0.04), (top + waist) / 2, z], {
+            paint: true,
+          }),
+        ),
+      ]),
+      box(color, [w, waist - floor, 0.08], [0, (waist + floor) / 2, nose], { paint: true }),
+      box(GLASS, [w - 0.1, top - waist, 0.03], [0, (top + waist) / 2, nose], glass),
+      box(color, [w, top - floor, 0.1], [0, (top + floor) / 2, back], { paint: true }),
+      box(color, [w, 0.12, length + 0.1], [0, top + 0.06, middle], { paint: true }),
+      box(color, [0.9, 0.3, 1.3], [0, top + 0.24, -0.4], { paint: true }),
+      ...bench(w - 0.2, [0, seat, 0.35], floor, DARK),
+      ...bench(w - 0.2, [0, seat, -0.7], floor, DARK),
+      box(color, [0.4, 0.4, 3.9], [0, 1.85, back - 1.9], { paint: true }),
+      box(color, [0.1, 1.1, 0.6], [0, 2.35, -4.8], { paint: true }),
+      box(METAL, [0.12, 0.35, 0.12], [0, top + 0.42, -0.2]),
+      box(DARK, [6.4, 0.05, 0.24], mast, { spin: rotor }),
+      box(DARK, [0.24, 0.05, 6.4], mast, { spin: rotor }),
+      box(DARK, [0.04, 1.1, 0.12], tail, { spin: tailRotor }),
+      box(DARK, [0.04, 0.12, 1.1], tail, { spin: tailRotor }),
+      ...[1, -1].flatMap((s) => [
+        box(METAL, [0.09, 0.09, 3.2], [s * 0.85, 0.05, 0.1]),
+        ...[-0.7, 0.9].map((z) => box(METAL, [0.07, 0.55, 0.07], [s * 0.82, 0.32, z])),
+      ]),
+    ],
+  };
+}
+
+/** A train carriage with a driver at the front, and windows that show everyone inside. */
+export function train(l: number, color: string, stripe: string): Model {
+  const [w, floor, top] = [2.6, 0.75, 3.05];
+  const seat = floor + 0.45;
+  const waist = floor + 0.8;
+  const glass = { alpha: 0.28 };
+  const pillars = Math.round(l / 1.8);
+  const seats: Record<string, Vec3> = {
+    seat_driver: [-0.6, seat, l / 2 - 1.1],
+    seat_passenger: [0.6, seat, l / 2 - 1.1],
+    seat_back_right: [-0.75, seat, l / 2 - 3],
+    seat_back_left: [0.75, seat, l / 2 - 3],
+  };
+  return {
+    floor,
+    seats,
+    parts: [
+      box(color, [w, 0.14, l], [0, floor - 0.07, 0], { paint: true }),
+      box(color, [w, 0.16, l], [0, top + 0.08, 0], { paint: true }),
+      ...[1, -1].flatMap((s) => [
+        box(color, [0.08, waist - floor, l], [s * (w / 2 - 0.04), (waist + floor) / 2, 0], {
+          paint: true,
+        }),
+        box(stripe, [0.02, 0.2, l], [s * (w / 2 + 0.01), waist - 0.2, 0]),
+        box(GLASS, [0.03, top - waist, l], [s * (w / 2 - 0.05), (top + waist) / 2, 0], glass),
+        ...Array.from({ length: pillars + 1 }, (_, i) =>
+          box(
+            color,
+            [0.1, top - waist, 0.14],
+            [s * (w / 2 - 0.05), (top + waist) / 2, (i / pillars - 0.5) * (l - 0.14)],
+            { paint: true },
+          ),
+        ),
+      ]),
+      ...[1, -1].flatMap((s) => [
+        box(color, [w, waist - floor, 0.08], [0, (waist + floor) / 2, s * (l / 2 - 0.04)], {
+          paint: true,
+        }),
+        box(GLASS, [w - 0.1, top - waist, 0.03], [0, (top + waist) / 2, s * (l / 2 - 0.04)], glass),
+        box(LIGHT, [0.3, 0.18, 0.04], [s * 0.85, floor + 0.35, l / 2 + 0.01], { glow: true }),
+      ]),
+      ...Object.values(seats).flatMap((at) => bench(0.6, at, floor, "#3f6f8f")),
+      box(DARK, [1.9, 0.36, l - 1.6], [0, 0.5, 0]),
+      ...[-l / 2 + 1.5, l / 2 - 1.5].flatMap((z) =>
+        [1, -1].map((s) =>
+          cylinder(DARK, [0.64, 0.14, 0.64], [s * 0.75, 0.32, z], {
+            turn: { axis: "z", angle: 90 },
+            wheel: true,
+          }),
+        ),
+      ),
+    ],
+  };
+}
+
+/** The size of each step, and how far in front of the middle of the stairs they start. */
+export const STAIR = { rise: 0.2, run: 0.3, start: 1.4 };
+
+/** Stairs up to a platform. They go up toward the back. */
+export function stairs(steps: number, w: number, color: string): Part[] {
+  const { rise, run, start } = STAIR;
+  const flight = Array.from({ length: steps }, (_, i) => {
+    const last = i === steps - 1;
+    // The last step is also the platform at the top.
+    const depth = last ? 2 * start - i * run : run;
+    const height = (i + 1) * rise;
+    return box(color, [w, height, depth], [0, height / 2, start - i * run - depth / 2], {
+      paint: true,
+    });
+  });
   return [
-    sphere(color, [r, r, l * 0.75], [0, y, l * 0.1], { paint: true }),
-    box(color, [r * 0.25, r * 0.25, l * 0.5], [0, y + r * 0.1, -l * 0.3], { paint: true }),
-    box(color, [0.06, r * 0.8, l * 0.12], [0, y + r * 0.45, -l * 0.48], { paint: true }),
-    sphere(GLASS, [r * 0.8, r * 0.7, l * 0.25], [0, y + r * 0.2, l * 0.3]),
-    ...(wings
-      ? [box(WHITE, [l * 1.05, 0.06, l * 0.2], [0, y, l * 0.1])]
-      : [
-          cylinder(DARK, [0.1, r * 0.4, 0.1], [0, y + r * 0.65, l * 0.1]),
-          box(DARK, [l * 1.1, 0.04, 0.2], [0, y + r * 0.85, l * 0.1]),
-          box(DARK, [0.2, 0.04, l * 1.1], [0, y + r * 0.85, l * 0.1]),
-        ]),
-    ...[1, -1].flatMap((s) => [
-      box(METAL, [0.08, 0.08, l * 0.45], [s * r * 0.5, 0.04, l * 0.1]),
-      box(METAL, [0.06, y * 0.7, 0.06], [s * r * 0.45, y * 0.35, l * 0.1]),
-    ]),
+    ...flight,
+    ...Array.from({ length: steps }, (_, i) =>
+      box(WHITE, [w, 0.02, 0.05], [0, (i + 1) * rise + 0.005, start - i * run - 0.025]),
+    ),
   ];
 }
 

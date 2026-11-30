@@ -1,4 +1,11 @@
-import { boundsOf, HUMANOID_CLIPS, type Bounds, type Hinge, type Vec3 } from "@theatre/assets";
+import {
+  boundsOf,
+  HUMANOID_CLIPS,
+  STAIR,
+  type Bounds,
+  type Hinge,
+  type Vec3,
+} from "@theatre/assets";
 import type { ArmGoal, PartGoals, PartName, Side, Target } from "@theatre/rig";
 import {
   didYouMean,
@@ -44,10 +51,12 @@ import {
 } from "./physics";
 import { ROOM, STREET, streetPosts } from "./places";
 import { PERSON_BOUNDS, ridesIn, roadEnds, SEAT_TO_FEET, surface, type Placed } from "./layout";
+import { findClimb, reversed, type Climb, type Heights } from "./climb";
 import { findPath, heading, pathLength, pointAlong, turnBetween } from "./nav";
 import { Scene, type SceneProp } from "./scene";
 import { estimateDuration, speechKey, type SpeechLibrary } from "./speech";
 import {
+  heightAt,
   fallAmount,
   HOP,
   positionAt,
@@ -127,6 +136,7 @@ export const SUPPORTED = [
   "place_block",
   "break_block",
   "build",
+  "climb",
 ] as const;
 
 /** People can look at or face the audience, as well as things in the scene. */
@@ -200,6 +210,20 @@ const CONTACT = {
   give: { ideal: 0.75, max: 0.88, beside: 1 },
 };
 
+/** How fast people climb, in meters per second along the ground. */
+const CLIMB_SPEED = 0.95;
+/** How far planes need to go, to take off and land, in meters. */
+const SHORTEST_FLIGHT = 14;
+
+/** How high a usual seat is. Sizes are measured up from it when someone is sitting. */
+const SEAT_HEIGHT = 0.45;
+/** Where a height on the usual body is on someone else's. */
+const heightOn = ({ body }: ActorTrack, height: number, sitting = false) =>
+  sitting ? SEAT_HEIGHT + (height - SEAT_HEIGHT) * body.scale : height * body.scale;
+/** How far in front of their usual spot something is. Someone sitting is measured from their hips. */
+const aheadOf = ({ body }: ActorTrack, z: number, sitting = false) =>
+  sitting ? (z + SEAT_TO_FEET) * body.scale - SEAT_TO_FEET : z * body.scale;
+
 const secs = (t: number) => `${Number(t.toFixed(2))}s`;
 const list = (names: readonly string[]) => names.join(", ");
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -255,6 +279,10 @@ class Plan {
   yaw: number;
   /** They got up from a seat earlier in this plan. The scene only changes once it's committed. */
   stoodUp = false;
+  /** How high up they are, after climbing something. */
+  height = 0;
+  /** The stairs that they went up, which they can come back down. */
+  stairs: Climb | undefined;
   private readonly steps: ((cutoff: number) => void)[] = [];
 
   constructor(
@@ -265,6 +293,11 @@ class Plan {
     this.end = start;
     this.position = positionAt(actor, start);
     this.yaw = yawAt(actor, start);
+    const move = actor.moves.findLast((other) => other.start <= start);
+    if (!move?.heights || actor.rides.some((ride) => ride.start <= start && start < ride.end))
+      return;
+    this.height = heightAt(actor, start);
+    if (move.stairs) this.stairs = { path: move.path, heights: move.heights };
   }
 
   use(...channels: Channel[]): void {
@@ -634,6 +667,8 @@ class ShotScheduler {
         return this.planTravel(plan, action);
       case "follow":
         return this.planFollow(plan, action, openEnd);
+      case "climb":
+        return this.planClimb(plan, action);
       case "sit_on":
         return this.planSit(plan, action);
       case "stand_up":
@@ -1017,6 +1052,7 @@ class ShotScheduler {
     const { actor } = plan;
     if (gap(plan.position, to) - stop < 0.04 && then.length === 0) return;
     this.standUp(plan);
+    this.climbDown(plan, to);
     const from = plan.position;
     const clear = findPath(from, to, [...this.obstacles(plan, ignore), ...around]);
     if (!clear) {
@@ -1049,6 +1085,161 @@ class ShotScheduler {
     plan.end = end;
     plan.position = path[path.length - 1]!;
     plan.yaw = heading(pointAlong(path, Math.max(0, distance - 0.15)), plan.position) ?? plan.yaw;
+    plan.use("legs", "turn");
+  }
+
+  // --- Climbing ---------------------------------------------------------------------------
+
+  private planClimb(plan: Plan, { target, pos }: Of<"climb">): Plan | undefined {
+    const { actor, path } = plan;
+    if ((target === undefined) === (pos === undefined)) {
+      return this.error(
+        [...path, "do"],
+        `Give either a "target" with stairs, or the "pos" of a block.`,
+      );
+    }
+    if (target !== undefined) {
+      const targetPath = [...path, "target"];
+      if (!this.context.checkId(target, "prop", targetPath)) return undefined;
+      const prop = this.scene.props.get(target);
+      const stay = prop && this.scene.stay(prop, plan.end);
+      if (!prop || !stay) return undefined;
+      const { bottom, top } = prop.attach;
+      if (!bottom || !top) {
+        return this.error(
+          targetPath,
+          `"${target}" can't be climbed. Use "stairs", or the "pos" of a block.`,
+        );
+      }
+      const others = [...this.scene.actors.values()].filter((other) => other !== actor);
+      const end = toWorld(stay, { x: top[0], z: top[2] });
+      if (
+        others.some(
+          (other) => heightAt(other, plan.end) > 0 && gap(positionAt(other, plan.end), end) < 0.5,
+        )
+      ) {
+        return this.error(targetPath, `Someone is already at the top of "${target}".`);
+      }
+      this.travel(plan, toWorld(stay, { x: bottom[0], z: bottom[2] }), SPEEDS.walk);
+      const from = plan.position;
+      const length = gap(from, end);
+      // The steps go up evenly, from just after the bottom to just before the top.
+      const heights: Heights = [[0, 0]];
+      const count = Math.round(top[1] / STAIR.rise);
+      for (let i = 0; i < count; i++) {
+        const at = bottom[2] - STAIR.start + i * STAIR.run;
+        heights.push([Math.max(0.01, at - 0.16), i * STAIR.rise], [at, (i + 1) * STAIR.rise]);
+      }
+      heights.push([length, stay.y + top[1]]);
+      plan.at(plan.start, () => this.scene.contacts.add(`${actor.id} ${target}`));
+      this.climbAlong(plan, { path: [from, end], heights }, true);
+      return plan;
+    }
+
+    const [x, y, z] = pos as Cell;
+    const posPath = [...path, "pos"];
+    const solid = this.solidAt(plan.end);
+    if (!solid(x, y, z)) {
+      return this.error(posPath, `There's no block at [${x}, ${y}, ${z}] to stand on.`);
+    }
+    if (solid(x, y + 1, z) || solid(x, y + 2, z)) {
+      return this.error(posPath, `There isn't room to stand on the block at [${x}, ${y}, ${z}].`);
+    }
+    this.standUp(plan);
+    if (plan.stairs) this.climbDown(plan, { x, z });
+    // Walks most of the way first, so that only the climb follows the blocks.
+    if (plan.height === 0 && gap(plan.position, { x, z }) > 4) {
+      const near = this.climbRoute(plan, (step) => step.join() === [x, y + 1, z].join());
+      const first = near?.heights.find(([, height]) => height > 0);
+      const index = near && first ? Math.max(0, Math.floor(first[0]) - 1) : 0;
+      const spot = near?.path[index];
+      if (spot && index > 1) this.travel(plan, spot, SPEEDS.walk);
+    }
+    const route = this.climbRoute(plan, (step) => step.join() === [x, y + 1, z].join());
+    if (!route) {
+      return this.error(
+        posPath,
+        `${actor.id} can't climb to [${x}, ${y}, ${z}]. Each block can only be 1 higher than the ` +
+          `last, so build "stairs" up to it.`,
+      );
+    }
+    this.climbAlong(plan, route, false);
+    return plan;
+  }
+
+  /** Whether people can stand on, or bump into, the block somewhere. */
+  private solidAt(t: number): (x: number, y: number, z: number) => boolean {
+    const changes = changesAt(this.scene.blocks, t);
+    return (x, y, z) => {
+      const changed = changes.get(`${x},${y},${z}`);
+      const block = changed === undefined ? this.landscape?.block(x, y, z) : changed;
+      if (changed === undefined && !this.landscape) return y < 0;
+      return block !== undefined && block !== null && block !== "water" && block !== "lava";
+    };
+  }
+
+  private climbRoute(plan: Plan, isGoal: (step: Cell) => boolean): Climb | undefined {
+    const t = plan.end;
+    const shapes = [...this.scene.props.values()].flatMap((prop) => {
+      const stay = this.scene.stay(prop, t);
+      return prop.obstacle && stay ? [{ ...stay, bounds: prop.bounds }] : [];
+    });
+    const others = [...this.scene.actors.values()].filter((other) => other !== plan.actor);
+    const people = others.map((other) => ({ ...positionAt(other, t), y: heightAt(other, t) }));
+    return findClimb(
+      { ...plan.position, y: plan.height },
+      isGoal,
+      this.solidAt(t),
+      (x, z, y) =>
+        Math.abs(x) <= CLEARING.halfWidth + 2 &&
+        z >= CLEARING.back - 2 &&
+        z <= 5 &&
+        !shapes.some((shape) => y < shape.bounds.max[1] && covers(shape, { x, z }, 0.2)) &&
+        !people.some((other) => Math.abs(other.y - y) < 1.5 && gap(other, { x, z }) < 0.5),
+    );
+  }
+
+  /** Comes back down to the ground, if they've climbed something. */
+  private climbDown(plan: Plan, toward: Position): void {
+    if (plan.height === 0) return;
+    if (plan.stairs) {
+      this.climbAlong(plan, reversed(plan.stairs), true);
+      return;
+    }
+    // Finds the closest ground, then the closest to where they're going.
+    const route =
+      this.climbRoute(
+        plan,
+        ([x, y, z]) => y === 0 && gap({ x, z }, toward) < gap(plan.position, toward),
+      ) ?? this.climbRoute(plan, ([, y]) => y === 0);
+    if (route) this.climbAlong(plan, route, false);
+    else this.warn(plan.path, `${plan.actor.id} has no way to climb down, so they drop.`);
+    plan.height = 0;
+  }
+
+  private climbAlong(plan: Plan, { path, heights }: Climb, stairs: boolean): void {
+    const { actor } = plan;
+    const distance = pathLength(path);
+    const first = heading(path[0]!, pointAlong(path, Math.min(distance, 0.3))) ?? plan.yaw;
+    if (Math.abs(turnBetween(plan.yaw, first)) > TURN_FIRST) this.turn(plan, first);
+    const start = plan.end;
+    const end = start + walkDuration(distance, CLIMB_SPEED);
+    const fromYaw = plan.yaw;
+    this.releaseLegs(plan, start);
+    plan.at(start, (cutoff) => {
+      const move: MoveSegment = {
+        ...{ start, end: Math.min(end, cutoff), path, fromYaw, distance, speed: CLIMB_SPEED },
+        heights,
+        ...(stairs && { stairs }),
+      };
+      insert(actor.moves, move);
+      insert(actor.clips, moveClip(move, CLIMB_SPEED));
+    });
+    plan.end = end;
+    plan.position = path[path.length - 1]!;
+    plan.yaw = heading(pointAlong(path, Math.max(0, distance - 0.15)), plan.position) ?? plan.yaw;
+    plan.height = heights[heights.length - 1]![1];
+    plan.stairs = stairs && plan.height > 0 ? { path, heights } : undefined;
     plan.use("legs", "turn");
   }
 
@@ -1267,7 +1458,13 @@ class ShotScheduler {
     if (!partner) return this.error(path, `This needs another character, not "${target}".`);
 
     const seated = [actor, partner].filter(({ id }) => this.scene.seated.has(id));
-    const { ideal, max, beside } = CONTACT[kind];
+    const size = (actor.body.scale + partner.body.scale) / 2;
+    // Wide bodies need a little more room.
+    const room = Math.max(0, actor.body.shoulders) + Math.max(0, partner.body.shoulders);
+    const extra = kind === "hug" ? room * 0.8 : 0;
+    const ideal = CONTACT[kind].ideal * size + extra;
+    const max = CONTACT[kind].max * size + extra;
+    const beside = CONTACT[kind].beside * size + room;
     // If they're on their way somewhere, wait until they get there.
     for (;;) {
       const moving = [...partner.moves, ...partner.turns].find(
@@ -1298,7 +1495,7 @@ class ShotScheduler {
     // Two people side by side can hold hands as they are. Other greetings need them to turn.
     const stay = alongside && (seated.length > 0 || kind === "hold_hands");
     if (!stay) {
-      if (distance > max || (kind === "hug" && distance < 0.36)) {
+      if (distance > max || (kind === "hug" && distance < 0.36 * size)) {
         this.travel(plan, there, SPEEDS.walk, { stop: ideal, ignore: partner.id });
       }
       const started = plan.end;
@@ -1367,6 +1564,19 @@ class ShotScheduler {
       set(partner, armPart(b), goal(actor, a));
     };
 
+    // Someone much taller bends down.
+    const taller = actor.body.scale > partner.body.scale ? actor : partner;
+    const shorter = taller === actor ? partner : actor;
+    const difference = 1.28 * (taller.body.scale - shorter.body.scale);
+    const bends = facing && difference > 0.15 && !this.scene.seated.has(taller.id);
+    if (bends) {
+      const most = action.do === "hug" ? 0.4 : 0.2;
+      set(taller, "body", { crouch: Math.min(most, difference * 0.8) });
+      if (taller === actor) plan.use("legs");
+      else this.usePartner(plan, taller, start, "legs");
+      if (action.do !== "hug") set(taller, "torso", { lean: Math.min(22, difference * 45) });
+    }
+
     switch (action.do) {
       case "hold_hands":
         if (facing) {
@@ -1409,7 +1619,8 @@ class ShotScheduler {
             if (!this.isCarryingWith(person, "right_arm")) {
               set(person, "right_arm", touch("Left"));
             }
-            set(person, "torso", { lean: 8 });
+            const lean = bends && person === taller ? Math.min(34, 8 + difference * 50) : 8;
+            set(person, "torso", { lean });
             // They each tilt to their own right, so their heads don't bump.
             set(person, "head", { tilt: 14, turn: -8 });
           } else {
@@ -1431,7 +1642,7 @@ class ShotScheduler {
 
   /** Walks close enough to an object to use it. Returns false after reporting a problem. */
   private goTo(plan: Plan, place: Position, y: number, name: string, ignore?: string): boolean {
-    const reachable = 0.72;
+    const reachable = 0.72 * plan.actor.body.scale;
     if (gap(plan.position, place) > reachable) {
       const spot =
         this.sideSpot(plan, place, ignore) ?? this.edgeOf(plan, place, plan.position, ignore);
@@ -1441,7 +1652,7 @@ class ShotScheduler {
       }
       this.travel(plan, spot, SPEEDS.walk, { ignore });
     }
-    if (y > 1.75) {
+    if (y > heightOn(plan.actor, 1.75)) {
       this.error(plan.path, `${name} is too high for ${plan.actor.id} to reach.`);
       return false;
     }
@@ -1459,7 +1670,7 @@ class ShotScheduler {
     ignore?: string,
   ): Position | undefined {
     const shapes = this.obstacles(plan, ignore);
-    for (let stop = 0.46; stop < 1.2; stop += 0.05) {
+    for (let stop = 0.46 * plan.actor.body.scale; stop < 1.2; stop += 0.05) {
       const spot = toward(place, from, stop);
       if (!shapes.some((shape) => covers(shape, spot, 0.16))) return spot;
     }
@@ -1493,8 +1704,9 @@ class ShotScheduler {
     const { actor } = plan;
     const start = plan.end;
     const duration = 0.75;
-    const low = clamp((0.95 - at[1]) / 0.85, 0, 1);
-    const far = clamp(gap(plan.position, { x: at[0], z: at[2] }) - 0.4, 0, 0.5);
+    const { scale } = actor.body;
+    const low = clamp((0.95 - at[1] / scale) / 0.85, 0, 1);
+    const far = clamp(gap(plan.position, { x: at[0], z: at[2] }) / scale - 0.4, 0, 0.5);
     if (!this.isSitting(plan)) {
       this.setPart(plan, actor, "body", { crouch: 0.36 * low }, start, duration);
       plan.use("body", "legs");
@@ -1536,7 +1748,7 @@ class ShotScheduler {
 
   /** Holds an object in front of the chest. */
   private carry(plan: Plan, actor: ActorTrack, hands: Hands, prop: SceneProp, start: number): void {
-    for (const { part, goal } of carryGoals(prop, hands)) {
+    for (const { part, goal } of carryGoals(prop, hands, actor)) {
       this.setPart(plan, actor, part, goal, start, 0.7);
     }
   }
@@ -1707,8 +1919,11 @@ class ShotScheduler {
     for (const actor of this.scene.actors.values()) {
       if (ignore.includes(actor.id) || fallAmount(actor, time) > 0.3) continue;
       const { x, z } = positionAt(actor, time);
-      const top = this.scene.seated.has(actor.id) ? 1.4 : 1.72;
-      const bounds: Bounds = { min: [-0.2, 0, -0.16], max: [0.2, top, 0.16] };
+      const sitting = this.scene.seated.has(actor.id);
+      const top = heightOn(actor, sitting ? 1.4 : 1.72, sitting);
+      const half = (0.2 + Math.max(0, actor.body.shoulders)) * actor.body.scale;
+      const deep = 0.16 * actor.body.scale;
+      const bounds: Bounds = { min: [-half, 0, -deep], max: [half, top, deep] };
       solids.push({ id: actor.id, position: [x, 0, z], yaw: yawAt(actor, time), bounds });
     }
 
@@ -1743,7 +1958,7 @@ class ShotScheduler {
     };
   }
 
-  /** Moves the hands to a point that's relative to the person, along with what they hold. */
+  /** Moves the hands to a point that's relative to the usual body, along with what they hold. */
   private handsTo(
     plan: Plan,
     prop: SceneProp,
@@ -1754,12 +1969,14 @@ class ShotScheduler {
   ): Vec3 {
     const me = { ...plan.position, yaw: plan.yaw };
     const width = hands === "both" ? gripWidth(prop.bounds) : 0;
+    const sitting = this.isSitting(plan);
     const world = (x: number): Vec3 => {
-      const point = toWorld(me, { x, z: local[2] });
-      return [point.x, local[1], point.z];
+      const point = toWorld(me, { x, z: aheadOf(plan.actor, local[2], sitting) });
+      return [point.x, heightOn(plan.actor, local[1], sitting), point.z];
     };
+    const middle = local[0] * plan.actor.body.scale;
     for (const side of sidesOf(hands)) {
-      const at = world(local[0] + ((side === "Left" ? 1 : -1) * width) / 2);
+      const at = world(middle + ((side === "Left" ? 1 : -1) * width) / 2);
       this.setPart(
         plan,
         plan.actor,
@@ -1770,7 +1987,7 @@ class ShotScheduler {
       );
       plan.use(armPart(side));
     }
-    return world(local[0]);
+    return world(middle);
   }
 
   private letGo(plan: Plan, prop: SceneProp, hands: Hands): Plan {
@@ -1845,7 +2062,9 @@ class ShotScheduler {
     const s = hands === "left" ? 1 : -1;
     const low = this.isSitting(plan) ? 0.5 : 0;
     for (const side of sidesOf(hands)) {
-      const x = one ? s * 0.36 : ((side === "Left" ? 1 : -1) * gripWidth(prop.bounds)) / 2;
+      const x = one
+        ? s * 0.36
+        : ((side === "Left" ? 1 : -1) * gripWidth(prop.bounds)) / 2 / actor.body.scale;
       const back: Vec3 = one ? [x, 0.24, -0.08] : [x, 0.3, 0.16];
       const goal: ArmGoal = { reach: { type: "chest", at: back } };
       this.setPart(plan, actor, armPart(side), goal, ready, 0.45);
@@ -1881,7 +2100,11 @@ class ShotScheduler {
     const stay = target && this.restingPlace(target, time);
     const middle = target && stay && !stay.rotation ? target.bounds.max[1] / 2 : 0;
     const seated = partner && this.scene.seated.has(partner.id);
-    const height = partner ? (seated ? 0.95 : 1.2) : stay ? stay.y + middle : 0.1;
+    const height = partner
+      ? heightOn(partner, seated ? 0.95 : 1.2, seated)
+      : stay
+        ? stay.y + middle
+        : 0.1;
     const seconds = clamp(distance / (target ? 10.5 : partner ? 8 : 5.5), 0.2, 1.2);
     const velocity = aim(from, [there.x, height, there.z], seconds);
     const { yaw } = plan;
@@ -1933,8 +2156,9 @@ class ShotScheduler {
 
     const hands: Hands = isLarge(prop) ? "both" : "right";
     const me = { ...there, yaw };
-    const point = toWorld(me, { x: hands === "both" ? 0 : -0.1, z: 0.46 });
-    const to: Vec3 = [point.x, seated ? 0.95 : 1.22, point.z];
+    const ahead = aheadOf(partner, 0.46, seated);
+    const point = toWorld(me, { x: hands === "both" ? 0 : -0.1, z: ahead });
+    const to: Vec3 = [point.x, heightOn(partner, seated ? 0.95 : 1.22, seated), point.z];
     const steps = Math.round(clamp(gap(plan.position, there) / 6.5, 0.45, 1.2) / MOTION_STEP);
     const seconds = steps * MOTION_STEP;
     const velocity = aim(from, to, seconds);
@@ -1978,7 +2202,7 @@ class ShotScheduler {
     for (const side of ["Left", "Right"] as const) {
       const x =
         hands === "both" || side === "Left" ? ((side === "Left" ? 1 : -1) * width) / 2 : -0.1;
-      const palm = toWorld(me, { x, z: 0.46 });
+      const palm = toWorld(me, { x, z: ahead });
       const at: Vec3 = [palm.x, to[1], palm.z];
       const goal: ArmGoal = { reach: { type: "world", at } };
       this.setPart(plan, partner, armPart(side), goal, start, caught - start - 0.04);
@@ -2109,8 +2333,9 @@ class ShotScheduler {
     const time = shove + 0.1;
     const { yaw } = plan;
     const me = { ...plan.position, yaw };
-    const y = clamp(stay.y + height, 0.35, 1.25);
-    const low = clamp((0.95 - y) / 0.85, 0, 1);
+    const { scale } = actor.body;
+    const y = clamp(stay.y + height, 0.35, 1.25 * scale);
+    const low = clamp((0.95 - y / scale) / 0.85, 0, 1);
     const near = Math.max(0.3, gap(plan.position, stay) - 0.35);
     for (const side of ["Left", "Right"] as const) {
       const x = side === "Left" ? 0.15 : -0.15;
@@ -2219,7 +2444,8 @@ class ShotScheduler {
     const prop = carried && this.scene.props.get(carried.prop);
     if (prop) {
       const x = carried.hands === "left" ? 0.17 : carried.hands === "right" ? -0.17 : 0;
-      const hand = toWorld(place, { x, z: 0.42 });
+      const { scale } = person.body;
+      const hand = toWorld(place, { x: x * scale, z: 0.42 * scale });
       const [dx, dz] = [Math.sin(place.yaw), Math.cos(place.yaw)];
       const time = start + 0.04;
       this.setMoving(
@@ -2227,7 +2453,10 @@ class ShotScheduler {
         time,
         [{ id: prop.id, velocity: [dx * 1.2, 2.6, dz * 1.2], spin: [dz * 4, 1, -dx * 4] }],
         [place],
-        { held: this.released(prop, [hand.x, 1.08, hand.z], place.yaw), ignore: [person.id] },
+        {
+          held: this.released(prop, [hand.x, 1.08 * scale, hand.z], place.yaw),
+          ignore: [person.id],
+        },
       );
       plan.at(time, () => this.scene.holding.delete(person.id));
     }
@@ -2397,7 +2626,7 @@ class ShotScheduler {
     // Their own body can't be in the way, even after they have walked there.
     if (Math.hypot(plan.position.x - x, plan.position.z - z) < 0.7) return undefined;
     const reach = toward({ x, z }, plan.position, 0.55);
-    const height = clamp(y + 0.5, 0.35, 1.85);
+    const height = clamp(y + 0.5, 0.35, heightOn(actor, 1.85));
     for (let hit = 0; hit < hits; hit++) {
       const swing = start + hit * 0.42;
       const back: ArmGoal = { reach: { type: "chest", at: [-0.3, 0.3, 0.05] } };
@@ -2412,7 +2641,7 @@ class ShotScheduler {
       }
     }
     this.setPart(plan, actor, "right_arm", null, time + 0.15, 0.4);
-    const low = clamp((0.9 - height) / 0.9, 0, 1);
+    const low = clamp((0.9 - height / actor.body.scale) / 0.9, 0, 1);
     this.setPart(plan, actor, "torso", { lean: 8 + 42 * low }, start, 0.3);
     this.setPart(plan, actor, "torso", null, time + 0.15, 0.4);
     this.setPart(plan, actor, "body", { crouch: 0.3 * low }, start, 0.3);
@@ -2540,7 +2769,7 @@ class ShotScheduler {
         ]!;
       const part = i % 2 === 0 ? "right_arm" : "left_arm";
       const s = part === "left_arm" ? 1 : -1;
-      const y = clamp(now.at[1] + 0.6, 0.7, 1.85);
+      const y = clamp(now.at[1] + 0.6, 0.7, heightOn(plan.actor, 1.85));
       const reach: ArmGoal = { reach: { type: "world", at: [point.x, y, point.z] } };
       const rest: ArmGoal = { reach: { type: "chest", at: [s * 0.18, -0.15, 0.28] } };
       this.setPart(plan, plan.actor, part, reach, time, 0.24);
@@ -2569,7 +2798,9 @@ class ShotScheduler {
     const first = seat[0] > 0 ? 1 : -1;
     const spots = [first, -first].map((side) => {
       const x = side * (prop.bounds.max[0] + 0.42);
-      return { ...toWorld(stay, { x, z: seat[2] + 0.2 }), yaw: stay.yaw };
+      // Doors have their handles at the back, and their hinges at the front.
+      const z = seat[2] + (prop.parts.some(({ hinge }) => hinge?.seat) ? -0.35 : 0.2);
+      return { ...toWorld(stay, { x, z }), yaw: stay.yaw };
     });
     const clear = spots.filter(
       (spot) =>
@@ -2624,14 +2855,30 @@ class ShotScheduler {
       );
     }
     this.travel(plan, spot, SPEEDS.walk);
+    const door = this.hasDoor(prop, chosen, stay, spot);
+    if (door) {
+      // Opens the door, then gets in and closes it.
+      const opens = plan.end + 0.3;
+      const handle = toWorld(stay, { x: prop.bounds.max[0] * Math.sign(point[0]), z: point[2] });
+      this.turn(plan, heading(plan.position, handle) ?? plan.yaw);
+      if (!this.scene.holding.has(actor.id)) {
+        const height = heightOn(actor, 0.8);
+        const goal: ArmGoal = { reach: { type: "world", at: [handle.x, height, handle.z] } };
+        const side = this.sideToward(plan, handle);
+        this.borrow(plan, armPart(side), goal, plan.end, plan.end + 0.6, 0.3);
+      }
+      this.swingCarDoor(plan, prop, chosen, plan.end + 0.3, true);
+      plan.end = Math.max(plan.end, opens) + SWING_TIME * 0.8;
+    }
     this.turn(plan, stay.yaw);
     const start = plan.end;
+    if (door) this.swingCarDoor(plan, prop, chosen, start + HOP + 0.1, false);
     this.addClip(plan, "sit_down");
     this.releaseLegs(plan, start);
     const from = { x: plan.position.x, z: plan.position.z, yaw: plan.yaw };
     plan.at(plan.start, () => this.scene.contacts.add(`${actor.id} ${vehicle}`));
     plan.at(start, () => {
-      seatInVehicle(this.scene, actor, prop, chosen, start, stay, from);
+      seatInVehicle(this.scene, actor, prop, chosen, start, stay, from, door ? 0.12 : 0.5);
       this.scene.sfx.push({ time: start, sound: "whoosh", volume: 0.3, actor: actor.id });
       const landed = start + HOP * 0.75;
       this.scene.sfx.push({ time: landed, sound: "thud", volume: 0.35, actor: actor.id });
@@ -2642,6 +2889,29 @@ class ShotScheduler {
     return plan;
   }
 
+  /** Whether a seat has its own door, on the side where someone is standing. */
+  private hasDoor(prop: SceneProp, seat: string, stay: Pose, spot: Position): boolean {
+    const x = prop.attach[`seat_${seat}`]?.[0] ?? 0;
+    return prop.parts.some(({ hinge }) => hinge?.seat === seat) && toLocal(stay, spot).x * x > 0;
+  }
+
+  private swingCarDoor(
+    plan: Plan,
+    prop: SceneProp,
+    seat: string,
+    time: number,
+    open: boolean,
+  ): void {
+    plan.at(time, () => {
+      prop.swings.push({ start: time, to: open ? 1 : 0, seat });
+      prop.swings.sort((a, b) => a.start - b.start);
+      const closed = time + SWING_TIME * 0.8;
+      if (open) this.scene.sfx.push({ time, sound: "door_creak", volume: 0.2 });
+      else this.scene.sfx.push({ time: closed, sound: "thud", volume: 0.5 });
+    });
+    plan.linger = Math.max(plan.linger, time + SWING_TIME);
+  }
+
   /** Puts the driver's hands on the wheel or handlebars, unless they're holding something. */
   private holdWheel(
     plan: Pick<Plan, "at" | "use">,
@@ -2650,7 +2920,7 @@ class ShotScheduler {
     start: number,
   ): void {
     if (this.scene.holding.has(actor.id)) return;
-    for (const { part, goal } of wheelGoals(prop)) {
+    for (const { part, goal } of wheelGoals(prop, actor)) {
       plan.at(start, () => insert((actor.parts[part] ??= []), { start, duration: 0.5, goal }));
       plan.use(part);
     }
@@ -2684,10 +2954,19 @@ class ShotScheduler {
       );
     }
     plan.stoodUp = true;
+    const seat = ridesIn(prop.attach).find(
+      (name) => prop.attach[`seat_${name}`]!.join() === ride.seat.join(),
+    );
+    const door = seat !== undefined && this.hasDoor(prop, seat, stay, spot);
+    if (door) {
+      this.swingCarDoor(plan, prop, seat, plan.end, true);
+      plan.end += SWING_TIME * 0.8;
+    }
     const start = plan.end;
     this.liftFromLap(plan);
     this.addClip(plan, "stand_up");
     const { end } = plan;
+    if (door) this.swingCarDoor(plan, prop, seat, end + 0.15, false);
     for (const part of ["torso", "head", "left_arm", "right_arm"] as const) {
       const arm = part === "left_arm" || part === "right_arm";
       if (arm && this.scene.holding.has(actor.id)) continue;
@@ -2702,6 +2981,7 @@ class ShotScheduler {
       const current = actor.rides[actor.rides.length - 1]!;
       current.end = end;
       current.to = spot;
+      current.hop = door ? 0.12 : 0.5;
       this.scene.seated.delete(actor.id);
       this.scene.sfx.push({ time: end - 0.15, sound: "thud", volume: 0.3, actor: actor.id });
     });
@@ -2723,7 +3003,8 @@ class ShotScheduler {
     if (prop.turning === undefined) {
       return this.error(
         [...path, "do"],
-        `"${prop.id}" can't be driven. Use a car, bus, truck, van, kart, motorbike or bicycle.`,
+        `"${prop.id}" can't be driven. Use a car, bus, truck, van, kart, motorbike, bicycle, boat, ` +
+          `plane, helicopter or train.`,
       );
     }
     if (ride.seat.join() !== prop.attach.seat_driver!.join()) {
@@ -2744,9 +3025,23 @@ class ShotScheduler {
       plan.end = Math.max(plan.end, other.start + HOP);
     }
     plan.end = Math.max(plan.end, restsAt(prop, plan.end));
+    // It doesn't leave with a door open.
+    for (const swing of prop.swings) {
+      if (swing.seat !== undefined) plan.end = Math.max(plan.end, swing.start + SWING_TIME);
+    }
     const from = this.scene.stay(prop, plan.end);
     const there = this.locate(target, plan.end);
     if (!from || !there) return undefined;
+    const { travel } = prop;
+    const flying = travel === "air";
+    const hovers = flying && prop.turning < 3; // helicopters
+    if (flying && !hovers && gap(from, there) < SHORTEST_FLIGHT) {
+      return this.error(
+        targetPath,
+        `"${prop.id}" needs at least ${SHORTEST_FLIGHT} m to take off and land.`,
+      );
+    }
+    const cruise = clamp(gap(from, there) * 0.4, 4, 8);
 
     // It stops before it reaches something solid, but drives right onto a spot.
     const { bounds } = prop;
@@ -2758,26 +3053,48 @@ class ShotScheduler {
       return this.error(targetPath, `"${prop.id}" is already next to "${target}".`);
     }
     const riders = new Set(this.ridersOf(prop.id).map(({ actor: rider }) => rider.id));
-    const shapes = this.driveBlockers(prop.id, target, riders, plan.end);
+    const shapes = this.driveBlockers(prop.id, target, riders, plan.end, flying);
     const half = Math.max(0.35, bounds.max[0]) + 0.1;
     let hit: string | undefined;
     const shorten = (points: readonly Position[]) =>
       stop > 0 ? trim(points, Math.max(0.5, pathLength(points) - stop)) : points;
-    const route = planRoute({ x: from.x, z: from.z, yaw: from.yaw }, there, {
-      roads: roadsOf(this.context.world, this.scene.props.values(), plan.end),
-      radius: prop.turning,
-      lane: STREET.lane,
-      blocked: (points) => {
-        hit = undefined;
-        for (const point of fillIn(shorten(points))) {
-          // It's as wide everywhere as its body, and the front and back follow the middle.
-          const found = shapes.find(({ shape }) => covers(shape, point, half));
-          if (found) hit ??= found.id;
-          if (hit) return true;
-        }
-        return false;
-      },
-    });
+    const blocked = (points: readonly Position[]) => {
+      hit = undefined;
+      const all = fillIn(shorten(points));
+      for (const [i, point] of all.entries()) {
+        // Aircraft only have to go around tall things, except while they take off and land.
+        const u = i / Math.max(1, all.length - 1);
+        const low = !flying || (hovers ? u === 1 : u < 0.3 || u > 0.75);
+        // It's as wide everywhere as its body, and the front and back follow the middle.
+        const found = shapes.find(
+          ({ shape }) => (low || shape.bounds.max[1] > cruise - 0.5) && covers(shape, point, half),
+        );
+        if (found) hit ??= found.id;
+        if (hit) return true;
+      }
+      return false;
+    };
+    const pose = { x: from.x, z: from.z, yaw: from.yaw };
+    let route: Position[] | null;
+    let reverse = false;
+    if (travel === "rails") {
+      // Trains only go along their own line.
+      const { x: aside, z: ahead } = toLocal(from, there);
+      if (Math.abs(aside) > 1.5) {
+        return this.error(
+          targetPath,
+          `"${prop.id}" can only go straight forward or back, and "${target}" is ` +
+            `${Math.abs(aside).toFixed(1)} m to the side. Put it in line with the train.`,
+        );
+      }
+      reverse = ahead < 0;
+      route = [{ x: from.x, z: from.z }, toWorld(from, { x: 0, z: ahead })];
+      if (blocked(route)) route = null;
+    } else {
+      const roads =
+        travel === "road" ? roadsOf(this.context.world, this.scene.props.values(), plan.end) : [];
+      route = planRoute(pose, there, { roads, radius: prop.turning, lane: STREET.lane, blocked });
+    }
     if (!route) {
       return this.error(
         targetPath,
@@ -2789,12 +3106,17 @@ class ShotScheduler {
     const points = [...shorten(route)].map(({ x, z }) => ({ x: round(x), z: round(z) }));
     const distance = pathLength(points);
     const start = plan.end;
-    const end = start + driveTime(distance, speed);
-    const drive: DriveSegment = { start, end, path: points, distance, speed };
+    const rise = hovers ? cruise / 2.5 : 0;
+    const end = start + driveTime(distance, speed) + rise * 2;
+    const drive: DriveSegment = {
+      ...{ start, end, path: points, distance, speed },
+      ...(flying && { flight: { height: cruise, rise } }),
+      ...(travel === "rails" && { yaw: from.yaw, reverse }),
+    };
     plan.at(start, () => {
       prop.history.push(drive);
       for (const { ride: current } of this.ridersOf(prop.id)) current.drives.push(drive);
-      if (!hasEngine(prop)) return;
+      if (!hasEngine(prop) && travel === "road") return;
       for (let time = start; time < end - 0.4; time += 0.9) {
         this.scene.sfx.push({ time, sound: "engine", volume: 0.6, actor: actor.id });
       }
@@ -2816,13 +3138,14 @@ class ShotScheduler {
     target: string,
     riders: ReadonlySet<string>,
     t: number,
+    whole = false,
   ): { id: string; shape: Footprint }[] {
     const props = [...this.scene.props.values()].flatMap((prop) => {
       const stay = this.scene.stay(prop, t);
       if (!stay || !prop.obstacle || prop.id === vehicle || prop.id === target) return [];
       // Vehicles can go under things, such as the branches of a tree.
       const low = prop.parts.filter(({ at, size }) => at[1] - size[1] / 2 < VEHICLE_HEIGHT);
-      const bounds = low.length > 0 ? boundsOf(low) : prop.bounds;
+      const bounds = low.length > 0 && !whole ? boundsOf(low) : prop.bounds;
       return [{ id: prop.id, shape: { ...stay, bounds } }];
     });
     const blocks = this.blockShapes(t).map((shape) => ({ id: "a block", shape }));
@@ -3038,6 +3361,17 @@ class ShotScheduler {
     const reach = (other: ActorTrack, side: Side): ArmGoal => ({
       reach: { type: "meet", with: other.id, side, height: "middle" },
     });
+
+    const difference = 1.28 * (actor.body.scale - partner.body.scale);
+    if (found.facing && Math.abs(difference) > 0.15) {
+      // Whoever is much taller leans down.
+      const taller = difference > 0 ? actor : partner;
+      const lean = Math.min(24, Math.abs(difference) * 45);
+      this.setPart(plan, taller, "torso", { lean }, start, 0.7);
+      this.setPart(plan, taller, "torso", null, passed + 0.1, 0.6);
+      if (taller === actor) plan.use("torso");
+      else this.usePartner(plan, taller, start, "torso");
+    }
 
     for (const side of sidesOf(held.hands)) {
       const goal = reach(partner, found.facing ? otherSide(side) : found.theirs);
@@ -3401,11 +3735,13 @@ function roadsOf(world: World, props: Iterable<SceneProp>, t: number): RoadLine[
 }
 
 /** Where a driver's arms go. Handlebars are wider and lower than a steering wheel. */
-function wheelGoals(prop: Pick<SceneProp, "turning">) {
+function wheelGoals(prop: Pick<SceneProp, "turning">, { body }: ActorTrack) {
   const bike = (prop.turning ?? 3) < 2;
   return (["Left", "Right"] as const).map((side) => {
     const s = side === "Left" ? 1 : -1;
-    const at: Vec3 = bike ? [s * 0.25, 0.16, 0.66] : [s * 0.17, 0.36, 0.42];
+    const [x, y, z] = bike ? [0.25, 0.16, 0.66] : [0.17, 0.36, 0.42];
+    // Goals are scaled along with the body, but the wheel isn't.
+    const at: Vec3 = [(s * x!) / body.scale, y! / body.scale, z! / body.scale];
     const goal: ArmGoal = { reach: { type: "lap", at } };
     return { part: armPart(side), goal };
   });
@@ -3420,13 +3756,19 @@ function seatInVehicle(
   start: number,
   { x, z, yaw }: Pose,
   from: Pose,
+  hop = 0.5,
 ): void {
   const seat = prop.attach[`seat_${name}`]!;
   // The sitting clips need their feet this far below the seat, but not under the car.
   const y = Math.max(prop.attach.floor?.[1] ?? 0, seat[1] - 0.45);
-  const ride = { vehicle: prop.id, seat, y, base: { x, z, yaw }, drives: [], from };
+  const ride = { vehicle: prop.id, seat, y, base: { x, z, yaw }, drives: [], from, hop };
   actor.rides.push({ start, end: FOREVER, ...ride });
-  insert(actor.seats, { start, end: FOREVER, height: seat[1] - y });
+  // Tall people sink into the seat, because the cabins are only just high enough for most people.
+  // Smaller people get a booster seat, so that they can see out.
+  const { scale } = actor.body;
+  const booster = prop.attach.floor ? 0.6 * Math.max(0, 1 - scale) : 0;
+  const sink = 0.8 * Math.max(0, scale - 1) - booster;
+  insert(actor.seats, { start, end: FOREVER, height: seat[1] - y - sink });
   scene.seated.set(actor.id, { prop: prop.id, seat: ridesIn(prop.attach).indexOf(name) });
   scene.contacts.add(`${actor.id} ${prop.id}`);
 }
@@ -3437,14 +3779,15 @@ export function startRiding(scene: Scene, actor: ActorTrack, prop: SceneProp, se
   // Long enough ago that they have already got in.
   seatInVehicle(scene, actor, prop, seat, -10, stay, stay);
   if (seat !== "driver") return;
-  for (const { part, goal } of wheelGoals(prop)) {
+  for (const { part, goal } of wheelGoals(prop, actor)) {
     actor.parts[part] = [{ start: -1, duration: 0.5, goal }];
   }
 }
 
 /** The hinge of a door or lid. */
 function hingeOf({ parts }: Pick<SceneProp, "parts">): Hinge | undefined {
-  return parts.find(({ hinge }) => hinge)?.hinge;
+  // Vehicle doors open by themselves when someone gets in or out.
+  return parts.find(({ hinge }) => hinge && hinge.seat === undefined)?.hinge;
 }
 
 /** Whether people walk through it when it's open. Lids turn the other way. */
@@ -3498,8 +3841,9 @@ function isLarge(prop: SceneProp): boolean {
 }
 
 /** Where the arms go to hold something in front of the chest. */
-function carryGoals({ bounds }: SceneProp, hands: Hands) {
-  const width = gripWidth(bounds);
+function carryGoals({ bounds }: SceneProp, hands: Hands, { body }: ActorTrack) {
+  // Goals are scaled along with the body, but the object isn't.
+  const width = gripWidth(bounds) / body.scale;
   return sidesOf(hands).map((side) => {
     const s = side === "Left" ? 1 : -1;
     const x = hands === "both" ? (s * width) / 2 : s * 0.17;
@@ -3526,7 +3870,7 @@ export function startHolding(scene: Scene, actor: ActorTrack, prop: SceneProp): 
   prop.history.push({ start: 0, actor: actor.id, hands });
   scene.holding.set(actor.id, { prop: prop.id, hands });
   scene.contacts.add(`${actor.id} ${prop.id}`);
-  for (const { part, goal } of carryGoals(prop, hands)) {
+  for (const { part, goal } of carryGoals(prop, hands, actor)) {
     actor.parts[part] = [{ start: -1, duration: 0.5, goal }];
   }
 }

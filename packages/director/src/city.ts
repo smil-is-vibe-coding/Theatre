@@ -1,3 +1,4 @@
+import { bodyOf, isChild, type BodyType } from "@theatre/rig";
 import { resolveModel } from "@theatre/assets";
 import { COLORS, type Pack } from "@theatre/schema";
 import type { DriveSegment } from "./drive";
@@ -104,6 +105,7 @@ function planTraffic(
         gripHeight: 0,
         history: [{ start: -1000, ...from, y: 0, yaw: (-lane * Math.PI) / 2 }, drive],
         swings: [],
+        travel: "road",
       };
       if (!meetsStory(car, drive, duration, actors, props)) cars.push(car);
     }
@@ -182,9 +184,36 @@ function planCrowd(
       top: COLORS[pick(CLOTHES, random(`${name} top`)) as keyof typeof COLORS],
       bottom: COLORS[pick(["navy", "gray", "brown", "black"], random(`${name} bottom`)) as "navy"],
     };
+    const type: BodyType = {
+      age: pick(["adult", "adult", "adult", "teen", "elderly", "kid"], random(`${name} age`)),
+      gender: pick(["female", "male"], random(`${name} gender`)),
+      build: pick(["average", "thin", "heavy", "muscular"], random(`${name} build`)),
+      height: pick(["average", "short", "tall"], random(`${name} height`)),
+    };
+    if (isChild(type) && type.build === "muscular") type.build = "average";
+    const hairstyles =
+      type.gender === "female"
+        ? (["long", "bob", "ponytail", "bun", "curly"] as const)
+        : (["short", "buzz", "spiky", "curly", "bald"] as const);
+    const grownUp = type.age === "adult" || type.age === "elderly";
+    const hairstyle = pick(grownUp ? hairstyles : hairstyles.slice(0, 4), random(`${name} style`));
+    if (type.age === "elderly") look.hair = COLORS.gray;
     people.push({
       id: `crowd ${i}`,
       look,
+      shape: {
+        type,
+        hairstyle,
+        outfit: pick(
+          type.gender === "female"
+            ? (["casual", "tshirt", "dress", "shorts"] as const)
+            : (["casual", "tshirt", "suit", "shorts"] as const),
+          random(`${name} outfit`),
+        ),
+        beard: type.gender === "male" && grownUp && random(`${name} beard`) < 0.3,
+        glasses: random(`${name} glasses`) < 0.2,
+      },
+      body: bodyOf(type),
       start: first,
       moves,
       turns: [],

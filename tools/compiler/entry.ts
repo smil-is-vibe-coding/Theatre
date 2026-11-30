@@ -7,7 +7,7 @@ import { formatIssue } from "@theatre/schema";
 import blossoms from "../../examples/scripts/cherry-blossoms.json";
 import coffee from "../../examples/scripts/free-coffee.json";
 import bottle from "../../examples/scripts/message-in-a-bottle.json";
-import { compare, fit, hasUnwantedFire, type Brief } from "./brief";
+import { applyCast, compare, fit, hasUnwantedFire, type Brief } from "./brief";
 
 interface Report {
   /** Whether the script can be played. */
@@ -26,7 +26,8 @@ Object.assign(globalThis, {
     check(draft: string, briefJson: string): string {
       const brief = JSON.parse(briefJson) as Brief;
       const { pack } = brief;
-      const text = brief.duration === undefined ? draft : fit(draft, brief.duration);
+      const whole = brief.cast ? applyCast(draft, brief.cast) : draft;
+      const text = brief.duration === undefined ? whole : fit(whole, brief.duration);
       const { input, timeline, issues } = compileText(text);
       const list = (severity: string) =>
         issues.filter((i) => i.severity === severity).map((i) => formatIssue(input, i));

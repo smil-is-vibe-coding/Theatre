@@ -25,6 +25,8 @@ export interface Part {
   alpha?: number;
   /** Rolls around its own middle as the vehicle moves. */
   wheel?: boolean;
+  /** Spins around a point while the engine is running, such as a rotor or propeller. */
+  spin?: { at: Vec3; axis: "x" | "y" | "z" };
   /** Part of a door or lid. All of an object's hinged parts that share a hinge move together. */
   hinge?: Hinge;
 }
@@ -35,13 +37,15 @@ export interface Hinge {
   axis: "x" | "y" | "z";
   /** How far it opens, in degrees. */
   angle: number;
+  /** The seat that a vehicle's door is for. It opens by itself when someone gets in or out. */
+  seat?: string;
 }
 
 /** Makes parts into a door or lid. */
 export const hinged = (hinge: Hinge, parts: readonly Part[]): Part[] =>
   parts.map((part) => ({ ...part, hinge }));
 
-type Options = Pick<Part, "turn" | "paint" | "glow" | "flame" | "alpha" | "wheel">;
+type Options = Pick<Part, "turn" | "paint" | "glow" | "flame" | "alpha" | "wheel" | "spin">;
 
 const part =
   (shape: Shape) =>

@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Big Dance, Small Teacher",
+    "description": "A bodybuilder needs dance lessons. His teacher is four.",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "indoor",
+    "room": "living_room"
+  },
+  "entities": [
+    {
+      "id": "tank",
+      "archetype": "character",
+      "voice": "male_gravelly",
+      "body": {
+        "gender": "male",
+        "build": "muscular",
+        "height": "tall"
+      },
+      "outfit": "sporty",
+      "look": {
+        "hair": "buzz",
+        "beard": true,
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "red",
+        "bottom_color": "black"
+      },
+      "place": {
+        "type": "at",
+        "x": -1,
+        "z": 0.6
+      },
+      "facing": "pip"
+    },
+    {
+      "id": "pip",
+      "archetype": "character",
+      "voice": "female_bright",
+      "body": {
+        "age": "small_kid",
+        "gender": "female"
+      },
+      "outfit": "dress",
+      "look": {
+        "hair": "pigtails",
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "yellow"
+      },
+      "place": {
+        "type": "at",
+        "x": 0.6,
+        "z": 0.6
+      },
+      "facing": "tank"
+    },
+    {
+      "id": "nana",
+      "archetype": "character",
+      "voice": "female_gentle",
+      "body": {
+        "age": "elderly",
+        "gender": "female",
+        "build": "heavy",
+        "height": "short"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "bun",
+        "glasses": true,
+        "skin_tone": 6,
+        "top_color": "purple"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "sofa"
+      }
+    },
+    {
+      "id": "sofa",
+      "archetype": "sofa",
+      "place": {
+        "type": "at",
+        "x": 1.8,
+        "z": -1.6
+      }
+    },
+    {
+      "id": "lamp",
+      "archetype": "lamp_floor",
+      "place": {
+        "type": "at",
+        "x": 3.4,
+        "z": -1.8
+      }
+    },
+    {
+      "id": "shelf",
+      "archetype": "shelf",
+      "place": {
+        "type": "at",
+        "x": -3.2,
+        "z": -1.6
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "lesson",
+      "actions": [
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "Your knees are too serious.",
+          "style": "strict"
+        },
+        {
+          "actor": "tank",
+          "do": "emote",
+          "t": 1,
+          "face": "worried"
+        },
+        {
+          "actor": "tank",
+          "do": "say",
+          "text": "They're just big.",
+          "style": "quiet and defensive"
+        },
+        {
+          "actor": "nana",
+          "do": "emote",
+          "t": 1.5,
+          "face": "smirk"
+        }
+      ]
+    },
+    {
+      "id": "bargain",
+      "actions": [
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "The wedding is tomorrow. Wiggle.",
+          "style": "firm"
+        },
+        {
+          "actor": "tank",
+          "do": "play",
+          "clip": "dance",
+          "times": 1
+        },
+        {
+          "actor": "pip",
+          "do": "emote",
+          "t": 3.5,
+          "face": "thoughtful"
+        },
+        {
+          "actor": "nana",
+          "do": "play",
+          "clip": "laugh",
+          "t": 5
+        }
+      ]
+    },
+    {
+      "id": "verdict",
+      "actions": [
+        {
+          "actor": "tank",
+          "do": "say",
+          "text": "Better?",
+          "style": "hopeful"
+        },
+        {
+          "actor": "pip",
+          "do": "say",
+          "text": "No. But now you look like you.",
+          "style": "matter of fact"
+        },
+        {
+          "actor": "tank",
+          "do": "emote",
+          "face": "loving"
+        },
+        {
+          "actor": "tank",
+          "do": "hug",
+          "target": "pip",
+          "duration": 2.5
+        },
+        {
+          "actor": "nana",
+          "do": "emote",
+          "t": 2,
+          "face": "happy"
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

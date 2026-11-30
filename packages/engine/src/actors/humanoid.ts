@@ -1,15 +1,17 @@
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
-import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Quaternion } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { GLTFLoaderAnimationStartMode } from "@babylonjs/loaders/glTF/glTFFileLoader";
 import "@babylonjs/loaders/glTF/2.0/glTFLoader";
-import type { ActorLook, ActorState } from "@theatre/director";
-import { BONE_NAMES, BONES, FACE_BONE_NAMES, solveFace, type Pose } from "@theatre/rig";
+import type { ActorLook, ActorShape, ActorState } from "@theatre/director";
+import { boneOffset, BONE_NAMES, BONES, FACE_BONE_NAMES, solveFace, type Pose } from "@theatre/rig";
+import { buildParts, type Part } from "./mesh";
 import { ClipBlender } from "../animation/clipBlender";
 import type { Style } from "../materials/style";
 import type { SetDesign } from "../world/set";
@@ -29,8 +31,20 @@ const LOOK_MATERIALS: Record<string, { part: keyof ActorLook; tint: Color3 }> = 
   shoes: { part: "shoes", tint: Color3.White() },
 };
 
+/** Joints that are farther apart on wider bodies. */
+const WIDENED = ["LeftArm", "RightArm", "LeftUpLeg", "RightUpLeg"];
+
 /** Too small for an outline, which would cover them up. */
-const FINE_DETAILS = new Set(["glint", "blush", "dark", "brows", "tongue", "trim"]);
+const FINE_DETAILS = new Set([
+  "glint",
+  "blush",
+  "dark",
+  "brows",
+  "tongue",
+  "trim",
+  "tie",
+  "frames",
+]);
 
 /** Loads the model once. Any number of characters can then be made from it instantly. */
 export function loadHumanoidModel(scene: Scene, url: string): Promise<AssetContainer> {
@@ -40,16 +54,45 @@ export function loadHumanoidModel(scene: Scene, url: string): Promise<AssetConta
   });
 }
 
+type MeshData = Pick<
+  VertexData,
+  "positions" | "normals" | "indices" | "matricesIndices" | "matricesWeights" | "uvs"
+>;
+const made = new Map<string, (Omit<Part, "mesh"> & { data: MeshData })[]>();
+
+/** Makes the parts of someone's body. People who are the same shape share them. */
+function partsFor(shape: ActorShape, boxy: boolean) {
+  const key = JSON.stringify([shape, boxy]);
+  let parts = made.get(key);
+  if (!parts) {
+    parts = buildParts(shape, boxy).map(({ mesh, ...part }) => ({
+      ...part,
+      data: {
+        positions: mesh.positions,
+        normals: mesh.normals(),
+        // Babylon expects each triangle's corners in the opposite order from model files.
+        indices: mesh.indices.toReversed(),
+        matricesIndices: mesh.joints,
+        matricesWeights: mesh.weights,
+        uvs: mesh.uvs.length > 0 ? mesh.uvs : null,
+      },
+    }));
+    made.set(key, parts);
+  }
+  return parts;
+}
+
 interface Piece {
   mesh: AbstractMesh;
   name: string;
-  /** The model's own colour, in linear space. */
+  /** Its usual colour, in linear space. */
   original: Color3;
   roughness: number;
 }
 
 /** One character on the set, with its own skeleton. */
 export class Humanoid {
+  readonly shapeKey: string;
   /** Placed at the character's feet, facing +Z. */
   private readonly root: TransformNode;
   private readonly entries;
@@ -63,7 +106,9 @@ export class Humanoid {
     private readonly style: Style,
     set: SetDesign,
     id: string,
+    shape: ActorShape,
   ) {
+    this.shapeKey = JSON.stringify(shape);
     this.root = new TransformNode(`actor ${id}`, scene);
     // Clones keep their original names, so that their clips can be found by name.
     this.entries = model.instantiateModelsToScene((name) => name, false, {
@@ -71,16 +116,20 @@ export class Humanoid {
     });
     for (const node of this.entries.rootNodes) node.parent = this.root;
 
-    // The model has a round body and a boxy one. Only one of them is ever shown.
-    const unused = style.boxy ? "body_round" : "body_boxy";
-    for (const mesh of this.root.getChildMeshes()) {
-      if (mesh.name.startsWith(unused)) {
-        mesh.setEnabled(false);
-        continue;
-      }
-      if (!(mesh.material instanceof PBRMaterial)) continue;
-      const { name, albedoColor, roughness } = mesh.material;
-      this.pieces.push({ mesh, name, original: albedoColor.clone(), roughness: roughness ?? 1 });
+    // The model only has a placeholder, which brings its skeleton with it.
+    const placeholder = this.root.getChildMeshes().find(({ skeleton }) => skeleton);
+    if (!placeholder?.skeleton) throw new Error("The humanoid has no skeleton");
+    placeholder.setEnabled(false);
+    for (const part of partsFor(shape, style.boxy)) {
+      const mesh = new Mesh(`${id} ${part.name}`, scene);
+      const data = new VertexData();
+      Object.assign(data, part.data);
+      data.applyToMesh(mesh);
+      mesh.parent = placeholder.parent;
+      mesh.skeleton = placeholder.skeleton;
+      const { name, color, roughness } = part;
+      const original = Color3.FromHexString(color).toLinearSpace();
+      this.pieces.push({ mesh, name, original, roughness });
       // Skinning moves vertices outside the rest-pose bounds that culling would use.
       mesh.alwaysSelectAsActiveMesh = true;
       if (!FINE_DETAILS.has(name)) style.finish(mesh, 0.007);
@@ -116,9 +165,12 @@ export class Humanoid {
   }
 
   /** Moves the character to its final pose. */
-  apply({ x, y, z, yaw, face }: ActorState, pose: Pose): void {
+  apply({ x, y, z, yaw, face, body }: ActorState, pose: Pose): void {
     this.root.position.set(x, y, z);
     this.root.rotation.y = yaw;
+    this.root.scaling.setAll(body.scale);
+    this.bones.get("Head")!.scaling.setAll(body.head);
+    for (const name of WIDENED) this.bones.get(name)!.position.set(...boneOffset(name, body));
     this.bones.get("Hips")!.position.set(...pose.hips);
     for (const [name, [qx, qy, qz, qw]] of Object.entries(pose.rotations)) {
       this.bones.get(name)!.rotationQuaternion = new Quaternion(qx, qy, qz, qw);

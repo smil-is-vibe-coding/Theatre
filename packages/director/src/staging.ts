@@ -1,7 +1,7 @@
 import { blocks, covers, overlap, type Footprint, type Position } from "./footprint";
 import type { Area } from "./layout";
 import { columnsAt } from "./voxels";
-import { firstStay, positionAt, propAt, sampleTimeline, type Timeline } from "./timeline";
+import { firstStay, heightAt, positionAt, propAt, sampleTimeline, type Timeline } from "./timeline";
 
 /** Things shorter than this don't hide anyone's face. */
 const BLOCKING_HEIGHT = 1.1;
@@ -75,8 +75,19 @@ export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Opti
         if (Math.abs(propAt(prop.plan, t).open) > 0.5) continue;
         once(`${id} ${prop.id}`, id, `${id} walks into ${prop.id} at ${secs(t)}.`);
       }
+      const { world } = timeline;
+      if (!riding && world.environment === "outdoor" && world.ground === "water") {
+        once(
+          `${id} water`,
+          id,
+          `${id} is standing on water at ${secs(t)}. Put them in a boat, or use another ground.`,
+        );
+      }
       const block = columns.find(({ x, z, base, top }) => {
-        return base < 1.5 && top > 0 && Math.hypot(a.x - x, a.z - z) < 0.45;
+        // Someone who has climbed up can be on top of blocks, but not inside them.
+        const feet = heightAt(actors[i]!, t);
+        if (base >= feet + 1.5 || top <= feet + 0.1) return false;
+        return Math.hypot(a.x - x, a.z - z) < 0.45;
       });
       if (block) once(`${id} blocks`, id, `${id} walks into a block at ${secs(t)}.`);
       for (let j = i + 1; j < actors.length; j++) {
@@ -85,7 +96,9 @@ export function checkStaging(timeline: Timeline, { areas, contacts, warn }: Opti
           return actors[j]!.rides.some(({ vehicle }) => vehicle === ride.vehicle);
         });
         if (shared && riding) continue;
-        if (Math.hypot(a.x - b.x, a.z - b.z) > BUMP) continue;
+        const size = (actors[i]!.body.scale + actors[j]!.body.scale) / 2;
+        if (Math.hypot(a.x - b.x, a.z - b.z) > BUMP * size) continue;
+        if (Math.abs(heightAt(actors[i]!, t) - heightAt(actors[j]!, t)) > 1.5) continue;
         const other = actors[j]!.id;
         once(`${id} ${other}`, other, `${other} bumps into ${id} at ${secs(t)}.`);
       }

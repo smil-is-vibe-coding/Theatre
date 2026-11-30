@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"time"
 
 	"theatre/api/internal/compiler"
 	"theatre/api/internal/gemini"
@@ -22,6 +23,10 @@ var promptTemplate string
 
 // maxAttempts counts the first draft as well as each correction.
 const maxAttempts = 4
+
+// maxWaits is how many times to wait for Gemini for one request, including planning. It's often only busy
+// for a moment, but asking more often than this would add to the problem.
+const maxWaits = 3
 
 // ErrInvalid means that the model couldn't write a script that works.
 var ErrInvalid = errors.New("the AI could not write a working script")
@@ -44,7 +49,11 @@ type Writer struct {
 	generator Generator
 	checker   Checker
 	system    string
-	places    map[string]compiler.Place
+	// storySystem is the system prompt for planning a story. If it's empty, nothing is planned.
+	storySystem string
+	places      map[string]compiler.Place
+	// busyWait is how long to wait when Gemini is busy, before asking again.
+	busyWait time.Duration
 }
 
 // New returns a writer. The vocabulary, examples and places come from the compiler.
@@ -54,9 +63,16 @@ func New(
 	vocabulary, examples string,
 	places map[string]compiler.Place,
 ) *Writer {
-	system := strings.NewReplacer("{{vocabulary}}", vocabulary, "{{examples}}", examples).
-		Replace(promptTemplate)
-	return &Writer{generator: generator, checker: checker, system: system, places: places}
+	fill := strings.NewReplacer("{{vocabulary}}", vocabulary, "{{examples}}", examples,
+		"{{characters}}", strings.TrimSpace(charactersHelp))
+	return &Writer{
+		generator:   generator,
+		checker:     checker,
+		system:      fill.Replace(promptTemplate),
+		storySystem: fill.Replace(storyTemplate),
+		places:      places,
+		busyWait:    20 * time.Second,
+	}
 }
 
 // Request describes the script to write.
@@ -82,6 +98,8 @@ type Result struct {
 	// Duration is the length of the video in seconds.
 	Duration float64 `json:"duration"`
 	Model    string  `json:"model"`
+	// Logline sums up the story, if it was planned first.
+	Logline string `json:"logline,omitempty"`
 }
 
 // Write writes a script, then checks it and asks for corrections. If some warnings remain after
@@ -98,12 +116,35 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 	if wanted.IsNew {
 		wanted.Pack = &req.Pack
 	}
-	brief := w.describe(req)
+	request := w.describeRequest(req)
+	waits := 0
+	var story *Story
+	if w.storySystem != "" && needsPlan(req) {
+		story = w.plan(ctx, req, request, &waits)
+	}
+	brief := w.describe(req, request)
+	logline := ""
+	if story != nil {
+		plan, err := json.Marshal(story)
+		if err != nil {
+			return Result{}, fmt.Errorf("write story: %w", err)
+		}
+		brief += fmt.Sprintf("\n\nThis story has already been planned and edited:\n<story>\n%s\n"+
+			"</story>\n\nBring it to life. Follow its beats in order, with at least one shot for "+
+			"each. Use every line **word for word**, said by the right character, and don't add "+
+			"any. Show what characters want, hide and feel with faces, looks, poses, pauses and "+
+			"objects, not with extra words. Use its character ids, and copy each character's "+
+			"\"body\", \"outfit\", \"look\" and \"voice\". If part of a beat can't be shown, use "+
+			"the closest thing that has the same meaning.", plan)
+		wanted.Cast = story.Characters
+		wanted.Lines = story.lines()
+		logline = story.Logline
+	}
 
 	var best *Result
 	input := brief
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		reply, err := w.generator.GenerateJSON(ctx, w.system, input)
+		reply, err := w.ask(ctx, w.system, input, &waits)
 		if err != nil {
 			// A script with warnings is better than no script.
 			if best != nil && ctx.Err() == nil {
@@ -124,6 +165,7 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 				Warnings: append([]string{}, report.Warnings...), // never null in JSON
 				Attempts: attempt,
 				Model:    reply.Model,
+				Logline:  logline,
 			}
 			if len(report.Warnings) == 0 {
 				return *best, nil
@@ -147,6 +189,29 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 	return Result{}, ErrInvalid
 }
 
+// ask gets a reply from Gemini, and waits if it's busy. `waits` counts how often it has waited.
+func (w *Writer) ask(ctx context.Context, system, input string, waits *int) (gemini.Reply, error) {
+	reply, err := w.generator.GenerateJSON(ctx, system, input)
+	for errors.Is(err, gemini.ErrBusy) && *waits < maxWaits && w.wait(ctx) {
+		*waits++
+		reply, err = w.generator.GenerateJSON(ctx, system, input)
+	}
+	return reply, err
+}
+
+// wait pauses, and returns false if there isn't enough time left to be worth it.
+func (w *Writer) wait(ctx context.Context) bool {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 3*w.busyWait {
+		return false
+	}
+	select {
+	case <-time.After(w.busyWait):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 // ideaCount is how many places to suggest when the user hasn't chosen one.
 const ideaCount = 5
 
@@ -164,7 +229,8 @@ func (w *Writer) ideas() []string {
 	return labels[:min(ideaCount, len(labels))]
 }
 
-func (w *Writer) describe(req Request) string {
+// describeRequest gives the request, along with everything that the user chose except the style.
+func (w *Writer) describeRequest(req Request) string {
 	request := fmt.Sprintf("<request>\n%s\n</request>", req.Prompt)
 	if size := resolutions[req.Format]; size != nil {
 		request += fmt.Sprintf("\n\nSet \"resolution\" to [%d, %d].", size[0], size[1])
@@ -192,6 +258,11 @@ func (w *Writer) describe(req Request) string {
 			req.Duration, req.Duration*17/10,
 		)
 	}
+	return request
+}
+
+// describe says what to write, for a request that has already been described.
+func (w *Writer) describe(req Request, request string) string {
 	if req.Current != "" {
 		return fmt.Sprintf(
 			"Change this script as requested. Keep everything that the request doesn't affect. "+

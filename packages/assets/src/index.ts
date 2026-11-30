@@ -9,7 +9,9 @@ export {
   type Asset,
   type Life,
   type ResolvedModel,
+  type Travel,
 } from "./manifest";
+export { STAIR } from "./recipes";
 export { boundsOf, type Bounds, type Hinge, type Part, type Vec3 } from "./parts";
 
 /** A moment in a clip that makes a sound. */

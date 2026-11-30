@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "The Higher Echo",
+    "description": "Two brothers argue with an echo, deep in a crystal cave.",
+    "pack": "voxel",
+    "fps": 30,
+    "resolution": [1920, 1080]
+  },
+  "world": {
+    "environment": "outdoor",
+    "biome": "cave"
+  },
+  "spots": [
+    {
+      "id": "below",
+      "relation": {
+        "type": "at",
+        "x": -2.6,
+        "z": 0
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "oz",
+      "archetype": "character",
+      "voice": "female_breezy",
+      "body": {
+        "age": "kid",
+        "gender": "male",
+        "build": "thin"
+      },
+      "outfit": "shorts",
+      "look": {
+        "hair": "spiky",
+        "glasses": true,
+        "top_color": "teal",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "at",
+        "x": -3,
+        "z": 1
+      },
+      "facing": "ben"
+    },
+    {
+      "id": "ben",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "body": {
+        "age": "teen",
+        "gender": "male",
+        "build": "heavy"
+      },
+      "outfit": "tshirt",
+      "look": {
+        "hair": "curly",
+        "top_color": "orange",
+        "bottom_color": "brown"
+      },
+      "place": {
+        "type": "at",
+        "x": -1,
+        "z": 1.6
+      },
+      "facing": "oz"
+    },
+    {
+      "id": "crate",
+      "archetype": "crate",
+      "place": {
+        "type": "at",
+        "x": -5.5,
+        "z": -2
+      }
+    },
+    {
+      "id": "barrel",
+      "archetype": "barrel",
+      "place": {
+        "type": "at",
+        "x": 5.5,
+        "z": -2.5
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "dare",
+      "actions": [
+        {
+          "actor": "oz",
+          "do": "say",
+          "text": "The echo keeps getting the last word.",
+          "style": "annoyed"
+        },
+        {
+          "actor": "ben",
+          "do": "say",
+          "text": "Maybe shout from higher up.",
+          "style": "teasing"
+        },
+        {
+          "actor": "oz",
+          "do": "emote",
+          "face": "thoughtful"
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "actions": [
+        {
+          "actor": "oz",
+          "do": "build",
+          "structure": "stairs",
+          "pos": [2, 0, -3],
+          "duration": 4
+        },
+        {
+          "actor": "ben",
+          "do": "emote",
+          "t": 2,
+          "face": "surprised"
+        }
+      ]
+    },
+    {
+      "id": "climb",
+      "actions": [
+        {
+          "actor": "oz",
+          "do": "climb",
+          "pos": [2, 2, -5]
+        },
+        {
+          "actor": "oz",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "oz",
+          "do": "say",
+          "text": "I win!",
+          "style": "loud and proud"
+        },
+        {
+          "actor": "ben",
+          "do": "look_at",
+          "t": 1,
+          "target": "oz"
+        }
+      ]
+    },
+    {
+      "id": "last_word",
+      "actions": [
+        {
+          "do": "say",
+          "text": "I win... win... win...",
+          "style": "slow and distant"
+        },
+        {
+          "actor": "oz",
+          "do": "emote",
+          "face": "angry",
+          "t": 1.6
+        },
+        {
+          "actor": "ben",
+          "do": "play",
+          "clip": "laugh",
+          "t": 2
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

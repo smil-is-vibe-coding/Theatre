@@ -1,4 +1,5 @@
 import { compileText, PLACES, type Timeline } from "@theatre/director";
+import { EntitySchema } from "@theatre/schema";
 
 /** What the user asked for, apart from the story itself. Everything is optional. */
 export interface Brief {
@@ -13,7 +14,22 @@ export interface Brief {
   prompt?: string;
   /** Whether this is a new scene, rather than a change to one. */
   isNew?: boolean;
+  /** The characters in the planned story. */
+  cast?: CastMember[];
+  /** What the planned story's characters say. */
+  lines?: string[];
 }
+
+interface CastMember {
+  id: string;
+  body?: unknown;
+  outfit?: unknown;
+  look?: unknown;
+  voice?: unknown;
+}
+
+/** How much of a planned story's dialogue can be cut to make it fit. */
+const CUTTABLE = 0.2;
 
 /** How far the length can be from what was asked for, as a fraction of it. */
 const TOLERANCE = 0.08;
@@ -55,6 +71,30 @@ export function fit(text: string, target: number): string {
   return compileText(fitted, {}, { timingOnly: true }).timeline ? fitted : text;
 }
 
+/**
+ * Gives the characters the bodies, clothes, looks and voices from the planned story. Models often
+ * leave these out, which makes everyone look the same. Settings that don't exist are ignored.
+ */
+export function applyCast(text: string, cast: readonly CastMember[]): string {
+  let script: { entities?: unknown };
+  try {
+    script = JSON.parse(text) as typeof script;
+  } catch {
+    return text; // the usual checks explain what's wrong
+  }
+  if (!Array.isArray(script?.entities)) return text;
+  for (const entity of script.entities as (Record<string, unknown> | null)[]) {
+    if (entity?.archetype !== "character") continue;
+    const planned = cast.find(({ id }) => id === entity.id);
+    if (!planned) continue;
+    for (const key of ["body", "outfit", "look", "voice"] as const) {
+      const value = planned[key];
+      if (value && EntitySchema.shape[key].safeParse(value).success) entity[key] = value;
+    }
+  }
+  return JSON.stringify(script);
+}
+
 /** Words for fires and camping, in English, Hindi, and Hindi in English letters. */
 const FIRE =
   /\b(camp(s|ed|ing|ers?|sites?|fires?|grounds?)?|bonfires?|fires?|firesides?|firelight|flames?|marshmallows?|aag|alaa?v)\b|आग|अलाव|कैंप|कैम्प|बोनफायर/iu;
@@ -78,6 +118,23 @@ export function compare(timeline: Timeline, brief: Brief): string[] {
   for (const quote of missing) {
     problems.push(
       `The request has this line, but the script doesn't. Add it word for word: "${quote}"`,
+    );
+  }
+
+  const { lines = [], cast = [] } = brief;
+  const said = spokenText(timeline);
+  const unsaid = lines.filter((line) => !said.includes(` ${simplify(line)} `));
+  if (unsaid.length > lines.length * CUTTABLE) {
+    problems.push(
+      `The script leaves out or changes ${unsaid.length} of the story's lines. Put them back word ` +
+        `for word, in the right places: ${unsaid.map((line) => `"${line}"`).join(", ")}`,
+    );
+  }
+  const absent = cast.filter(({ id }) => !timeline.actors.some((actor) => actor.id === id));
+  if (absent.length > 0) {
+    problems.push(
+      `entities: Add the story's characters, with exactly these ids: ` +
+        absent.map(({ id }) => id).join(", "),
     );
   }
 
@@ -135,18 +192,26 @@ export function quotes(prompt: string): string[] {
 }
 
 function missingQuotes(timeline: Timeline, prompt: string): string[] {
+  const all = spokenText(timeline);
+  return quotes(prompt).filter((quote) => !all.includes(` ${simplify(quote)} `));
+}
+
+/**
+ * Everything that's said, then everything shown on screen. One quote can be split between
+ * several lines, so this joins them all together.
+ */
+function spokenText(timeline: Timeline): string {
   const said = [...timeline.speech]
     .sort((a, b) => a.start - b.start)
     .map(({ text }) => text.replace(/<[^<>]*>/g, " "));
   const shown = timeline.titles.flatMap(({ lines }) => lines);
-  // One quote can be split between several lines, so this joins them all together.
-  const all = ` ${simplify([...said, ...shown].join(" "))} `;
-  return quotes(prompt).filter((quote) => !all.includes(` ${simplify(quote)} `));
+  return ` ${simplify([...said, ...shown].join(" "))} `;
 }
 
 /** Ignores capitals, punctuation and spacing. */
 function simplify(text: string): string {
   return text
+    .replace(/<[^<>]*>/g, " ")
     .toLowerCase()
     .replace(/['’]/g, "")
     .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, " ")

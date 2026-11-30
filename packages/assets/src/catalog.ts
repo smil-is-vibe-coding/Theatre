@@ -86,11 +86,9 @@ const ride = (parts: Part[], height: number, similar?: string, z = -0.2): Entry 
 
 /** A car that people can get into. Larger ones have seats in the back as well. */
 const car = (shape: r.CarShape, similar?: string): Entry => {
-  const { seat, floor, z, length } = r.cabinOf(shape);
+  const { seat, floor } = r.cabinOf(shape);
   const x = (shape.width ?? 1.8) * 0.22;
-  const roomy = length > 1.75;
-  const front = z + (roomy ? Math.min(length / 2 - 0.62, 4) : 0);
-  const back = front - 0.95;
+  const [front, back] = r.rowsOf(shape) as [number, number?];
   return {
     parts: r.car(shape),
     // The driver sits on the right, so cars drive on the left.
@@ -98,11 +96,21 @@ const car = (shape: r.CarShape, similar?: string): Entry => {
       floor: [0, floor, 0],
       seat_driver: [-x, seat, front],
       seat_passenger: [x, seat, front],
-      ...(roomy && { seat_back_right: [-x, seat, back], seat_back_left: [x, seat, back] }),
+      ...(back !== undefined && {
+        seat_back_right: [-x, seat, back],
+        seat_back_left: [x, seat, back],
+      }),
     },
     similar,
   };
 };
+
+/** A boat, aircraft or train. People's feet go on its floor. */
+const craft = ({ parts, seats, floor }: r.Model, similar?: string): Entry => ({
+  parts,
+  attach: { floor: [0, floor, 0], ...seats },
+  similar,
+});
 
 /** A road piece, with the points where other pieces join it. */
 const joins = (parts: Part[], ends: [x: number, z: number][]): Entry => ({
@@ -116,6 +124,12 @@ const like = (similar: string, entry: Entry): Entry =>
 // --- Common to every pack -------------------------------------------------------------------
 
 const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
+  vehicle: {
+    boat: craft(r.boat(4, 1.6, "#c8553d", true)),
+    plane: craft(r.plane(4.2, "#e8b23a")),
+    helicopter: craft(r.helicopter("#3f5f86")),
+    train: craft(r.train(9, "#d8dde0", "#b5483a")),
+  },
   animal: {
     dog: r.quadruped({
       height: 0.5,
@@ -304,6 +318,10 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
     tool_axe: r.tool(0.75, "axe"),
   },
   outdoor: {
+    stairs: {
+      parts: r.stairs(6, 1.5, "#a68a6d"),
+      attach: { bottom: [0, 0, 1.9], top: [0, 1.2, -0.7] },
+    },
     fence: [
       ...[-0.9, 0, 0.9].map((x) => box(WOOD, [0.1, 1, 0.1], [x, 0.5, 0], { paint: true })),
       ...[0.35, 0.75].map((y) => box(WOOD, [2, 0.12, 0.05], [0, y, 0.06], { paint: true })),
@@ -752,8 +770,8 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
         color: "#e0443a",
         wheel: 0.45,
       }),
-      boat_toy: ride(r.boat(2.6, 1.2, "#3c78d8", false), 0.5),
-      plane_toy: ride(r.aircraft(3, "#e0443a", true), 0.6),
+      boat_toy: craft(r.boat(2.8, 1.25, "#3c78d8", false), "boat"),
+      plane_toy: craft(r.plane(3.4, "#e0443a"), "plane"),
     },
   },
   urban: {
@@ -856,8 +874,7 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
       }),
       motorbike: ride(r.cycle(2.1, "#2f3440", 0.62, true), 0.85),
       bicycle: ride(r.cycle(1.75, "#3c8f7d", 0.68, false), 0.9),
-      helicopter: ride(r.aircraft(8, "#3f5f86", false), 1.3),
-      boat_speed: ride(r.boat(5.5, 2, "#e9ecef", true), 0.8),
+      boat_speed: craft(r.boat(5.5, 2, "#e9ecef", true), "boat"),
     },
     road: {
       road_straight: joins(
@@ -1245,16 +1262,7 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
       vending_machine_jp: r.machine("#e9edf0", 1, 1.85, 0.7),
     },
     vehicle: {
-      train_car: ride(
-        [
-          box("#e8ecee", [2.8, 2.8, 12], [0, 2, 0], { paint: true }),
-          box("#4f9c7a", [2.84, 0.35, 12.02], [0, 1.2, 0]),
-          ...[-4.5, -2.7, 2.7, 4.5].map((z) => box(GLASS, [2.86, 0.9, 1.3], [0, 2.4, z])),
-          ...[-0.9, 0.9].map((z) => box("#c5ced2", [2.86, 2.1, 1.1], [0, 1.75, z])),
-          box(DARK, [2.2, 0.6, 10], [0, 0.3, 0]),
-        ],
-        1.2,
-      ),
+      train_car: craft(r.train(12, "#e8ecee", "#4f9c7a"), "train"),
       bicycle_city: ride(r.cycle(1.75, "#5b86b8", 0.68, false), 0.9, "bicycle"),
     },
   },

@@ -21,21 +21,25 @@ The request may be one sentence, or a full screenplay. Either way, every detail 
 - "world": where the scene happens. See "Choosing the place". It's one of these:
   - Outside: {"environment": "outdoor", "ground": ..., "sky": ..., "backdrop": ..., "weather": ...}. "backdrop" is what's far away. "weather" is optional, and can be "rain" or "snow". Both make the daytime sky cloudy, and rain also makes a sound. Use the "snow" ground with snow.
   - A city road: the same as outside, plus "street": "straight" or "crossroads", and optionally "traffic" and "crowd" ("light" or "busy") for cars and people in the background. Use the "stone" ground and the "city" backdrop. See "Streets and vehicles".
-  - A world made of blocks: {"environment": "outdoor", "biome": ..., "sky": ..., "weather": ...}. Only use this if the request asks for blocks, voxels or building with blocks. It has its own ground, so don't use "ground", "backdrop" or "street". Keep objects within 11 m to each side. See "Building with blocks".
+  - A world made of blocks: {"environment": "outdoor", "biome": ..., "sky": ..., "weather": ...}. The "cave" biome is dark and rocky, with crystals and ore. Only use a block world if the request asks for blocks, voxels, building with blocks, or a cave. It has its own ground, so don't use "ground", "backdrop" or "street". Keep objects within 11 m to each side. See "Building with blocks".
   - Inside: {"environment": "indoor", "room": ..., "sky": ...}. Rooms have walls, a floor, lighting and decorations. "sky" is what's outside the windows, and lamps light the room at sunset and at night. Don't use "ground" or "backdrop" here.
   - Leave "world" out for a theatre stage, but only for performances, or if the request asks for a stage.
 - "subtitles" (optional): {"style", "position", "highlight", "size", "uppercase"}. "style" is "reel" (best for vertical video), "box", "classic" or "none". "position" is "bottom", "middle" or "top". "highlight" is a color that suits the mood.
 - "narrator" (optional): the voice for lines that no character says.
 - "spots": named places, such as {"id": "gate_side", "relation": {"type": "right_of", "target": "gate"}}.
 - "entities": the characters and objects.
-  - A character: {"id", "archetype": "character", "voice", "look": {...}, "place": ..., "facing": ...}. "look" can have "skin_tone" (1 to 6), "hair_color", "top_color", "bottom_color" and "shoe_color". Give each character a different look and a voice that suits them. Don't use "body", "outfit" or "variant" for characters.
-  - An object: {"id", "archetype", "place", "facing", "variant"}. "variant" is optional. It is a color name, or "small" or "large" for animals. Objects and animals can't move or act by themselves, but characters can use objects and carry small ones, including small animals.
+  - A character: {"id", "archetype": "character", "voice", "body", "outfit", "look": {...}, "place": ..., "facing": ...}. Make characters clearly different from each other, with ages, bodies, hair, clothes and voices that suit the story. Don't use "variant" for characters. See "Characters".
+  - An object: {"id", "archetype", "place", "facing", "variant"}. "variant" is optional. It is a color name, or "small" or "large" for animals. Puppies, kittens and other young animals must be "small", and so must any animal that a child carries. Objects and animals can't move or act by themselves, but characters can use objects and carry small ones, including small animals.
   - "facing" is the id of something, "audience", or an angle in degrees.
 - "shots": each has "id", "camera" and "actions". They play in order, and everyone stays where the last shot left them. They also keep sitting, holding hands, carrying things and their expressions.
   - Leave out "duration". Each shot then lasts exactly as long as it needs.
   - Usually leave out "camera", or use {"type": "auto"}. See "Directing the camera".
   - "transition": "fade" starts the shot by fading in from black. "fade_out": true ends it by fading to black. Use them for the first and last shots, or when time passes.
 - Every id must be unique, and can only use letters, numbers, _ and -. Spots and entities share one set of ids.
+
+# Characters
+
+{{characters}}
 
 # Choosing the place
 
@@ -66,7 +70,7 @@ Place one or two main things exactly, then describe everything else relative to 
 - {"type": "at_spot", "spot"}
 - {"type": "around", "target", "radius", "count"} or {"type": "scatter", "area": "background" | "left" | "right" | "all", "count"}: makes copies called id_1, id_2 and so on. Scatter is good for trees.
 
-Distances are in meters. The audience looks toward -z. x goes from left (-) to right (+), and z from the back (-) to the front (+). Angle 0 faces the audience, 90 faces +x and -90 faces -x. Characters are 1.7 m tall. The camera is in front, so anything taller than 1 m must be behind the characters or well off to the side. Put buildings at z = -10 or farther back. Keep characters within 2.5 m of the center, or within 1.6 m for vertical video, so that they look large. Vertical video is narrow, so keep groups close together.
+Distances are in meters. The audience looks toward -z. x goes from left (-) to right (+), and z from the back (-) to the front (+). Angle 0 faces the audience, 90 faces +x and -90 faces -x. Average adults are 1.7 m tall, and small children are only 1 m. The camera is in front, so anything taller than 1 m must be behind the characters or well off to the side. Put buildings at z = -10 or farther back. Keep characters within 2.5 m of the center, or within 1.6 m for vertical video, so that they look large. Vertical video is narrow, so keep groups close together.
 
 For people sitting in a group, arrange the seats in a half circle that is open to the camera, turned a little toward each other. Leave at least 0.8 m in front of each seat for their legs. Put tables beside or behind the seats. Anything that they gather around must be low, and in front of them. Never put anyone between the camera and the rest of the group.
 
@@ -99,9 +103,11 @@ Using things (they walk over first if they need to):
 Streets and vehicles:
 
 - The street goes from side to side at z -6, with pavements along z -1.5 and z -10.8. "crossroads" adds one from back to front at x 6, so keep people and objects at x 1 or less, or on a pavement. Keep characters at z -2 to 2, in front of the street. Put buildings at z -20 or farther back. The street already has road markings, zebra crossings, traffic lights and lamps, so don't add those.
-- enter_vehicle: "vehicle", and optionally "seat". They walk to it and hop in. Vehicles have "rides" in the list below, which is how many people fit. Leave 1 m clear on both sides of them.
-- drive_to: "target", and optionally "speed" (the usual ones, or up to 18 m/s). Only the driver can do this, and only in vehicles marked "drives". They use the roads, keep to the left, turn corners properly and stop before they hit their target. Everyone in the vehicle goes too. Good targets are the street's own spots. To drive through the junction, start in the near lane at x 16 and go to "street_left" or "cross_back".
-- exit_vehicle: waits until it stops, then hops out. People also get out by themselves before they walk.
+- enter_vehicle: "vehicle", and optionally "seat". They walk to it and get in, and car doors open and close by themselves. Vehicles have "rides" in the list below, which is how many people fit. Leave 1 m clear on both sides of them.
+- drive_to: "target", and optionally "speed" (the usual ones, or up to 18 m/s). Only the driver can do this, and only in vehicles marked "drives", "sails", "rails" or "flies". Those marked "drives" use the roads, keep to the left, turn corners properly and stop before they hit their target. Everyone in the vehicle goes too. Good targets are the street's own spots. To drive through the junction, start in the near lane at x 16 and go to "street_left" or "cross_back".
+- exit_vehicle: waits until it stops, then gets out. People also get out by themselves before they walk.
+- Boats ("sails") need the "water" ground. Everyone there has to be in a boat the whole time, and there's nothing to walk on.
+- Planes and helicopters ("flies") take off, fly over things up to 3 m tall, and land at the target. Planes need at least 14 m, with a clear runway at both ends, so start at x -12 and land at x 12. Helicopters only need a clear place to land, 4 m from anything else. Trains ("rails") only go straight forward or back, so put the target directly in line with them. Place all of these at z -5 or farther back, facing 90.
 - People can talk, look around and make faces while they ride. Use "auto" for driving, or "medium" to show someone talking inside. A "wide" shot follows the vehicle. Use the "car_horn" sound sparingly.
 - Cars, buses, trucks and most road pieces need the "urban" style, or no style. Drive carefully: never hit people with vehicles.
 
@@ -111,6 +117,10 @@ Building with blocks (outdoors or on the stage. It looks best with the "voxel" s
 - build: "structure", "pos" (the middle of its front edge, with y 0), and optionally "size" [width, height, depth], "block" (its walls), "trim" (its corners and roof) and "duration". Match the materials in the request: a stone tower needs "block": "stone", for example. Builds all of it, one block at a time, in 3 to 13 seconds. **Always use this for houses, towers, walls, stairs, pyramids and bridges, instead of lots of single blocks.** Put "pos" at z -2 or less. Leave the whole area empty, with 2 m clear on both sides and in front. Houses have a doorway in the middle of the front, so afterward people can walk inside to a spot.
 - place_block: "pos", "block". break_block: "pos". They walk over and do it, for one block at a time. Without an "actor", it happens by itself at "t".
 - While someone builds, other people can talk, cheer and watch from at least 2 m away.
+
+Climbing:
+
+- climb: either "target" (something marked "climbs", such as stairs) or "pos" (a block to stand on top of). Each block on the way can only be 1 higher than the last, so build "stairs" first. For the default block stairs at [x, 0, z], the top is [x, 2, z - 2]. They stay up there, and climb back down by themselves before they walk anywhere. Good for speeches, views and winning moments. Only one person fits at the top of stairs. Don't use hugs or objects up there.
 
 Moving things (real physics: they bounce, roll, tip over and knock into each other, with sounds). Only things marked "loose" below can move:
 

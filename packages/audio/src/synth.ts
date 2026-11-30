@@ -154,6 +154,16 @@ const SURFACES: Record<Ground, Surface> = {
     crunch: 0.2,
     ring: 0,
   },
+  water: {
+    thump: 0.3,
+    pitch: 70,
+    texture: 0.9,
+    frequency: 900,
+    q: 0.6,
+    length: 0.05,
+    crunch: 0,
+    ring: 0,
+  },
   dirt: {
     thump: 0.6,
     pitch: 72,

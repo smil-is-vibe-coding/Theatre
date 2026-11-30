@@ -203,7 +203,7 @@ Every asset has: `id`, `archetype`, `pack`, `rig`, `file`, `bounds`, `pivot` (fe
 
 ### 7.1 Characters (all packs)
 
-- Body types: `adult_male`, `adult_female`, `teen`, `kid`, `elderly`, `large_build`
+- Body: any mix of age (`small_kid`, `kid`, `teen`, `adult`, `elderly`), gender, build (`thin`, `average`, `heavy`, `muscular`) and height
 - Outfit sets (swappable meshes or textures): `casual`, `formal`, `school_uniform`, `police`, `doctor`, `chef`, `worker`, `farmer`, `athlete`, `soldier_generic`, `royal`, `villain_dark`, `superhero_generic` (original design only)
 - Customizable: skin tone, hair style (6+), hair colour, outfit colours
 - Face: neutral, happy, sad, angry, surprised, scared (blendshapes or texture swap per pack)
@@ -329,7 +329,7 @@ Engine agnostic JSON. Units: meters, seconds, degrees. Y is up. Lives in `packag
     {
       "id": "kid",
       "archetype": "character",
-      "body": "kid",
+      "body": { "age": "kid", "gender": "male" },
       "outfit": "casual",
       "look": { "hair": "short", "hair_color": "brown", "skin_tone": 3 },
       "place": { "type": "at_spot", "spot": "park" },
@@ -338,7 +338,7 @@ Engine agnostic JSON. Units: meters, seconds, degrees. Y is up. Lives in `packag
     {
       "id": "mom",
       "archetype": "character",
-      "body": "adult_female",
+      "body": { "gender": "female" },
       "outfit": "casual",
       "place": { "type": "at_spot", "spot": "home_door" }
     },

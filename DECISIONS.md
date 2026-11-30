@@ -321,19 +321,19 @@ layered, faces don't change, there is no speech, and shots need a duration.
   vehicles try a tighter turn, so that they can turn around in a narrow street.
 - **They drive on the left,** because the driver's seat is on the right.
 - **Each ride has its own copy of the vehicle's trips,** so a person's position still only depends on
-  the time. People hop in and out, because the doors don't open.
+  the time. People hopped in and out until Phase 8 added doors.
 - **Cars have real cabins now.** The old ones were solid, and shorter than a person.
 - **The street's size and posts are each set in one place,** for drawing, driving, walking and cameras.
   At first, cameras didn't know about the traffic lights, and one filled a shot.
 - **Background traffic and people use the same data as the story,** and the same random numbers every
   time. A car that would hit someone or something in the story is left out. Background cars are
   empty, so their windows are dark. They ignore the traffic lights, which never change.
-- **Boats, planes, helicopters and trains can't be driven yet,** but people can sit in them.
+- **Boats, planes, helicopters and trains** couldn't be driven until Phase 8.
 
 ### Worlds made of blocks
 
 - **The look is our own:** 8 by 8 large pixels, in our own colors. Nothing is copied from any game.
-- **The middle is always flat,** and hills start outside it. People can't climb blocks yet.
+- **The middle is always flat,** and hills start outside it. Climbing came in Phase 8.
 - **Greedy meshing joins matching faces into bigger ones.** Tests compare it with a simple method that
   can't miss any. In a forest, it needs less than half as many. Only chunks that change are rebuilt.
 - **Tests didn't notice that faces pointed the wrong way.** We only saw it in a render.
@@ -351,3 +351,55 @@ layered, faces don't change, there is no speech, and shots need a duration.
   scenes, 32 stayed exactly the same, and one moved by about 1 mm.
 - **None of the AI's examples use vehicles or blocks.** In our small test with
   `gemini-3.5-flash-lite`, all 4 requests for them used them, and none of the 3 quiet stories did.
+
+## Phase 8, characters and stories
+
+### Characters
+
+- **`body` is a mix of age, gender, build and height.** PLAN.md had a short list of body types, but
+  that couldn't describe someone like a tall, heavy, elderly woman. It was never supported, so no
+  scripts needed to change.
+- **A body scales the whole skeleton.** It also changes the size of the head and the width of the
+  shoulders and hips. Animations still fit, because they only use rotations and the hips' position.
+  Reaching is worked out at the normal size, after dividing by the scale.
+- **Everyone's hips go in the same place on a seat.** Smaller people are moved back and up when
+  they're drawn, and their feet don't reach the floor. Children get booster seats in vehicles with
+  floors. Tall people sink into vehicle seats, so that their heads fit.
+- **Much taller people bend down** to touch someone. Where hands meet depends on both people's arms.
+- **The engine builds the body, hair and clothes.** There are too many combinations to keep in the
+  model file, which now only has the skeleton, the animations and a hidden triangle that makes the
+  skeleton load. Babylon needs triangles in code-built meshes in the opposite order from glTF.
+- **Scenes that don't use `body` are the same as before.** I compared every pose, prop and camera in 33
+  scenes, every half second, before and after adding bodies. Later changes to cars, such as doors
+  and where people stand beside them, do change scenes that use those.
+- **Children use women's voices,** because there are no child voices.
+
+### Stories
+
+- **The story is planned and edited before the script is written.** Writing everything at once led
+  to simple plots, and dialogue that explained them.
+- **Code finds weak spots before the edit.** It's free and reliable. It never criticises lines from
+  the user's request.
+- **Code adds the planned characters to the script.** Models often leave out bodies and clothes.
+- **Up to 20% of the planned lines can be cut,** so that a long script can be made to fit.
+- **Planning is optional, and limited to 100 seconds.** A review only starts in the first 60 seconds.
+- **A plan that can't be used gets one more try.** Models sometimes make mistakes in the JSON.
+- **Phase 8 isn't finished.** PLAN.md asks for five ideas that mostly work without edits. Early tests
+  gave one out of five, but the code changed between them and Gemini was often overloaded. Next, the
+  AI needs to avoid stories about objects we don't have. Then all five need to be tested again on
+  the same version, including the full `pnpm story` command.
+- **There's no Claude version or provider interface yet.** PLAN.md lists both, but Claude needs a paid
+  key, and nobody has asked for it. `writer.Generator` is already a small interface that another
+  provider could use.
+- **`pnpm story` runs the Go writer, then the renderer.** The AI code is only in Go.
+
+### Climbing, vehicles and caves
+
+- **A walk can also say how high someone is along the way.** They stay up there after climbing. Before
+  they walk anywhere else, they come back down.
+- **Vehicle doors each belong to a seat,** so they move separately. `open` and `close` don't use them.
+- **Aircraft height only depends on the trip and the time.** Helicopters go straight up and down, and
+  planes climb as they move. They don't tilt yet.
+- **Boats, planes, helicopters and trains were rebuilt,** because riders were inside solid parts.
+- **Caves keep the same space clear as other block worlds,** so people can build in them. Cameras stay
+  below the roof.

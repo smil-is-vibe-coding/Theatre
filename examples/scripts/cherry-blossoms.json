@@ -29,12 +29,18 @@
     {
       "id": "yuki",
       "archetype": "character",
+      "body": {
+        "gender": "male",
+        "height": "tall"
+      },
+      "outfit": "casual",
       "look": {
         "skin_tone": 1,
         "hair_color": "black",
         "top_color": "navy",
         "bottom_color": "gray",
-        "shoe_color": "black"
+        "shoe_color": "black",
+        "hair": "spiky"
       },
       "voice": "male_friendly",
       "place": {
@@ -47,12 +53,18 @@
     {
       "id": "hana",
       "archetype": "character",
+      "body": {
+        "gender": "female",
+        "height": "short"
+      },
+      "outfit": "dress",
       "look": {
         "skin_tone": 2,
         "hair_color": "auburn",
         "top_color": "pink",
         "bottom_color": "white",
-        "shoe_color": "red"
+        "shoe_color": "red",
+        "hair": "bob"
       },
       "voice": "female_gentle",
       "place": {

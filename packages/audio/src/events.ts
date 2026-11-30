@@ -4,6 +4,7 @@ import {
   positionAt,
   sampleTimeline,
   weightAt,
+  type ActorTrack,
   type ClipSegment,
   type SfxPlan,
   type Timeline,
@@ -42,7 +43,7 @@ export function soundEvents(timeline: Timeline): SoundEvent[] {
 
   for (const actor of timeline.actors) {
     for (const segment of [...actor.clips, ...actor.gestures]) {
-      for (const { time, cue } of cueTimes(segment)) {
+      for (const { time, cue } of cueTimes(actor, segment)) {
         add(time, cue.sound, cue.volume, positionAt(actor, time).x);
       }
       // The last step of a walk brings the feet together.
@@ -65,15 +66,15 @@ export function soundEvents(timeline: Timeline): SoundEvent[] {
 }
 
 /** When each of a clip's cues happens. Skips any while the clip is still fading in or out. */
-function cueTimes(segment: ClipSegment): { time: number; cue: ClipCue }[] {
+function cueTimes(actor: ActorTrack, segment: ClipSegment): { time: number; cue: ClipCue }[] {
   const { cues = [] } = HUMANOID_CLIPS[segment.clip]!;
   const found: { time: number; cue: ClipCue }[] = [];
   if (cues.length === 0) return found;
-  const total = loopsAt(segment, segment.end);
+  const total = loopsAt(actor, segment, segment.end);
   for (let loop = 0; loop <= total; loop++) {
     for (const cue of cues) {
       if (loop + cue.at >= total) continue;
-      const time = timeAtLoop(segment, loop + cue.at);
+      const time = timeAtLoop(actor, segment, loop + cue.at);
       if (weightAt(segment, time) >= 0.5) found.push({ time, cue });
     }
   }
@@ -81,12 +82,12 @@ function cueTimes(segment: ClipSegment): { time: number; cue: ClipCue }[] {
 }
 
 /** Finds when a clip reaches a point. Walks speed up and slow down, so this has to search. */
-function timeAtLoop(segment: ClipSegment, loops: number): number {
+function timeAtLoop(actor: ActorTrack, segment: ClipSegment, loops: number): number {
   let low = segment.start;
   let high = segment.end;
   for (let i = 0; i < 30; i++) {
     const middle = (low + high) / 2;
-    if (loopsAt(segment, middle) < loops) low = middle;
+    if (loopsAt(actor, segment, middle) < loops) low = middle;
     else high = middle;
   }
   return high;

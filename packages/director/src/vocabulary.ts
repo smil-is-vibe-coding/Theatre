@@ -18,20 +18,23 @@ export function describeVocabulary(): string {
 
   const groups = new Map<string, string[]>();
   for (const { id, category, packs, attach } of CATALOG.values()) {
-    const { bounds, parts, loose, turning } = resolveModel(id, undefined)!;
+    const { bounds, parts, loose, turning, travel } = resolveModel(id, undefined)!;
     const { min, max } = bounds;
     const [w, h, d] = [0, 1, 2].map((i) => Number((max[i]! - min[i]!).toFixed(1)));
     const where = packs === "all" ? "" : ` only:${packs.join("+")}`;
     const seats = Object.keys(attach).filter((name) => name.startsWith("seat")).length;
-    const spots = Object.keys(attach).filter((name) => !/^(seat|grip)/.test(name));
+    const spots = Object.keys(attach).filter((name) => !/^(seat|grip|top|bottom|floor)/.test(name));
     const rides = ridesIn(attach);
     const extra =
       (seats > 0 && category !== "vehicle" ? ` seats:${seats}` : "") +
       (spots.includes("keyboard") ? " keyboard" : "") +
       (rides.length > 0 ? ` rides:${rides.length}` : "") +
-      (turning !== undefined ? " drives" : "") +
+      (turning !== undefined
+        ? { road: " drives", water: " sails", rails: " rails", air: " flies" }[travel]
+        : "") +
+      (attach.top ? " climbs" : "") +
       (loose ? " loose" : "") +
-      (parts.some(({ hinge }) => hinge) ? " opens" : "") +
+      (parts.some(({ hinge }) => hinge && !hinge.seat) ? " opens" : "") +
       (category === "building" ? ` spots:${spots.join("+")}` : "");
     const entry = `${id} ${w}x${h}x${d}${extra}${where}`;
     groups.set(category, [...(groups.get(category) ?? []), entry]);

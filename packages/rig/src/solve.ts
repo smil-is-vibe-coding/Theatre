@@ -1,3 +1,4 @@
+import { DEFAULT_BODY, type Body } from "./body";
 import { armAt, ARM_REACH, legAt, outward, reachWith, stepWith, type Side } from "./ik";
 import {
   add,
@@ -20,7 +21,7 @@ import {
   type Quat,
   type Vec3,
 } from "./math";
-import { BONES, poseTransform, type Pose } from "./skeleton";
+import { boneOffset, poseTransform, type Pose } from "./skeleton";
 
 /*
  * Adds detail to people's animated poses: posture, looking at things, and reaching for objects
@@ -130,6 +131,7 @@ export interface Person {
   y?: number;
   z: number;
   yaw: number;
+  body?: Body;
   /** The animated pose, which the parts are added to. */
   pose: Pose;
   parts: PartBlends;
@@ -141,7 +143,11 @@ export interface Person {
 
 export interface SolvedPerson {
   pose: Pose;
-  /** Finds a point on the body in the world, from its offset from a bone. */
+  body: Body;
+  /**
+   * Finds a point on the body in the world, from its offset from a bone. The offset is in meters
+   * before scaling, so the same offset finds the same place on everyone.
+   */
   locate(bone: string, offset?: Vec3): Vec3;
 }
 
@@ -158,11 +164,14 @@ export function solvePeople(people: Person[]): Map<string, SolvedPerson> {
   for (const person of people) {
     const pose: Pose = { hips: person.pose.hips, rotations: { ...person.pose.rotations } };
     const turn = rotY(person.yaw);
+    const body = person.body ?? DEFAULT_BODY;
     solved.set(person.id, {
       pose,
+      body,
       locate(bone, offset = [0, 0, 0]) {
-        const joint = poseTransform(pose, bone);
-        const point = add(joint.position, rotate(joint.rotation, offset));
+        const joint = poseTransform(pose, bone, body);
+        const local = bone === "Head" ? scale(offset, body.head) : offset;
+        const point = scale(add(joint.position, rotate(joint.rotation, local)), body.scale);
         return add([person.x, person.y ?? 0, person.z], rotate(turn, point));
       },
     });
@@ -170,6 +179,7 @@ export function solvePeople(people: Person[]): Map<string, SolvedPerson> {
   // Each step uses the results of the ones before it, for everyone. Arms come last, because
   // hands can only meet once both people's shoulders have stopped moving.
   for (const person of people) solveLowerBody(person, solved.get(person.id)!.pose);
+  for (const person of people) spreadArms(solved.get(person.id)!);
   for (const person of people) solveTorso(person, solved.get(person.id)!.pose);
   for (const person of people) solveHead(person, solved);
   // Work out every arm's target before moving any of them, so that the order doesn't matter.
@@ -191,15 +201,15 @@ function turnBone(pose: Pose, bone: string, extra: Quat): void {
 
 // --- Posture ------------------------------------------------------------------------------
 
-function solveLowerBody({ parts, lift = 0 }: Person, pose: Pose): void {
-  const crouch = amount(parts.body, "crouch") - lift;
+function solveLowerBody({ parts, lift = 0, body = DEFAULT_BODY }: Person, pose: Pose): void {
+  const crouch = amount(parts.body, "crouch") - lift / body.scale;
   const sway = amount(parts.body, "sway");
   if (crouch !== 0 || sway !== 0) {
     // Remember where the feet are, move the hips, then bend the legs to put the feet back.
-    const feet = SIDES.map((side) => poseTransform(pose, `${side}Foot`));
+    const feet = SIDES.map((side) => poseTransform(pose, `${side}Foot`, body));
     pose.hips = add(pose.hips, [-sway, -crouch, 0]);
     SIDES.forEach((side, i) => {
-      const hip = add(pose.hips, BONES[`${side}UpLeg`]!.offset);
+      const hip = add(pose.hips, boneOffset(`${side}UpLeg`, body));
       const ankle = subtract(feet[i]!.position, hip);
       setLeg(pose, side, stepWith(ankle, feet[i]!.rotation));
     });
@@ -233,6 +243,17 @@ function setLeg(
   pose.rotations[`${side}UpLeg`] = upLeg;
   pose.rotations[`${side}Leg`] = leg;
   pose.rotations[`${side}Foot`] = foot;
+}
+
+/** Holds hanging arms away from a wide body. Raised arms don't need it. */
+function spreadArms({ pose, body }: SolvedPerson): void {
+  if (body.arms === 0) return;
+  for (const side of SIDES) {
+    const s = outward(side);
+    const arm = pose.rotations[`${side}Arm`] ?? IDENTITY;
+    const down = clamp(-rotate(arm, [s, 0, 0])[1], 0, 1);
+    turnBone(pose, `${side}Arm`, rotZ(s * body.arms * down));
+  }
 }
 
 function solveTorso({ parts: { torso } }: Person, pose: Pose): void {
@@ -278,7 +299,7 @@ function solveHead(person: Person, solved: Map<string, SolvedPerson>): void {
 // --- Arms ---------------------------------------------------------------------------------
 
 function solveArms(person: Person, solved: Map<string, SolvedPerson>): Record<string, Quat> {
-  const { pose } = solved.get(person.id)!;
+  const { pose, body } = solved.get(person.id)!;
   const result: Record<string, Quat> = {};
   for (const [side, armBlend, handBlend] of [
     ["Left", person.parts.left_arm, person.parts.left_hand],
@@ -303,9 +324,10 @@ function solveArms(person: Person, solved: Map<string, SolvedPerson>): Record<st
         const shoulder = solved.get(person.id)!.locate(`${side}Arm`);
         // People let go of each other as they move apart, instead of stretching.
         const apart = Math.hypot(...subtract(target, shoulder));
-        const grip = isContact(goal.reach) ? 1 - smoothstep(0.5, 0.64, apart) : 1;
+        const grip = isContact(goal.reach) ? 1 - smoothstep(0.5, 0.64, apart / body.scale) : 1;
         const frame = mul(rotY(person.yaw), poseTransform(pose, `${side}Shoulder`).rotation);
-        const hand = reachWith(side, rotate(inverse(frame), subtract(target, shoulder)));
+        const offset = scale(subtract(target, shoulder), 1 / body.scale);
+        const hand = reachWith(side, rotate(inverse(frame), offset));
         return {
           arm: slerp(animated.arm, hand.arm, grip),
           foreArm: slerp(animated.foreArm, hand.foreArm, grip),
@@ -342,13 +364,17 @@ function findTarget(
     case "world":
       return target.at;
     case "chest":
-      return add(self.locate("Spine2"), rotate(rotY(person.yaw), target.at));
+      return add(
+        self.locate("Spine2"),
+        rotate(rotY(person.yaw), scale(target.at, self.body.scale)),
+      );
     case "mouth":
       return self.locate("Head", [outward(side) * 0.06, -0.06, 0.2]);
     case "lap": {
       const lift = target.tap ? typing(person.time, side) : 0;
       const [x, y, z] = target.at;
-      return add(self.locate("Hips"), rotate(rotY(person.yaw), [x, y + lift, z]));
+      const at = scale([x, y + lift, z], self.body.scale);
+      return add(self.locate("Hips"), rotate(rotY(person.yaw), at));
     }
     case "tap":
       return add(target.at, [0, typing(person.time, side), 0]);
@@ -359,7 +385,7 @@ function findTarget(
       const point = (solved.get(target.of) ?? self).locate(bone, offset);
       // The palm should touch the point, so the wrist stops short of it.
       const shoulder = self.locate(`${side}Arm`);
-      return add(point, scale(normalize(subtract(shoulder, point)), PALM));
+      return add(point, scale(normalize(subtract(shoulder, point)), PALM * self.body.scale));
     }
     case "meet":
       return meetingPoint(target, person, self, solved.get(target.with) ?? self, side);
@@ -382,28 +408,36 @@ function meetingPoint(
 ): Vec3 {
   const mine = self.locate(`${side}Arm`);
   const theirs = other.locate(`${otherSide}Arm`);
-  const middle = mix(mine, theirs, 0.5);
+  // Shorter arms go less of the way. Summing the scales first makes both people's answers match.
+  const [a, b] = [self.body.scale, other.body.scale];
+  const total = a + b;
+  const middle = mix(mine, theirs, a / total);
+  const size = total / 2;
   const across = Math.hypot(mine[0] - theirs[0], mine[2] - theirs[2]);
 
   // A little in front of both people. When they face each other, this cancels out.
-  const front = (who: SolvedPerson) => subtract(who.locate("Hips", [0, 0, 1]), who.locate("Hips"));
+  const front = (who: SolvedPerson) =>
+    scale(subtract(who.locate("Hips", [0, 0, 1]), who.locate("Hips")), 1 / who.body.scale);
   const ahead = scale(add(front(self), front(other)), 0.5);
-  const forward = 0.13;
+  const forward = 0.13 * size;
 
   // Hands hang as low as both arms allow.
-  const flat = across / 2 + forward * 0.5;
-  const deepest = Math.sqrt(Math.max(0.0025, (ARM_REACH * 0.95) ** 2 - flat ** 2));
-  const drop = {
-    low: Math.min(0.38, deepest),
-    middle: Math.min(0.24, deepest),
-    high: -Math.min(0.24, deepest),
-  }[height];
+  const range = (arm: number) => {
+    const flat = (across * arm) / total + forward * 0.5;
+    return Math.sqrt(Math.max(0.0025, (ARM_REACH * arm * 0.95) ** 2 - flat ** 2));
+  };
+  // Shoulders can be at different heights, so stay within reach of both.
+  const lowest = Math.max(mine[1] - range(a), theirs[1] - range(b));
+  const highest = Math.min(mine[1] + range(a), theirs[1] + range(b));
+  const shoulders = (mine[1] + theirs[1]) / 2;
+  const wanted = shoulders - { low: 0.38, middle: 0.24, high: -0.24 }[height] * size;
+  const y = lowest > highest ? (lowest + highest) / 2 : clamp(wanted, lowest, highest);
   const wobble = shake * Math.sin(time * 2 * Math.PI * 2.2);
 
   // Each wrist stays on its own side, so that the palms touch.
   const apart = normalize([mine[0] - theirs[0] || 1e-6, 0, mine[2] - theirs[2]]);
   return add(
-    add(middle, [ahead[0] * forward, wobble - drop, ahead[2] * forward]),
-    scale(apart, Math.min(PALM, across / 2)),
+    add([middle[0], y, middle[2]], [ahead[0] * forward, wobble, ahead[2] * forward]),
+    scale(apart, Math.min(PALM * a, (across * a) / total)),
   );
 }

@@ -2,15 +2,52 @@
 
 [![CI](https://github.com/smil-is-vibe-coding/Theatre/actions/workflows/ci.yml/badge.svg)](https://github.com/smil-is-vibe-coding/Theatre/actions/workflows/ci.yml)
 
+![Eight different characters, a father kneeling to hug his daughter, a boy in a crystal cave, and a helicopter in flight](docs/scenes.jpg)
+
+Theatre turns an idea, or a script, into a 3D story video with voices, subtitles and sound.
+Describe a story and choose its length, or write the scene as JSON. Then preview it in your browser
+and download it as an MP4.
+
+## What it can do
+
+- **Characters** of different ages, builds and heights, with 10 hairstyles, 6 outfits, beards and
+  glasses. They talk, show emotions, hug, hold hands, sit, carry things, eat, drink, type and dance,
+  and their actions fit their size.
+- **AI stories** that are planned and edited before they're turned into scenes. This needs a Gemini
+  API key. Everything else works without one.
+- **Places:** furnished rooms, outdoor scenes with weather, city streets with traffic and crowds, a
+  theatre stage, and worlds made of blocks, including caves.
+- **Vehicles:** cars with doors that open, buses, bikes, boats, trains, planes and helicopters.
+- **Action:** real physics for throwing, kicking and pushing things, plus climbing, building with
+  blocks, and effects such as smoke and sparkles.
+- **Six looks:** the default, `voxel`, `brick`, `urban`, `realism` and `anime`.
+- **Wide videos and vertical reels,** with automatic cameras, styled subtitles, sound effects, and
+  voices in English and Hindi.
+- **Repeatable rendering:** on the same setup, `pnpm render` makes the same frames every time. Use
+  `--verify` to check.
+
+Here's the campfire example:
+
 ![Four moments from the campfire example, with subtitles and an on-screen title](docs/campfire.jpg)
 
-Turns scripts into 3D story videos. See [PLAN.md](PLAN.md) for the full plan and
-[DECISIONS.md](DECISIONS.md) for choices made along the way.
+## Status
 
-**Status:** Phases 0 to 7 are done, except for dissolves, which fade in from black for now. AI
-scene writing, sound, speech and subtitles also work. Describe a scene and choose its length, or
-write it as JSON, then download it as an MP4. Characters can sit, hug, hold hands, drink, type,
-read, carry things, show emotions and talk.
+Phases 0 to 7 are built, except for dissolves, which fade in from black for now. From Phase 8,
+characters, climbing, the new vehicles and caves are built. **AI story writing works, but it's still
+being improved.** See [PLAN.md](PLAN.md) for the full plan and [DECISIONS.md](DECISIONS.md) for
+choices made along the way.
+
+Known limits:
+
+- **AI stories vary.** In early tests, while this was still being changed, only one story in five was
+  ready to use without edits. Planning made the dialogue better. Problems included stories that
+  were too short, or used objects that Theatre doesn't have, such as a kite.
+- **Gemini's free tier is small,** and its models are sometimes overloaded. If planning fails, the AI
+  writes the script without a plan, and the dialogue is usually more basic.
+- There are no child voices, so children use women's voices by default.
+- Aircraft don't tilt as they fly, and traffic lights are always green.
+- Animals can't move by themselves. After climbing, people can't hug or use objects until they
+  come back down.
 
 ## Setup
 
@@ -35,6 +72,7 @@ into the Linux filesystem. `corepack enable pnpm` fixes this; open a new termina
 | `pnpm dev`                                | Starts the studio and the Go server                      |
 | `pnpm render examples/scripts/hello.json` | Renders to `out.mp4` (`--help` lists the options)        |
 | `pnpm render <script> --verify`           | Renders twice and checks that the frames and sound match |
+| `pnpm story "an idea"`                    | Writes a story with AI and makes the video (`--help`)    |
 | `pnpm test`                               | TypeScript unit tests                                    |
 | `pnpm test:api`                           | Go tests                                                 |
 | `pnpm test:render`                        | Renders real videos in headless Chromium                 |
@@ -69,12 +107,13 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
     `library`. `sky` sets the view from the windows, and whether lamps light the room.
   - A city road: outdoors, with `"street": "straight"` or `"crossroads"`. `traffic` and `crowd` can be
     `light` or `busy`.
-  - A world made of blocks: outdoors, with a `biome` (`plains`, `forest`, `desert`, `snow` or `ocean`)
+  - A world made of blocks: outdoors, with a `biome` (`plains`, `forest`, `desert`, `snow`, `ocean` or `cave`)
     instead of a `ground` and `backdrop`.
 - **`subtitles`** has a `style` (`reel`, `box`, `classic` or `none`), and a `position`, `size`,
   `color`, `highlight` and `uppercase`.
 - **`spots`** are named places. On the stage, they're marked with tape.
-- **`entities`** are the characters and objects. Characters can have a `voice`. Objects can use
+- **`entities`** are the characters and objects. Characters can have a `voice`, `body`, `outfit` and
+  `look` (see [Characters](#characters)). Objects can use
   `variant` for a color, and animals can be `small` or `large`.
 - **`shots`** play in order, and everything stays as the last shot left it. Leave out `duration`
   and a shot lasts as long as it needs to. A shot with speech always has room for it.
@@ -83,6 +122,28 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
   and `"fade_out": true` fades it to black.
 - **`audio`** sets how loud `effects`, `ambience` and `speech` are, from 0 to 1, and the `pace` of
   speech, from 0.8 to 1.25.
+
+### Characters
+
+Everything is optional, and anything left out is average:
+
+```json
+{
+  "body": { "age": "elderly", "gender": "female", "build": "heavy", "height": "short" },
+  "outfit": "dress",
+  "look": { "hair": "bun", "glasses": true, "skin_tone": 5, "top_color": "purple" }
+}
+```
+
+- **`body`**: `age` is `small_kid`, `kid`, `teen`, `adult` or `elderly`. `gender` is `male` or `female`.
+  `build` is `thin`, `average`, `heavy` or `muscular`. `height` is `short`, `average` or `tall`.
+- **`outfit`**: `casual`, `tshirt`, `shorts`, `sporty`, `dress` or `suit`.
+- **`look`**: `hair` is `short`, `buzz`, `spiky`, `curly`, `bob`, `long`, `ponytail`, `pigtails`, `bun` or
+  `bald`. It also has `beard`, `glasses`, `skin_tone` and colors.
+
+Everyone shares one skeleton and set of animations, scaled to fit them. Their proportions are in
+`packages/rig/src/body.ts`, and their shapes, hair and clothes are in
+`packages/engine/src/actors/mesh.ts`.
 
 ### Placing things
 
@@ -106,6 +167,7 @@ audience and 90 faces the audience's right.
 | Move things with physics             | `throw`, `kick`, `push`, and `drop` with `"fall": true`              |
 | Open and use things                  | `open`, `close`, `interact`                                          |
 | Use vehicles                         | `enter_vehicle`, `drive_to`, `exit_vehicle`                          |
+| Climb stairs or blocks               | `climb`                                                              |
 | Build with blocks                    | `build`, `place_block`, `break_block`                                |
 | Fall over, then get up               | `knock_down`                                                         |
 | Add smoke, sparkles or an explosion  | `effect`                                                             |
@@ -177,12 +239,20 @@ to, such as `street_left`, `junction` and `cross_back`. You can also make roads 
 `urban` style, which join together with `connected_to`. Routes are in `packages/director/src/drive.ts`,
 and the background cars and people are in `city.ts`.
 
+Closed cars have doors that open by themselves. Boats need the `water` ground. Planes and helicopters
+take off, fly to the target and land, and planes need at least 14 m to do it. Trains only go straight
+forward or back.
+
 ## Blocks
 
 Positions are `[x, y, z]` in whole meters, and blocks at `y` 0 stand on the ground. `build` makes a whole
 `house`, `tower`, `wall`, `stairs`, `pyramid` or `bridge`, one block at a time. `pos` is the middle of
-its front edge. Blocks also work on the stage and in normal outdoor scenes. Landscapes, buildings
-and meshes are in `packages/director/src/voxels.ts`.
+its front edge. Blocks also work on the stage and in normal outdoor scenes. Landscapes, buildings and
+meshes are in `packages/director/src/voxels.ts`.
+
+`climb` takes someone to the top of the block at `pos`, if each block on the way is only 1 higher than
+the last. It also works on the `stairs` object, with `target`. People stay up there, and climb back
+down before they walk anywhere else. Routes are in `climb.ts`.
 
 ## Physics
 
@@ -200,9 +270,22 @@ use the same mix. Browsers only allow sound after a first click or key press.
 
 ## AI
 
-The Go server in `apps/api` keeps the API key private. It asks Gemini for a script, checks it,
-and sends back any problems to be fixed, up to three times. To check scripts, it runs the same
-TypeScript code as the studio, bundled into `compiler.js`, so there is only one copy of the rules.
+The Go server in `apps/api` keeps the API key private. It writes a new video in three steps:
+
+1. **Plan the story**: what each character wants, what's in the way, how they look and talk, and what
+   happens, with every line of dialogue.
+2. **Edit it.** Code finds problems such as clichés, long lines, or too many or too few words. Then
+   Gemini edits the plan.
+3. **Write the script.** The checker gives characters the bodies, clothes and voices from the plan,
+   and checks that at least 80% of the planned lines are used. The server sends back any problems to
+   be fixed, up to three times.
+
+If Gemini replies with a plan that can't be used, the server asks again, if there's time. If
+planning still fails, the script is written without a plan. Changes to a scene, and requests of 900
+characters or more, skip the first two steps. Each new video uses at least three Gemini requests.
+If Gemini is busy, the server waits 20 seconds and tries again, up to three times for each video.
+
+To check scripts, the server runs the same TypeScript code as the studio, bundled into `compiler.js`, so there is only one copy of the rules.
 You can choose a length from 5 to 180 seconds, and write up to 12,000 characters. The checker
 compares each new scene with the request:
 
@@ -220,14 +303,17 @@ the request suggests a place, it's also given a few random ideas. New scenes onl
 campfire if the request mentions a fire or camping, or the campsite is chosen. The places are in
 `packages/director/src/places.ts`.
 
-The AI's instructions are in `apps/api/internal/writer/prompt.md`. The lists of actions, objects
+The AI's instructions are in `apps/api/internal/writer`: `story.md` for planning, `review.md` for
+editing, `prompt.md` for the script, and `characters.md` for describing people. The lists of actions, objects
 and other options are added automatically.
 
 | Package             | What it does                                               |
 | ------------------- | ---------------------------------------------------------- |
 | `internal/compiler` | Runs the TypeScript script checker                         |
 | `internal/gemini`   | Calls Gemini, with time limits, retries and a backup model |
-| `internal/writer`   | Writes the request, and asks for corrections               |
+| `internal/writer`   | Plans and edits stories, writes scripts and has them fixed |
+| `internal/settings` | Reads the settings that the server and `pnpm story` share  |
+| `cmd/story`         | Writes one script for `pnpm story`                         |
 | `internal/voice`    | Records lines for `--voices gemini`, and saves them        |
 | `internal/web`      | Serves the API and the studio, and applies limits          |
 
@@ -235,6 +321,17 @@ Prompts, and the current script when changing a scene, are sent to Google. Spoke
 them, and asks Gemini not to store them (`store: false`). **On Gemini's free tier, Google says it
 may use content to improve its products. On the paid tier, it says it doesn't.** Check Google's
 current terms before letting other people use the app.
+
+### From an idea to a video
+
+```sh
+pnpm story "two roommates argue about the last slice of cake" --seconds 30 --format vertical
+```
+
+This writes the script, saves it next to the video, and makes the MP4. It needs Go and a
+`GEMINI_API_KEY` in `.env`. Add `--script-only` to skip the video, or `--help` for all the options.
+Writing scripts has been tested with real stories, but the whole command, from idea to MP4, hasn't
+been yet.
 
 ## Deploying
 

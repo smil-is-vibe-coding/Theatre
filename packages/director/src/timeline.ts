@@ -1,16 +1,26 @@
-import { HUMANOID_CLIPS, type Bounds, type Life, type Part, type Vec3 } from "@theatre/assets";
+import {
+  HUMANOID_CLIPS,
+  type Bounds,
+  type Life,
+  type Part,
+  type Travel,
+  type Vec3,
+} from "@theatre/assets";
 import { MOTION_STEP, yawOf, type Rotation } from "./physics";
-import type { Pack, SFX, Subtitles, VoiceName } from "@theatre/schema";
+import type { HAIRSTYLES, OUTFITS, Pack, SFX, Subtitles, VoiceName } from "@theatre/schema";
 import {
   PART_NAMES,
   type Blend,
+  type Body,
+  type BodyType,
   type FaceName,
   type FaceState,
   type PartBlends,
   type PartGoals,
   type PartName,
 } from "@theatre/rig";
-import { vehicleAt, type DriveSegment, type Pose } from "./drive";
+import { heightAlong, type Heights } from "./climb";
+import { vehicleAt, type DriveSegment, type Pose, type VehiclePose } from "./drive";
 import { lerp, smoothstep, walkedBy } from "./easing";
 import { toWorld, type Position } from "./footprint";
 import { headingAlong, pathLength, pointAlong, turnBetween } from "./nav";
@@ -34,6 +44,15 @@ export interface ActorLook {
   shoes?: string;
 }
 
+/** Which shapes someone is made of. */
+export interface ActorShape {
+  type: BodyType;
+  hairstyle: (typeof HAIRSTYLES)[number];
+  outfit: (typeof OUTFITS)[number];
+  beard: boolean;
+  glasses: boolean;
+}
+
 interface Segment {
   start: number;
   /** When it finishes, or is cut off by the end of the shot. */
@@ -41,6 +60,10 @@ interface Segment {
 }
 
 export interface MoveSegment extends Segment {
+  /** For climbing. Without this, they stay on the ground. */
+  heights?: Heights;
+  /** Uses stairs, rather than blocks. */
+  stairs?: boolean;
   path: Position[];
   /** The direction faced just before setting off. */
   fromYaw: number;
@@ -95,6 +118,8 @@ export interface RideSegment extends Segment {
   /** Where they get in from, and out to. */
   from: Pose;
   to?: Pose;
+  /** How high they hop, in meters. It's lower when there's a door. */
+  hop?: number;
 }
 
 /** How long it takes to get into or out of a vehicle, in seconds. The sitting clips match it. */
@@ -117,6 +142,8 @@ export interface SpeechLine extends Segment {
 export interface ActorTrack {
   id: string;
   look: ActorLook;
+  shape: ActorShape;
+  body: Body;
   start: Position & { yaw: number };
   /** Each list is in time order. */
   moves: MoveSegment[];
@@ -163,6 +190,8 @@ export interface Swing {
   start: number;
   /** 0 is closed and 1 is open. Doors use -1 to open the other way, away from whoever opens them. */
   to: number;
+  /** Which seat's door it is, on a vehicle. */
+  seat?: string;
 }
 
 /** A short visual effect, such as a puff of smoke. */
@@ -195,6 +224,7 @@ export interface PropPlan {
   history: (PropStay | PropFlight | PropHold | DriveSegment)[];
   /** How tightly it can turn, in meters, if it can be driven. */
   turning?: number;
+  travel: Travel;
   /** When its door or lid moves, in time order. It starts closed. */
   swings: Swing[];
 }
@@ -204,7 +234,8 @@ export function firstStay({ history }: PropPlan): PropStay {
   return history[0] as PropStay;
 }
 
-export type Ground = "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt";
+export type Ground =
+  "wood" | "grass" | "dirt" | "sand" | "snow" | "stone" | "road_asphalt" | "water";
 export type Sky = "day_clear" | "day_cloudy" | "sunrise" | "sunset" | "night";
 export type Street = "none" | "straight" | "crossroads";
 /** How many cars or people pass by in the background. */
@@ -317,6 +348,7 @@ export interface WeightedClip {
 
 export interface ActorState extends Position {
   id: string;
+  body: Body;
   /** How far their feet are above the ground. */
   y: number;
   yaw: number;
@@ -331,7 +363,12 @@ export interface ActorState extends Position {
 }
 
 /** `open` is how far its door or lid has opened. It is 0 when closed, and 1 or -1 when open. */
-export type PropState = { id: string; open: number } & (
+export type PropState = {
+  id: string;
+  open: number;
+  /** How far each of a vehicle's doors has opened, by seat. */
+  doors?: Record<string, number>;
+} & (
   | {
       held: false;
       x: number;
@@ -340,6 +377,7 @@ export type PropState = { id: string; open: number } & (
       yaw: number;
       rotation?: Rotation;
       rolled?: number;
+      spun?: number;
     }
   | { held: true; actor: string; hands: Hands }
 );
@@ -369,12 +407,10 @@ export function sampleTimeline(timeline: Timeline, t: number): FrameState {
     time: t,
     actors: [...timeline.actors, ...timeline.extras.actors].map((track) => ({
       id: track.id,
-      ...positionAt(track, t),
-      y: heightAt(track, t),
-      yaw: yawAt(track, t),
+      body: track.body,
+      ...standingAt(track, t),
       clips: clipsAt(track, t),
       gestures: gesturesAt(track, t),
-      lift: liftAt(track, t),
       parts: partsAt(track, t),
       face: faceAt(track, t),
     })),
@@ -428,7 +464,9 @@ export function positionAt(track: ActorTrack, t: number): Position {
 /** How far someone's feet are above the ground. */
 export function heightAt(track: ActorTrack, t: number): number {
   const ride = currentRide(track, t);
-  return ride ? rideAt(ride, t).y : 0;
+  if (ride) return rideAt(ride, t).y;
+  const move = latest(track.moves, t);
+  return move?.heights ? heightAlong(move.heights, travelled(move, t)) : 0;
 }
 
 /** The ride that decides where someone is. Once they walk or turn after it, it no longer does. */
@@ -440,7 +478,8 @@ function currentRide({ rides, moves, turns }: ActorTrack, t: number): RideSegmen
 }
 
 /** Hops from the ground to the seat, moves with the vehicle, and then hops out. */
-function rideAt({ start, end, seat, y, base, drives, from, to }: RideSegment, t: number) {
+function rideAt(ride: RideSegment, t: number) {
+  const { start, end, seat, y, base, drives, from, to, hop: height = 0.5 } = ride;
   const vehicle = vehicleAt(base, drives, t);
   const spot = toWorld(vehicle, { x: seat[0], z: seat[2] + SEAT_BACK });
   const blend = (a: Pose, b: Pose, u: number): Pose => ({
@@ -451,8 +490,8 @@ function rideAt({ start, end, seat, y, base, drives, from, to }: RideSegment, t:
   const into = smoothstep(start, start + HOP, t);
   const out = to ? smoothstep(end - HOP, end, t) : 0;
   const riding = blend(from, { ...spot, yaw: vehicle.yaw }, into);
-  const hop = 0.5 * (Math.sin(Math.PI * into) + Math.sin(Math.PI * out));
-  return { ...(to ? blend(riding, to, out) : riding), y: y * into * (1 - out) + hop };
+  const hop = height * (Math.sin(Math.PI * into) + Math.sin(Math.PI * out));
+  return { ...(to ? blend(riding, to, out) : riding), y: (y + vehicle.y) * into * (1 - out) + hop };
 }
 
 export function yawAt(track: ActorTrack, t: number): number {
@@ -509,19 +548,45 @@ export function fallAmount({ falls }: ActorTrack, t: number): number {
   return down * (1 - smoothstep(fall.end - 1.5, fall.end - 0.2, t));
 }
 
-function liftAt(track: ActorTrack, t: number): number {
+/** How far small people's legs can stretch toward the floor from a seat, in meters. */
+const LEG_STRETCH = 0.05;
+
+/**
+ * Where to put someone's body, which bends around their feet, and how far to lift their hips.
+ * `positionAt` gives the same place for everyone, 0.4 m in front of a seat. Their hips have to
+ * stay on the seat, so smaller people move back and up, and their feet don't reach the floor.
+ */
+function standingAt(track: ActorTrack, t: number) {
+  const { x, z } = positionAt(track, t);
+  const yaw = yawAt(track, t);
+  const y = heightAt(track, t);
   const { amount, height } = seatAmount(track, t);
-  return (height - CLIP_SEAT_HEIGHT) * amount;
+  const { scale } = track.body;
+  const usual = CLIP_SEAT_HEIGHT * scale;
+  const rise = Math.max(0, CLIP_SEAT_HEIGHT - usual - LEG_STRETCH);
+  const lift = (height - usual - rise) * amount;
+  if (scale === 1 || amount === 0) return { x, z, y, yaw, lift };
+  const back = SEAT_BACK * (1 - scale) * amount;
+  return {
+    x: x - Math.sin(yaw) * back,
+    z: z - Math.cos(yaw) * back,
+    y: y + rise * amount,
+    yaw,
+    lift,
+  };
 }
 
 // --- Animation ----------------------------------------------------------------------------
 
-/** How far a clip has got, in loops. Walks and runs are driven by distance, not time. */
-export function loopsAt(segment: ClipSegment, t: number): number {
+/**
+ * How far a clip has got, in loops. Walks and runs are driven by distance, not time, and smaller
+ * people take more steps.
+ */
+export function loopsAt({ body }: ActorTrack, segment: ClipSegment, t: number): number {
   const info = HUMANOID_CLIPS[segment.clip]!;
   // Driving these by distance keeps the feet matched to the ground at any speed.
   return segment.move && info.strideLength
-    ? travelled(segment.move, t) / info.strideLength
+    ? travelled(segment.move, t) / (info.strideLength * body.scale)
     : (t - segment.start) / info.duration;
 }
 
@@ -536,9 +601,9 @@ export function weightAt(segment: ClipSegment, t: number): number {
   return weight * smoothstep(0.05, 0.5, speed);
 }
 
-function layer(segment: ClipSegment, t: number, weight: number): WeightedClip {
+function layer(track: ActorTrack, segment: ClipSegment, t: number, weight: number): WeightedClip {
   const { duration } = HUMANOID_CLIPS[segment.clip]!;
-  return { name: segment.clip, time: (loopsAt(segment, t) % 1) * duration, weight };
+  return { name: segment.clip, time: (loopsAt(track, segment, t) % 1) * duration, weight };
 }
 
 function clipsAt(track: ActorTrack, t: number): WeightedClip[] {
@@ -558,7 +623,7 @@ function clipsAt(track: ActorTrack, t: number): WeightedClip[] {
   const segment = latest(track.clips, t);
   const weight = segment && t < segment.end ? weightAt(segment, t) : 0;
   if (!segment || weight <= 0) return [{ ...restLayer, weight: 1 }];
-  return [{ ...restLayer, weight: 1 - weight }, layer(segment, t, weight)].filter(
+  return [{ ...restLayer, weight: 1 - weight }, layer(track, segment, t, weight)].filter(
     (clip) => clip.weight > 0,
   );
 }
@@ -583,7 +648,7 @@ function gesturesAt(track: ActorTrack, t: number): WeightedClip[] {
     layers.push({ name: "talk", time, weight });
   }
   const gesture = latest(track.gestures, t);
-  if (gesture && t < gesture.end) layers.push(layer(gesture, t, weightAt(gesture, t)));
+  if (gesture && t < gesture.end) layers.push(layer(track, gesture, t, weightAt(gesture, t)));
   return layers.filter(({ weight }) => weight > 0);
 }
 
@@ -649,18 +714,22 @@ export function propAt(
   t: number,
 ): PropState extends infer S ? (S extends unknown ? Omit<S, "id"> : never) : never {
   const entry = latest(history, t) ?? history[0]!;
-  const open = opennessAt(swings, t);
+  const open = opennessAt(
+    swings.filter(({ seat }) => seat === undefined),
+    t,
+  );
   if ("actor" in entry) return { held: true, actor: entry.actor, hands: entry.hands, open };
   if ("motion" in entry) return { held: false, ...flightAt(entry, t), open };
-  if ("path" in entry) return { held: false, y: 0, ...drivenTo(history, t), open };
+  const doors = doorsAt(swings, t);
+  if ("path" in entry) return { held: false, ...drivenTo(history, t), open, ...doors };
   const { x, y, z, yaw, rotation } = entry;
-  return { held: false, x, y, z, yaw, ...(rotation && { rotation }), open };
+  return { held: false, x, y, z, yaw, ...(rotation && { rotation }), open, ...doors };
 }
 
 /** Where a vehicle is, after every trip that it has started by now. */
-function drivenTo(history: PropPlan["history"], t: number): Pose & { rolled: number } {
+function drivenTo(history: PropPlan["history"], t: number): VehiclePose {
   const drives = history.filter((entry) => "path" in entry);
-  const base = history.findLast((entry) => "yaw" in entry) ?? { x: 0, z: 0, yaw: 0 };
+  const base = history.findLast((entry) => "x" in entry) ?? { x: 0, z: 0, yaw: 0 };
   return vehicleAt(base, drives, t);
 }
 
@@ -690,6 +759,18 @@ function flightAt({ start, motion }: PropFlight, t: number) {
 
 /** How long a door or lid takes to open or close, in seconds. */
 export const SWING_TIME = 0.9;
+
+/** How far each of a vehicle's doors has opened, if any have been used. */
+function doorsAt(swings: readonly Swing[], t: number): { doors?: Record<string, number> } {
+  const seats = new Set(swings.flatMap(({ seat }) => (seat === undefined ? [] : [seat])));
+  if (seats.size === 0) return {};
+  const open = (seat: string) =>
+    opennessAt(
+      swings.filter((swing) => swing.seat === seat),
+      t,
+    );
+  return { doors: Object.fromEntries([...seats].map((seat) => [seat, open(seat)])) };
+}
 
 function opennessAt(swings: readonly Swing[], t: number): number {
   const index = swings.findLastIndex(({ start }) => start <= t);

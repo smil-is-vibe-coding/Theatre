@@ -1,3 +1,4 @@
+import { smoothstep } from "./easing";
 import type { Position } from "./footprint";
 import { heading, pathLength, turnBetween } from "./nav";
 
@@ -20,6 +21,19 @@ export interface DriveSegment {
   speed: number;
   /** Already moving at its top speed when it starts, and doesn't slow down, like traffic. */
   steady?: boolean;
+  flight?: Flight;
+  /** Keeps facing this way, as a train does. */
+  yaw?: number;
+  /** Goes backward. */
+  reverse?: boolean;
+}
+
+/** Flying, instead of driving along the ground. */
+export interface Flight {
+  /** How high it goes, in meters. */
+  height: number;
+  /** How long it takes to go straight up, and then straight down. Planes don't do that. */
+  rise: number;
 }
 
 /** A road's middle line. */
@@ -44,9 +58,21 @@ export function driveTime(distance: number, speed: number): number {
     : 2 * Math.sqrt(distance / ACCELERATION);
 }
 
+export interface VehiclePose extends Pose {
+  /** How high it is. */
+  y: number;
+  /** How far its wheels have rolled, in meters. */
+  rolled: number;
+  /** How many seconds it has spent flying, which turns its rotors. */
+  spun: number;
+}
+
 /** How far a vehicle has gone along its trip. */
-export function drivenBy({ start, end, distance, speed, steady }: DriveSegment, t: number): number {
-  const elapsed = Math.min(end, Math.max(start, t)) - start;
+export function drivenBy(drive: DriveSegment, t: number): number {
+  const { distance, speed, steady } = drive;
+  const rise = drive.flight?.rise ?? 0;
+  const start = drive.start + rise;
+  const elapsed = Math.min(drive.end - rise, Math.max(start, t)) - start;
   if (steady) return Math.min(distance, elapsed * speed);
   const total = driveTime(distance, speed);
   const top = Math.min(speed, (ACCELERATION * total) / 2);
@@ -57,24 +83,38 @@ export function drivenBy({ start, end, distance, speed, steady }: DriveSegment, 
   return covered(ramp) + (elapsed - ramp) * top;
 }
 
+/** How high a vehicle is. Helicopters go straight up, and planes climb as they move. */
+function altitude(drive: DriveSegment, done: number, t: number): number {
+  const { flight, start, end, distance } = drive;
+  if (!flight) return 0;
+  const { height, rise } = flight;
+  if (rise > 0)
+    return height * smoothstep(start, start + rise, t) * (1 - smoothstep(end - rise, end, t));
+  const u = done / distance;
+  return height * smoothstep(0.15, 0.48, u) * (1 - smoothstep(0.55, 0.9, u));
+}
+
 /** Where a vehicle is, which way it faces, and how far it has driven so far. */
-export function vehicleAt(
-  base: Pose,
-  drives: readonly DriveSegment[],
-  t: number,
-): Pose & { rolled: number } {
+export function vehicleAt(base: Pose, drives: readonly DriveSegment[], t: number): VehiclePose {
   const index = drives.findLastIndex(({ start }) => start <= t);
-  if (index < 0) return { x: base.x, z: base.z, yaw: base.yaw, rolled: 0 };
+  if (index < 0) return { x: base.x, y: 0, z: base.z, yaw: base.yaw, rolled: 0, spun: 0 };
   const drive = drives[index]!;
   const done = drivenBy(drive, t);
   // Looks a little behind and ahead, so that it turns smoothly from one point to the next.
   const back = onPath(drive.path, Math.max(0, done - 0.5));
   const front = onPath(drive.path, Math.min(drive.distance, done + 0.5));
-  const before = drives.slice(0, index).reduce((sum, { distance }) => sum + distance, 0);
+  const before = drives
+    .slice(0, index)
+    .reduce((sum, { distance, reverse }) => sum + (reverse ? -distance : distance), 0);
   return {
     ...onPath(drive.path, done),
-    yaw: heading(back, front) ?? base.yaw,
-    rolled: before + done,
+    y: altitude(drive, done, t),
+    // Trains can go backward, and helicopters keep facing the same way as they rise.
+    yaw: drive.yaw ?? heading(back, front) ?? base.yaw,
+    rolled: before + (drive.reverse ? -done : done),
+    spun: drives.slice(0, index + 1).reduce((sum, { flight, start, end }) => {
+      return flight ? sum + Math.min(t, end) - start : sum;
+    }, 0),
   };
 }
 

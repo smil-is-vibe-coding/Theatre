@@ -11,6 +11,9 @@ import type { Style } from "../materials/style";
 import { hash } from "../materials/textures";
 import type { SetDesign } from "../world/set";
 
+/** How fast rotors turn, in radians per second. */
+const ROTOR_SPEED = 23;
+
 /** An object on the set, built from its parts. */
 export class Prop {
   private readonly root: TransformNode;
@@ -20,6 +23,7 @@ export class Prop {
   private readonly hinges: { node: TransformNode; hinge: Hinge }[] = [];
   /** Each axle turns by itself. */
   private readonly axles: { node: TransformNode; key: string; radius: number }[] = [];
+  private readonly rotors: { node: TransformNode; key: string; axis: "x" | "y" | "z" }[] = [];
   private yaw = 0;
   private readonly flameAt: Vector3;
   private readonly sways: boolean;
@@ -48,13 +52,16 @@ export class Prop {
         part.glow,
         part.alpha,
         part.hinge,
+        part.spin,
         part.wheel && [part.at[1], part.at[2]],
       ]);
       surfaces.set(key, [...(surfaces.get(key) ?? []), part]);
     }
     for (const parts of surfaces.values()) {
-      const { hinge, wheel, at: first } = parts[0]!;
-      const pivot: Part["at"] = wheel ? [0, first[1], first[2]] : (hinge?.at ?? [0, 0, 0]);
+      const { hinge, wheel, spin, at: first } = parts[0]!;
+      const pivot: Part["at"] = wheel
+        ? [0, first[1], first[2]]
+        : (spin?.at ?? hinge?.at ?? [0, 0, 0]);
       const pieces = parts.flatMap((part) => {
         // Measured from the hinge or axle, so that turning it moves the part around it.
         const at = part.at.map((v, i) => v - pivot[i]!) as Part["at"];
@@ -67,9 +74,11 @@ export class Prop {
       mesh.material = style.material({ color, glow, alpha });
       mesh.parent = wheel
         ? this.axleNode(pivot, parts, scene)
-        : hinge
-          ? this.hingeNode(hinge, scene)
-          : this.root;
+        : spin
+          ? this.rotorNode(spin, scene)
+          : hinge
+            ? this.hingeNode(hinge, scene)
+            : this.root;
       if (glow || (alpha ?? 1) < 1) continue; // light sources and glass don't cast shadows
       set.castShadow(mesh);
       style.finish(mesh);
@@ -85,6 +94,19 @@ export class Prop {
     node.parent = this.root;
     this.hinges.push({ node, hinge });
     return node;
+  }
+
+  private rotorNode({ at, axis }: NonNullable<Part["spin"]>, scene: Scene): TransformNode {
+    const key = JSON.stringify([at, axis]);
+    let rotor = this.rotors.find((item) => item.key === key);
+    if (!rotor) {
+      const node = new TransformNode(`${this.root.name} rotor`, scene);
+      node.position.set(...at);
+      node.parent = this.root;
+      rotor = { node, key, axis };
+      this.rotors.push(rotor);
+    }
+    return rotor.node;
   }
 
   private axleNode(at: Part["at"], parts: readonly Part[], scene: Scene): TransformNode {
@@ -108,10 +130,16 @@ export class Prop {
     for (const { node, radius } of this.axles) node.rotation.x = distance / radius;
   }
 
+  /** Turns its rotors and propellers. `seconds` is how long they have been turning. */
+  spin(seconds: number): void {
+    for (const { node, axis } of this.rotors) node.rotation[axis] = seconds * ROTOR_SPEED;
+  }
+
   /** Opens its doors or lids. 0 is closed, and 1 or -1 is open. */
-  swing(open: number): void {
+  swing(open: number, doors: Record<string, number> = {}): void {
     for (const { node, hinge } of this.hinges) {
-      node.rotation[hinge.axis] = (hinge.angle * open * Math.PI) / 180;
+      const amount = hinge.seat === undefined ? open : (doors[hinge.seat] ?? 0);
+      node.rotation[hinge.axis] = (hinge.angle * amount * Math.PI) / 180;
     }
   }
 

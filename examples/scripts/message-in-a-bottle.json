@@ -41,12 +41,18 @@
     {
       "id": "kai",
       "archetype": "character",
-      "voice": "male_upbeat",
+      "voice": "female_bright",
+      "body": {
+        "age": "kid",
+        "gender": "male"
+      },
+      "outfit": "shorts",
       "look": {
         "skin_tone": 4,
         "hair_color": "brown",
         "top_color": "white",
-        "bottom_color": "teal"
+        "bottom_color": "teal",
+        "hair": "curly"
       },
       "place": {
         "type": "at",
@@ -59,11 +65,17 @@
       "id": "rosa",
       "archetype": "character",
       "voice": "female_warm",
+      "body": {
+        "age": "elderly",
+        "gender": "female"
+      },
+      "outfit": "dress",
       "look": {
         "skin_tone": 3,
-        "hair_color": "black",
+        "hair_color": "gray",
         "top_color": "pink",
-        "bottom_color": "white"
+        "bottom_color": "white",
+        "hair": "bun"
       },
       "place": {
         "type": "at",

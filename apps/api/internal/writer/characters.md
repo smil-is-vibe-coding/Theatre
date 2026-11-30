@@ -1,0 +1,8 @@
+- "body": anything left out is average.
+  - "age": "small_kid" (about 4, 1 m tall), "kid" (about 8, 1.3 m), "teen", "adult" or "elderly".
+  - "gender": "male" or "female". Always include it, unless the character shouldn't have one.
+  - "build": "thin", "average", "heavy" or "muscular". Don't use "muscular" for children.
+  - "height": "short", "average" or "tall", for their age.
+- "outfit": "casual" (hoodie and trousers), "tshirt", "shorts" (with a T-shirt), "sporty" (sleeveless, with shorts), "dress" or "suit".
+- "look": "hair" ("short", "buzz", "spiky", "curly", "bob", "long", "ponytail", "pigtails", "bun" or "bald"), "beard" and "glasses" (true or false), "skin_tone" (1, lightest, to 6, darkest), "hair_color", "top_color", "bottom_color" and "shoe_color". Use the listed colors. A dress uses "top_color".
+- "voice": use one of the listed voices. Choose one that suits their age and gender, and don't give two characters the same one. For children, use "female_bright", "female_breezy" or "female_gentle".

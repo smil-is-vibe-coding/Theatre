@@ -1,24 +1,14 @@
 /**
- * Builds the shared humanoid: rig, skinned mesh and animation clips, all original to this project.
+ * Builds the shared humanoid: rig and animation clips, all original to this project.
  * Run with `pnpm gen:humanoid`. The output is deterministic, so it only changes if this code does.
  */
 import { mkdir, writeFile } from "node:fs/promises";
-import { Document, NodeIO, type Accessor, type Material, type Node } from "@gltf-transform/core";
+import { Document, NodeIO, type Accessor, type Node } from "@gltf-transform/core";
 import { CLIPS } from "./clips";
-import { buildParts } from "./mesh";
 import { BONES, BONE_NAMES, FACE_BONE_NAMES, IDENTITY, restPosition } from "@theatre/rig";
 
 const SAMPLE_RATE = 60;
 const OUT = new URL("../../assets/shared/rigs/", import.meta.url);
-
-/** glTF colour factors are linear; hex colours are sRGB. */
-function linear(hex: string): [number, number, number, number] {
-  const channel = (i: number) => {
-    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  };
-  return [channel(1), channel(3), channel(5), 1];
-}
 
 const doc = new Document();
 const buffer = doc.createBuffer();
@@ -50,43 +40,25 @@ skin.setInverseBindMatrices(
   ),
 );
 
-let triangles = 0;
-const materials = new Map<string, Material>();
+// The engine builds everyone's body, hair and clothes. This hidden triangle is only here because
+// a skeleton isn't loaded unless a mesh uses it.
+const placeholder = doc
+  .createPrimitive()
+  .setMaterial(doc.createMaterial("placeholder"))
+  .setIndices(accessor("SCALAR", new Uint16Array([0, 1, 2])))
+  .setAttribute("POSITION", accessor("VEC3", new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0])))
+  .setAttribute("NORMAL", accessor("VEC3", new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1])))
+  .setAttribute("JOINTS_0", accessor("VEC4", new Uint16Array(12)))
+  .setAttribute(
+    "WEIGHTS_0",
+    accessor("VEC4", new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])),
+  );
+const placeholderNode = doc
+  .createNode("placeholder")
+  .setMesh(doc.createMesh("placeholder").addPrimitive(placeholder))
+  .setSkin(skin);
 
-/** Adds one version of the body. Every version shares the skeleton, and so the animations. */
-function addBody(name: string, boxy: boolean): Node {
-  const mesh = doc.createMesh(name);
-  for (const { name: part, color, roughness, mesh: builder } of buildParts(boxy)) {
-    triangles += builder.indices.length / 3;
-    const material =
-      materials.get(part) ??
-      doc
-        .createMaterial(part)
-        .setBaseColorFactor(linear(color))
-        .setMetallicFactor(0)
-        .setRoughnessFactor(roughness);
-    materials.set(part, material);
-    const primitive = doc
-      .createPrimitive()
-      .setMaterial(material)
-      .setIndices(accessor("SCALAR", new Uint16Array(builder.indices)))
-      .setAttribute("POSITION", accessor("VEC3", new Float32Array(builder.positions)))
-      .setAttribute("NORMAL", accessor("VEC3", new Float32Array(builder.normals())))
-      .setAttribute("JOINTS_0", accessor("VEC4", new Uint16Array(builder.joints)))
-      .setAttribute("WEIGHTS_0", accessor("VEC4", new Float32Array(builder.weights)));
-    if (builder.uvs.length > 0) {
-      primitive.setAttribute("TEXCOORD_0", accessor("VEC2", new Float32Array(builder.uvs)));
-    }
-    mesh.addPrimitive(primitive);
-  }
-  return doc.createNode(name).setMesh(mesh).setSkin(skin);
-}
-
-const scene = doc
-  .createScene("humanoid")
-  .addChild(hips)
-  .addChild(addBody("body_round", false))
-  .addChild(addBody("body_boxy", true));
+const scene = doc.createScene("humanoid").addChild(hips).addChild(placeholderNode);
 doc.getRoot().setDefaultScene(scene);
 
 for (const [name, clip] of Object.entries(CLIPS)) {
@@ -126,4 +98,4 @@ await mkdir(OUT, { recursive: true });
 const glb = await new NodeIO().writeBinary(doc);
 await writeFile(new URL("humanoid.glb", OUT), glb);
 await writeFile(new URL("humanoid.clips.json", OUT), `${JSON.stringify(info, null, 2)}\n`);
-console.log(`humanoid.glb: ${(glb.byteLength / 1024).toFixed(0)} KB, ${triangles} triangles`);
+console.log(`humanoid.glb: ${(glb.byteLength / 1024).toFixed(0)} KB`);

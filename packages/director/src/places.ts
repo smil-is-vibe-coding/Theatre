@@ -156,5 +156,6 @@ export const PLACES: Record<string, PlaceChoice> = {
   blocks_desert: blocks("Block desert", "desert"),
   blocks_snow: blocks("Block mountains", "snow"),
   blocks_ocean: blocks("Block beach", "ocean"),
+  blocks_cave: blocks("Block cave", "cave"),
   stage: { label: "Theatre stage", world: { environment: "stage" }, details: "only a few objects" },
 };

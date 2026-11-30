@@ -1,3 +1,4 @@
+import { DEFAULT_BODY, type Body } from "./body";
 import { add, IDENTITY, mul, rotate, type Quat, type Vec3 } from "./math";
 
 /**
@@ -80,18 +81,32 @@ function bone(name: string): BoneDef {
   return def;
 }
 
+/** A bone's offset from its parent, for someone's body. It's in meters, before scaling. */
+export function boneOffset(name: string, { shoulders, hips }: Body): Vec3 {
+  const [x, y, z] = bone(name).offset;
+  if (shoulders !== 0 && /^(Left|Right)Arm$/.test(name))
+    return [x + Math.sign(x) * shoulders, y, z];
+  if (hips !== 0 && /^(Left|Right)UpLeg$/.test(name)) return [x + Math.sign(x) * hips, y, z];
+  return [x, y, z];
+}
+
 /** World position of a bone in the rest pose. */
 export function restPosition(name: string): Vec3 {
   const { parent, offset } = bone(name);
   return parent ? add(restPosition(parent), offset) : offset;
 }
 
-/** World transform of a bone under a pose (forward kinematics). */
-export function poseTransform(pose: Pose, name: string): { position: Vec3; rotation: Quat } {
-  const { parent, offset } = bone(name);
+/** Where a bone is under a pose (forward kinematics), in meters before the body is scaled. */
+export function poseTransform(
+  pose: Pose,
+  name: string,
+  body: Body = DEFAULT_BODY,
+): { position: Vec3; rotation: Quat } {
+  const { parent } = bone(name);
+  const offset = boneOffset(name, body);
   const local = pose.rotations[name] ?? IDENTITY;
   if (!parent) return { position: pose.hips, rotation: local };
-  const p = poseTransform(pose, parent);
+  const p = poseTransform(pose, parent, body);
   return {
     position: add(p.position, rotate(p.rotation, offset)),
     rotation: mul(p.rotation, local),

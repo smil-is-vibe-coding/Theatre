@@ -218,9 +218,6 @@ describe("vehicles", () => {
     expect(problem([riding("a", "car", "passenger"), car], drive)).toMatch(
       /isn't in the driver's seat/,
     );
-    expect(problem([riding("a", "boat"), prop("boat", "boat_speed", 0)], drive)).toMatch(
-      /"boat" can't be driven/,
-    );
     const wall = [-3, -1, 1, 3, 5].map((z, i) => prop(`wall${i}`, "house_small", 5, z * 2));
     expect(problem([riding("a", "car"), car, ...wall], drive)).toMatch(/is in the way/);
     const enter = act("a", "enter_vehicle", { vehicle: "thing" });

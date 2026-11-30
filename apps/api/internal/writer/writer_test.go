@@ -48,7 +48,10 @@ var testPlaces = map[string]compiler.Place{
 func write(t *testing.T, req Request, replies ...string) (Result, error, *fakeGenerator, *fakeChecker) {
 	t.Helper()
 	generator, checker := &fakeGenerator{replies: replies}, &fakeChecker{}
-	result, err := New(generator, checker, "", "", testPlaces).Write(context.Background(), req)
+	writer := New(generator, checker, "", "", testPlaces)
+	writer.storySystem = "" // story_test.go covers planning
+	writer.busyWait = 0
+	result, err := writer.Write(context.Background(), req)
 	return result, err, generator, checker
 }
 
@@ -77,6 +80,31 @@ func TestWrite(t *testing.T) {
 				t.Errorf("got %s after %d attempts", result.Script, result.Attempts)
 			}
 		})
+	}
+}
+
+// busyGenerator is busy a few times before each of its replies.
+type busyGenerator struct {
+	fakeGenerator
+	busy int
+}
+
+func (b *busyGenerator) GenerateJSON(ctx context.Context, system, input string) (gemini.Reply, error) {
+	if b.busy > 0 {
+		b.busy--
+		return gemini.Reply{}, gemini.ErrBusy
+	}
+	return b.fakeGenerator.GenerateJSON(ctx, system, input)
+}
+
+func TestWaitsBrieflyWhenGeminiIsBusy(t *testing.T) {
+	for busy, want := range map[int]error{1: nil, 3: nil, 4: gemini.ErrBusy} {
+		generator := &busyGenerator{fakeGenerator{replies: []string{`{}`}}, busy}
+		writer := New(generator, &fakeChecker{}, "", "", testPlaces)
+		writer.storySystem, writer.busyWait = "", 0
+		if _, err := writer.Write(context.Background(), Request{Prompt: "hi"}); !errors.Is(err, want) {
+			t.Errorf("after being busy %d times, got %v, want %v", busy, err, want)
+		}
 	}
 }
 

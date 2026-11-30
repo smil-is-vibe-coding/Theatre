@@ -25,6 +25,7 @@ const GROUNDS: Record<Outdoors["ground"], { color: string; vary: number; slabs?:
   snow: { color: "#edf3f8", vary: 0.05 },
   stone: { color: "#a3a5a6", vary: 0.1, slabs: true },
   road_asphalt: { color: "#5b5e63", vary: 0.16 },
+  water: { color: "#4a97c4", vary: 0.1 },
 };
 
 const SKIES: Record<
@@ -77,6 +78,15 @@ const FIRELIT_NIGHT: (typeof SKIES)[Sky] = {
   shadow: 0.3,
 };
 
+/** Dim, but bright enough to see faces. Crystals and lava stand out. */
+const CAVE: (typeof SKIES)[Sky] = {
+  top: "#10131d",
+  horizon: "#171b28",
+  ambient: { intensity: 0.62, color: "#b9c6e6", ground: "#4d4a58" },
+  key: { intensity: 0.6, color: "#ffe2b8", from: [6, 12, 16] },
+  shadow: 0.35,
+};
+
 /** Open ground under a sky. */
 export function buildOutdoors(
   scene: Scene,
@@ -88,7 +98,11 @@ export function buildOutdoors(
   // It can't rain or snow from a clear daytime sky.
   const cloudy = weather !== "none" && sky !== "night" && sky !== "sunset";
   const { top, horizon, ...light } =
-    hasFire && sky === "night" ? FIRELIT_NIGHT : SKIES[cloudy ? "day_cloudy" : sky];
+    biome === "cave"
+      ? CAVE
+      : hasFire && sky === "night"
+        ? FIRELIT_NIGHT
+        : SKIES[cloudy ? "day_cloudy" : sky];
   const haze = Color3.FromHexString(horizon);
   scene.clearColor = Color4.FromColor3(haze);
   // Fades the far edge of the ground into the sky.

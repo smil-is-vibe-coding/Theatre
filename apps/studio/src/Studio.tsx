@@ -14,6 +14,8 @@ import {
   WEATHER,
 } from "@theatre/director";
 import {
+  HAIRSTYLES,
+  OUTFITS,
   CAMERA_TYPES,
   COLORS,
   FACES,
@@ -60,6 +62,13 @@ const CHEAT_SHEET: [name: string, values: string[]][] = [
   ["say: text", ["English or Hindi. Can include <short pause>"]],
   ["say: style", ['HD voices only use this to change speed, such as "slow and spooky"']],
   ["place: type", [...PLACEMENT_TYPES]],
+  ["body: age", ["small_kid", "kid", "teen", "adult", "elderly"]],
+  ["body: gender", ["male", "female"]],
+  ["body: build", ["thin", "average", "heavy", "muscular"]],
+  ["body: height", ["short", "average", "tall"]],
+  ["outfit", [...OUTFITS]],
+  ["look: hair", [...HAIRSTYLES]],
+  ["look: beard, glasses", ["true", "false"]],
   ["top_color, bottom_color, shoe_color, hair_color", [...Object.keys(COLORS), '"#2a9d8f"']],
   ["skin_tone", ["1 (lightest) to 6 (darkest)"]],
   ["sound", [...SFX]],

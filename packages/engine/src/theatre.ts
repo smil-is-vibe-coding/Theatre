@@ -102,10 +102,12 @@ export class Theatre {
     const actors = [...timeline.actors, ...timeline.extras.actors];
     const plans = [...timeline.props, ...timeline.extras.props];
     removeMissing(cast, actors, (actor) => actor.dispose());
-    for (const { id, look } of actors) {
+    for (const { id, look, shape } of actors) {
+      const shapeKey = JSON.stringify(shape);
       let actor = cast.get(id);
-      if (!actor) {
-        actor = new Humanoid(this.model, this.scene, style, set, id);
+      if (actor?.shapeKey !== shapeKey) {
+        actor?.dispose();
+        actor = new Humanoid(this.model, this.scene, style, set, id, shape);
         cast.set(id, actor);
       }
       actor.setLook(look);
@@ -195,10 +197,11 @@ export class Theatre {
 
     propStates.forEach((state, i) => {
       const { prop } = props.get(state.id)!;
-      prop.swing(state.open);
+      prop.swing(state.open, state.doors);
       if (!state.held) {
-        const { x, y, z, yaw, rotation, rolled = 0 } = state;
+        const { x, y, z, yaw, rotation, rolled = 0, spun = 0 } = state;
         prop.roll(rolled);
+        prop.spin(spun);
         if (rotation) prop.tumble(x, y, z, rotation, yaw, time);
         else prop.place(x, y, z, yaw, time);
         return;

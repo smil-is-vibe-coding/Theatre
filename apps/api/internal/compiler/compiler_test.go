@@ -237,3 +237,36 @@ func TestComplicatedScenesAreFastEnough(t *testing.T) {
 		t.Errorf("it took %s, which is too close to the limit of %s", took, checkTimeout)
 	}
 }
+
+func TestPlannedCastIsUsed(t *testing.T) {
+	c := newCompiler(t)
+	script := `{"version":1,"meta":{"title":"T"},"entities":[{"id":"ana","archetype":"character",` +
+		`"place":{"type":"at","x":0,"z":0}}],"shots":[{"id":"s","actions":[` +
+		`{"actor":"ana","do":"say","text":"That drawer bites."}]}]}`
+	cast := []map[string]any{{
+		"id": "ana", "body": map[string]string{"age": "elderly"}, "outfit": "dress", "voice": "nobody",
+	}}
+	report, err := c.Check(script, Brief{Cast: cast, Lines: []string{"That drawer bites!"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.OK || len(report.Warnings) != 0 {
+		t.Errorf("got errors %v and warnings %v", report.Errors, report.Warnings)
+	}
+	if !strings.Contains(report.Script, `"elderly"`) || !strings.Contains(report.Script, `"dress"`) {
+		t.Errorf("the script doesn't use the planned character: %s", report.Script)
+	}
+	if strings.Contains(report.Script, "nobody") {
+		t.Error("a voice that doesn't exist was used")
+	}
+
+	cast = append(cast, map[string]any{"id": "bo"})
+	report, err = c.Check(script, Brief{Cast: cast, Lines: []string{"Something else."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := strings.Join(report.Warnings, "\n")
+	if !strings.Contains(warnings, "Something else.") || !strings.Contains(warnings, "ids: bo") {
+		t.Errorf("got the wrong warnings: %s", warnings)
+	}
+}

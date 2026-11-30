@@ -20,7 +20,8 @@ import {
   type SpeechLine,
   type World,
 } from "./timeline";
-import { columnsAt, type BlockChange } from "./voxels";
+import { lerp } from "./easing";
+import { CAVE_ROOF, columnsAt, type BlockChange } from "./voxels";
 
 /*
  * Plans where the camera goes. Every view is built the same way: pick what has to be in the
@@ -49,6 +50,9 @@ const BODY = {
   extreme: { above: 0.16, below: 0.17, side: 0.13 },
 };
 type Framing = keyof typeof BODY;
+
+/** The highest that cameras can go in a cave, below the rocks that hang from the roof. */
+const CAVE_CAMERA = CAVE_ROOF - 3.2;
 
 /** How often to work out where a moving camera is, in seconds. */
 const KEY_STEP = 0.2;
@@ -99,16 +103,21 @@ type Move = Camera["move"];
 
 // --- Where people are -----------------------------------------------------------------------
 
+/** A bigger head's middle is higher above the neck. */
+const headRise = ({ body }: ActorTrack) => 0.14 * (body.head - 1) * body.scale;
+
 /** The middle of someone's head. Sitting lowers it and moves it back. */
 export function headAt(actor: ActorTrack, t: number): Vec3 {
   const { x, z } = positionAt(actor, t);
   const { amount, height } = seatAmount(actor, t);
   const yaw = yawAt(actor, t);
   const back = 0.4 * amount;
-  const y = 1.55 + (height + 0.82 - 1.55) * amount;
+  const { scale } = actor.body;
+  const standing = 1.55 * scale + headRise(actor);
+  const y = standing + (height + 0.82 * scale + headRise(actor) - standing) * amount;
   // Someone who has fallen over is lying on their back, with their feet where they stood.
   const fallen = fallAmount(actor, t);
-  const behind = back + (1.2 - back) * fallen;
+  const behind = back + (1.2 * scale - back) * fallen;
   const up = heightAt(actor, t) + y + (0.3 - y) * fallen;
   return [x - Math.sin(yaw) * behind, up, z - Math.cos(yaw) * behind];
 }
@@ -144,7 +153,6 @@ function pointsToShow(
   { people, points = [], vehicle, framing }: View,
   times: readonly number[],
 ): Vec3[] {
-  const { above, below, side } = BODY[framing];
   const all: Vec3[] = [...points];
   for (const t of vehicle ? times : []) {
     const state = propAt(vehicle!, t);
@@ -158,6 +166,10 @@ function pointsToShow(
     }
   }
   for (const actor of people) {
+    const { scale, head } = actor.body;
+    const above = BODY[framing].above * scale * head;
+    const below = BODY[framing].below * scale + headRise(actor);
+    const side = BODY[framing].side * scale;
     for (const t of times) {
       const [x, y, z] = headAt(actor, t);
       const bottom = Math.max(0, y - below);
@@ -246,6 +258,10 @@ function keepInside(
   { world }: CameraContext,
   overhead = false,
 ): Placement {
+  if (world.environment === "outdoor" && world.biome === "cave" && position[1] > CAVE_CAMERA) {
+    const u = (CAVE_CAMERA - target[1]) / (position[1] - target[1]);
+    return { target, position: position.map((v, i) => lerp(target[i]!, v, u)) as Vec3 };
+  }
   if (world.environment !== "indoor") return { position, target };
   const min: Vec3 = [-ROOM.halfWidth + WALL_GAP, 0.2, ROOM.back + WALL_GAP];
   const max: Vec3 = [

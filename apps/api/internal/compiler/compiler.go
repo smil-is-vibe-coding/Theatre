@@ -46,6 +46,10 @@ type Brief struct {
 	// Prompt is checked for quoted dialogue, which a new script must include.
 	Prompt string `json:"prompt,omitempty"`
 	IsNew  bool   `json:"isNew,omitempty"`
+	// Cast is a list of characters whose bodies, clothes, looks and voices the script must use.
+	Cast any `json:"cast,omitempty"`
+	// Lines are what must be said.
+	Lines []string `json:"lines,omitempty"`
 }
 
 // Place is somewhere that a scene can happen.

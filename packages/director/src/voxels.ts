@@ -6,8 +6,8 @@ import { hashText } from "./random";
  */
 
 export type Cell = [x: number, y: number, z: number];
-export type Biome = "plains" | "forest" | "desert" | "snow" | "ocean";
-export const BIOMES: readonly Biome[] = ["plains", "forest", "desert", "snow", "ocean"];
+export type Biome = "plains" | "forest" | "desert" | "snow" | "ocean" | "cave";
+export const BIOMES: readonly Biome[] = ["plains", "forest", "desert", "snow", "ocean", "cave"];
 
 export interface BlockLook {
   side: string;
@@ -39,6 +39,7 @@ export const BLOCKS: Record<string, BlockLook> = {
   snow: { side: "#f2f6fa" },
   ice: { side: "#a9d8ee", alpha: 0.75 },
   obsidian_dark: { side: "#33293f" },
+  crystal: { side: "#62dccb", glow: true },
   wool: { side: "#ebe7df" },
   wool_red: { side: "#c9483f" },
   wool_yellow: { side: "#e8bd45" },
@@ -61,6 +62,8 @@ export const CLEARING = { halfWidth: 12, back: -10 };
 /** How far the world goes. `CHUNK` divides all of these. */
 export const CHUNK = 16;
 export const EXTENT = { minX: -64, maxX: 64, minZ: -80, maxZ: 32, minY: -6, maxY: 26 };
+/** How high the roof of a cave is. Cameras stay below it. */
+export const CAVE_ROOF = 12;
 /** The top of the sea, which is just below the beach. */
 const SEA_LEVEL = -2;
 
@@ -70,6 +73,7 @@ const SURFACE: Record<Biome, { top: string; under: string; height: number; trees
   desert: { top: "sand", under: "sand", height: 5, trees: 0 },
   snow: { top: "snow", under: "stone", height: 17, trees: 0.07 },
   ocean: { top: "sand", under: "sand", height: 0, trees: 0 },
+  cave: { top: "stone", under: "stone", height: 0, trees: 0 },
 };
 
 /** Smooth random hills, from 0 to 1. */
@@ -125,6 +129,11 @@ export class Landscape {
     }
     const away = Math.hypot(side, back);
     if (away === 0) return 0;
+    if (this.biome === "cave") {
+      // Steep walls, all the way up to the roof.
+      const rough = noise(x / 4, z / 4, this.seed) * 5;
+      return Math.min(CAVE_ROOF + 4, Math.round(away * 2.2 + rough * Math.min(1, away / 3)));
+    }
     const rolling =
       0.65 * noise(x / 15, z / 15, this.seed) + 0.35 * noise(x / 6, z / 6, this.seed + 1);
     // They rise slowly, so that there isn't a wall around the flat part.
@@ -133,6 +142,27 @@ export class Landscape {
     const height = Math.round(SURFACE[this.biome].height * 1.4 * peak * rise ** 1.2);
     // Leaves room for a tree on the highest peak.
     return Math.min(EXTENT.maxY - 9, height);
+  }
+
+  /** Where the roof of a cave starts. Rocks hang down from it, but not over people. */
+  private roof(x: number, z: number): number {
+    const rolling = Math.round(2 * noise(x / 6, z / 6, this.seed + 3));
+    const hanging = z < -5 && noise(x * 5, z * 5, this.seed + 4) > 0.82;
+    const length = hanging ? 1 + Math.round(2 * noise(x * 3, z * 3, this.seed + 5)) : 0;
+    return CAVE_ROOF + rolling - length;
+  }
+
+  private caveBlock(x: number, y: number, z: number): string | undefined {
+    const height = this.height(x, z);
+    const inside = y >= height && y < this.roof(x, z);
+    if (inside || y > CAVE_ROOF + 3) return undefined;
+    if (y < 0) return "stone";
+    // Small clusters of ore and crystal in the walls and roof.
+    const vein = noise(x / 1.7 + y * 3.1, z / 1.7 - y * 2.3, this.seed + 6);
+    if (vein > 0.83) return "crystal";
+    if (vein < 0.07) return "ore_gold";
+    if (vein < 0.15) return "ore_coal";
+    return noise(x / 3, z / 3 + y, this.seed + 7) > 0.6 ? "cobble" : "stone";
   }
 
   private growTrees(): void {
@@ -183,6 +213,7 @@ export class Landscape {
 
   /** The block somewhere, before anyone changes it. Undefined is air. */
   block(x: number, y: number, z: number): string | undefined {
+    if (this.biome === "cave") return this.caveBlock(x, y, z);
     const height = this.height(x, z);
     if (y >= height) {
       if (this.biome === "ocean" && y < SEA_LEVEL + 1) return "water";

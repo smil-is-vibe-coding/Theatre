@@ -2,7 +2,7 @@
   "version": 1,
   "meta": {
     "title": "The Free Coffee",
-    "description": "A quiet morning at the caf\u00e9 takes a surprising turn.",
+    "description": "A quiet morning at the café takes a surprising turn.",
     "fps": 30,
     "resolution": [1080, 1920]
   },
@@ -49,11 +49,18 @@
       "id": "nora",
       "archetype": "character",
       "voice": "female_bright",
+      "body": {
+        "gender": "female",
+        "build": "heavy"
+      },
+      "outfit": "tshirt",
       "look": {
         "skin_tone": 5,
         "hair_color": "black",
         "top_color": "yellow",
-        "bottom_color": "navy"
+        "bottom_color": "navy",
+        "hair": "curly",
+        "glasses": true
       },
       "place": {
         "type": "seated_on",
@@ -64,11 +71,20 @@
       "id": "eli",
       "archetype": "character",
       "voice": "male_friendly",
+      "body": {
+        "age": "elderly",
+        "gender": "male",
+        "build": "thin",
+        "height": "tall"
+      },
+      "outfit": "suit",
       "look": {
         "skin_tone": 2,
-        "hair_color": "auburn",
+        "hair_color": "gray",
         "top_color": "navy",
-        "bottom_color": "gray"
+        "bottom_color": "gray",
+        "hair": "short",
+        "beard": true
       },
       "place": {
         "type": "seated_on",
@@ -133,7 +149,7 @@
         {
           "actor": "nora",
           "do": "say",
-          "text": "Wait. This caf\u00e9 has given away free coffee all year!",
+          "text": "Wait. This café has given away free coffee all year!",
           "style": "quick and amazed"
         },
         {
@@ -175,7 +191,7 @@
         {
           "t": 0.6,
           "do": "show_text",
-          "text": "READ \u00b7 THE \u00b7 SIGN",
+          "text": "READ · THE · SIGN",
           "duration": 3
         },
         {

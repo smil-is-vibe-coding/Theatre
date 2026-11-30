@@ -13,6 +13,7 @@ import {
   type Subtitles,
   type VoiceName,
 } from "@theatre/schema";
+import { bodyOf, isChild, type BodyType } from "@theatre/rig";
 import { planCity } from "./city";
 import { planCamera } from "./camera";
 import { hashText } from "./random";
@@ -33,6 +34,7 @@ import { splitCaptions, timeWords, type SpeechLibrary, type SpeechRequest } from
 import { checkStaging } from "./staging";
 import type {
   ActorLook,
+  ActorShape,
   ActorTrack,
   Caption,
   PropPlan,
@@ -70,6 +72,21 @@ const DEFAULT_VOICES: readonly VoiceName[] = [
   "female_breezy",
 ];
 
+/** Picks a voice that suits someone. Each person with the same kind of voice gets the next one. */
+function defaultVoice({ body, outfit }: Entity, used: readonly VoiceName[]): VoiceName {
+  const next = (voices: readonly VoiceName[]) => {
+    const count = (voice: VoiceName) => used.filter((other) => other === voice).length;
+    return voices.reduce((best, voice) => (count(voice) < count(best) ? voice : best));
+  };
+  // Boys are often voiced by women too, because an adult man's voice is too deep.
+  if (body && isChild(body)) return next(["female_bright", "female_breezy", "female_gentle"]);
+  const gender = body?.gender ?? (outfit === "dress" ? "female" : undefined);
+  if (!gender) return DEFAULT_VOICES[used.length % DEFAULT_VOICES.length]!;
+  const voices = DEFAULT_VOICES.filter((voice) => voice.startsWith(`${gender}_`));
+  if (body?.age === "elderly") voices.reverse(); // the calmer, deeper ones come last
+  return next(voices);
+}
+
 /**
  * Where things can go and still be lit and filmed. On stage, that's in front of the curtain.
  * Outdoors, scenery can go much farther back than people.
@@ -97,6 +114,7 @@ const BIOME_GROUND = {
   desert: "sand",
   snow: "snow",
   ocean: "sand",
+  cave: "stone",
 } as const;
 
 /** Beside the sea, everything has to stay on the beach. Streets have a pavement on the far side. */
@@ -118,7 +136,7 @@ function areasFor(world: World): (typeof AREAS)[World["environment"]] {
 }
 
 /** Parts of the script format that can be used so far. */
-export const GROUNDS = ["grass", "dirt", "sand", "snow", "stone", "road_asphalt"] as const;
+export const GROUNDS = ["grass", "dirt", "sand", "snow", "stone", "road_asphalt", "water"] as const;
 export const WEATHER = ["none", "rain", "snow"] as const;
 export const SKIES = ["day_clear", "day_cloudy", "sunrise", "sunset", "night"] as const;
 
@@ -288,6 +306,7 @@ class Compiler {
           history,
           swings,
           turning,
+          travel,
         }): PropPlan => ({
           id,
           parts,
@@ -299,6 +318,7 @@ class Compiler {
           history,
           swings,
           turning,
+          travel,
         }),
       ),
       sfx: this.scene.sfx.sort((a, b) => a.time - b.time),
@@ -583,13 +603,16 @@ class Compiler {
     const riders: { id: string; prop: string; seat: string }[] = [];
     for (const { entity } of this.members) {
       const { id, archetype, look, voice } = entity;
+      const type = entity.body ?? {};
       const { x, y, z, yaw, seat, ride } = placed.get(id)!;
       if (archetype === "character") {
         const index = this.scene.actors.size;
-        this.scene.voices.set(id, voice ?? DEFAULT_VOICES[index % DEFAULT_VOICES.length]!);
+        this.scene.voices.set(id, voice ?? defaultVoice(entity, [...this.scene.voices.values()]));
         this.scene.actors.set(id, {
           id,
-          look: resolveLook(look),
+          look: resolveLook(look, type),
+          shape: resolveShape(entity),
+          body: bodyOf(type),
           start: { x, z, yaw },
           moves: [],
           turns: [],
@@ -629,6 +652,7 @@ class Compiler {
         swings: [],
         loose: model?.loose ?? false,
         turning: model?.turning,
+        travel: model?.travel ?? "road",
       });
     }
     for (const { id, prop, seat } of riders) {
@@ -684,16 +708,14 @@ class Compiler {
     return model;
   }
 
-  private checkActor({ body, variant, outfit, look }: Entity, path: Path): void {
-    const unsupported = (key: string, subject: string) =>
-      this.error([...path, key], `${subject} supported yet. Remove this line for now.`);
-    if (body) unsupported("body", "Body types aren't");
-    if (variant) unsupported("variant", "Variants aren't");
-    if (outfit && outfit !== "casual") {
-      this.error([...path, "outfit"], 'Only the "casual" outfit is supported for now.');
+  private checkActor({ body, variant, look }: Entity, path: Path): void {
+    if (variant) {
+      const fix = 'Use "body", "outfit" and "look" to change how they look.';
+      this.error([...path, "variant"], `Characters don't have variants. ${fix}`);
     }
-    if (look?.hair && look.hair !== "short") {
-      this.error([...path, "look", "hair"], 'Only "short" hair is supported for now.');
+    if (look?.beard && body && isChild(body)) {
+      const message = "Children can't have beards. Remove this line, or change their age.";
+      this.warn([...path, "look", "beard"], message);
     }
   }
 }
@@ -718,11 +740,21 @@ function toHex(color: string): string {
   return Object.hasOwn(COLORS, color) ? COLORS[color as keyof typeof COLORS] : color;
 }
 
-function resolveLook(look: Look = {}): ActorLook {
+function resolveShape({ body = {}, outfit, look }: Entity): ActorShape {
+  return {
+    type: body,
+    hairstyle: look?.hair ?? (body.gender === "female" ? "long" : "short"),
+    outfit: outfit ?? "casual",
+    beard: !isChild(body) && (look?.beard ?? false),
+    glasses: look?.glasses ?? false,
+  };
+}
+
+function resolveLook(look: Look = {}, { age }: BodyType = {}): ActorLook {
   const hex = (color?: string) => color && toHex(color);
   return {
     skin: look.skin_tone === undefined ? undefined : SKIN_TONES[look.skin_tone - 1],
-    hair: hex(look.hair_color),
+    hair: hex(look.hair_color) ?? (age === "elderly" ? "#c9c7c2" : undefined),
     top: hex(look.top_color),
     bottom: hex(look.bottom_color),
     shoes: hex(look.shoe_color),

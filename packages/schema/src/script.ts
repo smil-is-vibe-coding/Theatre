@@ -46,7 +46,7 @@ export const WorldSchema = z.strictObject({
   /** What can be seen far away, outdoors. */
   backdrop: z.enum(["none", "hills", "mountains", "forest", "city", "sea"]).optional(),
   /** Makes the whole landscape out of blocks, outdoors. */
-  biome: z.enum(["none", "plains", "forest", "desert", "snow", "ocean"]).optional(),
+  biome: z.enum(["none", "plains", "forest", "desert", "snow", "ocean", "cave"]).optional(),
   /** A road across the set, outdoors. Crossroads have a second one. */
   street: z.enum(["none", "straight", "crossroads"]).optional(),
   /** Cars that drive past in the background, if there's a street. */
@@ -236,8 +236,32 @@ const color = z.string().superRefine((value, ctx) => {
   ctx.addIssue(`Unknown color "${value}".${hint} (or a hex color like "#2a9d8f")`);
 });
 
+export const HAIRSTYLES = [
+  "short",
+  "buzz",
+  "spiky",
+  "curly",
+  "bob",
+  "long",
+  "ponytail",
+  "pigtails",
+  "bun",
+  "bald",
+] as const;
+export const OUTFITS = ["casual", "tshirt", "shorts", "sporty", "dress", "suit"] as const;
+
+/** Anything left out is average. */
+export const BodySchema = z.strictObject({
+  age: z.enum(["small_kid", "kid", "teen", "adult", "elderly"]).optional(),
+  gender: z.enum(["male", "female"]).optional(),
+  build: z.enum(["thin", "average", "heavy", "muscular"]).optional(),
+  height: z.enum(["short", "average", "tall"]).optional(),
+});
+
 export const LookSchema = z.strictObject({
-  hair: z.string().optional(),
+  hair: z.enum(HAIRSTYLES).optional(),
+  beard: z.boolean().optional(),
+  glasses: z.boolean().optional(),
   hair_color: color.optional(),
   /** 1 is lightest, 6 is darkest. */
   skin_tone: z.int().min(1).max(6).optional(),
@@ -250,8 +274,8 @@ export const EntitySchema = z.strictObject({
   id,
   archetype: z.string(),
   variant: z.string().optional(),
-  body: z.enum(["adult_male", "adult_female", "teen", "kid", "elderly", "large_build"]).optional(),
-  outfit: z.string().optional(),
+  body: BodySchema.optional(),
+  outfit: z.enum(OUTFITS).optional(),
   look: LookSchema.optional(),
   /** How a character sounds. */
   voice: voice.optional(),
@@ -446,6 +470,8 @@ const ACTIONS = [
   }),
   act("kick", { item: id, at: id }),
   act("push", { target: id }),
+  /** Climbs stairs, or onto the block at `pos`. */
+  act("climb", { target: id.optional(), pos: gridPosition.optional() }),
   act("sit_on", { target: id, seat: z.int().min(1).optional() }),
   act("stand_up", {}),
   act("lie_on", { target: id }),
