@@ -103,6 +103,7 @@ function planTraffic(
         life: {},
         facesHolder: false,
         gripHeight: 0,
+        grip: { type: "palm" },
         history: [{ start: -1000, ...from, y: 0, yaw: (-lane * Math.PI) / 2 }, drive],
         swings: [],
         travel: "road",

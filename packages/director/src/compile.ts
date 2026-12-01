@@ -14,14 +14,17 @@ import {
   type VoiceName,
 } from "@theatre/schema";
 import { bodyOf, isChild, type BodyType } from "@theatre/rig";
+import { laughVoiceOf } from "./laughter";
 import { planCity } from "./city";
 import { planCamera } from "./camera";
+import { gripOf } from "./grip";
 import { hashText } from "./random";
 import { PERSON_BOUNDS, solveLayout, type Area, type LayoutItem } from "./layout";
 import {
   AUDIENCE,
   isCarryable,
   scheduleShot,
+  speaks,
   startHolding,
   startRiding,
   startSeated,
@@ -241,9 +244,9 @@ class Compiler {
       const path = ["shots", i];
       this.checkCamera(shot, path);
       // Recordings can be longer than expected, so a shot with speech always has room for them.
-      const speaks = shot.actions.some((action) => action.do === "say");
+      const hasSpeech = shot.actions.some(speaks);
       const duration =
-        shot.duration === undefined || speaks
+        shot.duration === undefined || hasSpeech
           ? Math.max(shot.duration ?? 0, this.measure(context, shot, start, path))
           : shot.duration;
       const end = start + duration;
@@ -309,6 +312,8 @@ class Compiler {
           travel,
           kite,
           stringHeight,
+          grip,
+          readings,
         }): PropPlan => ({
           id,
           parts,
@@ -317,10 +322,12 @@ class Compiler {
           life,
           facesHolder,
           gripHeight,
+          grip,
           history,
           swings,
           turning,
           travel,
+          ...(readings && { readings }),
           ...(kite && { kite, stringHeight }),
         }),
       ),
@@ -610,7 +617,8 @@ class Compiler {
       const { x, y, z, yaw, seat, ride } = placed.get(id)!;
       if (archetype === "character") {
         const index = this.scene.actors.size;
-        this.scene.voices.set(id, voice ?? defaultVoice(entity, [...this.scene.voices.values()]));
+        const chosen = voice ?? defaultVoice(entity, [...this.scene.voices.values()]);
+        this.scene.voices.set(id, chosen);
         this.scene.actors.set(id, {
           id,
           look: resolveLook(look, type),
@@ -629,6 +637,12 @@ class Compiler {
           sips: [],
           falls: [],
           rides: [],
+          laugh: laughVoiceOf(
+            id,
+            resolveShape(entity).type,
+            chosen,
+            [...this.scene.actors.values()].flatMap((other) => other.laugh ?? []),
+          ),
           idleOffset: index * 0.7,
         });
         if (seat) startSeated(this.scene, this.scene.actors.get(id)!, seat);
@@ -638,9 +652,11 @@ class Compiler {
       const model = models.get(id);
       const bounds = model?.bounds ?? NO_BOUNDS;
       const attach = model?.attach ?? {};
+      const parts = model?.parts ?? [];
+      const isBook = parts.some(({ leaf }) => leaf);
       this.scene.props.set(id, {
         id,
-        parts: model?.parts ?? [],
+        parts,
         bounds,
         // Small things can be stepped around or picked up, and never block the way.
         obstacle:
@@ -648,9 +664,11 @@ class Compiler {
           y === 0 &&
           !(isCarryable({ bounds, attach }) && this.isCarried(id)),
         life: model?.life ?? {},
-        facesHolder: attach.keyboard !== undefined,
+        facesHolder: attach.keyboard !== undefined || isBook,
         gripHeight: attach.grip?.[1] ?? (bounds.min[1] + bounds.max[1]) / 2,
+        grip: gripOf(parts, attach.grip, attach.string !== undefined),
         attach,
+        ...(isBook && { readings: [] }),
         history: [{ start: 0, x, y, z, yaw }],
         swings: [],
         loose: model?.loose ?? false,

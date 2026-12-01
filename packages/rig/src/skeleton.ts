@@ -1,4 +1,5 @@
 import { DEFAULT_BODY, type Body } from "./body";
+import { FINGER_SIZES, FINGERS, fingerBone } from "./hand";
 import { add, IDENTITY, mul, rotate, type Quat, type Vec3 } from "./math";
 
 /**
@@ -23,6 +24,23 @@ const limbs = (side: "Left" | "Right"): Record<string, BoneDef> => {
     [`${side}Foot`]: { parent: `${side}Leg`, offset: [0, -0.36, 0] },
     [`${side}ToeBase`]: { parent: `${side}Foot`, offset: [0, -0.045, 0.12] },
   };
+};
+
+/** Two bones for each finger. */
+const fingers = (side: "Left" | "Right"): Record<string, BoneDef> => {
+  const s = side === "Left" ? 1 : -1;
+  return Object.fromEntries(
+    FINGERS.flatMap((finger): [string, BoneDef][] => {
+      const { base, along, lengths } = FINGER_SIZES[finger];
+      const second = along.map((v) => v * lengths[0]) as Vec3;
+      const mirror = ([x, y, z]: Vec3): Vec3 => [s * x, y, z];
+      const knuckle = fingerBone(side, finger, 1);
+      return [
+        [knuckle, { parent: `${side}Hand`, offset: mirror(base) }],
+        [fingerBone(side, finger, 2), { parent: knuckle, offset: mirror(second) }],
+      ];
+    }),
+  );
 };
 
 /** Offsets from the head, in meters. */
@@ -53,6 +71,8 @@ export const BONES: Record<string, BoneDef> = {
   Head: { parent: "Neck", offset: [0, 0.07, 0] },
   ...limbs("Left"),
   ...limbs("Right"),
+  ...fingers("Left"),
+  ...fingers("Right"),
   // Parts of the face. Expressions move and scale these, and clips leave them alone.
   ...FACE_BONES,
 };

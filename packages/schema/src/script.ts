@@ -333,6 +333,16 @@ const armPose = z.strictObject({
   twist: angle(-90, 90),
 });
 const handPose = z.strictObject({ bend: angle(-70, 70), turn: angle(-90, 90) });
+/** How far each finger is curled, from 0 (straight) to 1 (folded). Others stay relaxed. */
+const fingersPose = z.strictObject({
+  thumb: angle(0, 1),
+  index: angle(0, 1),
+  middle: angle(0, 1),
+  ring: angle(0, 1),
+  pinky: angle(0, 1),
+  /** From 0 (together) to 1 (wide apart). */
+  spread: angle(0, 1),
+});
 const legPose = z.strictObject({
   forward: angle(-40, 100),
   out: angle(-10, 60),
@@ -351,6 +361,8 @@ const PART_SHAPES = {
   right_arm: armPose,
   left_hand: handPose,
   right_hand: handPose,
+  left_fingers: fingersPose,
+  right_fingers: fingersPose,
   left_leg: legPose,
   right_leg: legPose,
 };
@@ -413,6 +425,18 @@ export const SFX = [
   "block_break",
 ] as const;
 
+/** Signs that someone can make with one hand. The numbers hold up that many fingers. */
+export const HAND_SIGNS = [
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "fist",
+  "thumbs_up",
+  "ok",
+] as const;
+
 const ACTIONS = [
   act("walk_to", travel),
   act("run_to", travel),
@@ -429,6 +453,24 @@ const ACTIONS = [
     times: z.int().min(1).max(100).optional(),
   }).refine((a) => !(a.loop && a.times !== undefined), {
     error: 'Use "loop" or "times", not both',
+  }),
+  /** Counts on their fingers, with one more finger for each number. */
+  act("count", {
+    to: z.int().min(1).max(10),
+    from: z.int().min(1).max(10).optional(),
+    /** Past 5, they use both hands. */
+    hand: z.enum(["left", "right"]).optional(),
+    /** Says each number. Set this to false to count in silence. */
+    aloud: z.boolean().optional(),
+    /** What to say instead of English numbers, with one word for each number. */
+    text: z.string().trim().min(1).max(120).optional(),
+    style: z.string().trim().max(100).optional(),
+  }).refine((a) => (a.from ?? 1) <= a.to, { error: '"from" can\'t be more than "to"' }),
+  act("hand_sign", {
+    sign: z.enum(HAND_SIGNS),
+    hand: z.enum(["left", "right"]).optional(),
+    /** How long they hold it up. */
+    duration: moveTime,
   }),
   act("emote", { face: z.enum(FACES) }),
   event("say", {

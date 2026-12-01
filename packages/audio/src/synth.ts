@@ -2,7 +2,7 @@ import type { Ground, Sky } from "@theatre/director";
 import type { SoundName } from "./events";
 
 /*
- * Makes every sound from scratch, so there are no recordings to license. Randomness is always
+ * Makes every sound from scratch, except for speech and laughs (`laugh.ts`). Randomness is always
  * seeded, so a sound comes out the same every time.
  */
 

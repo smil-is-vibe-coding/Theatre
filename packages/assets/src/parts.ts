@@ -29,6 +29,8 @@ export interface Part {
   spin?: { at: Vec3; axis: "x" | "y" | "z" };
   /** Part of a door or lid. All of an object's hinged parts that share a hinge move together. */
   hinge?: Hinge;
+  /** Part of a book. Its covers turn around the spine, and the page bends as it turns. */
+  leaf?: "front" | "back" | "page";
 }
 
 export interface Hinge {
@@ -44,6 +46,10 @@ export interface Hinge {
 /** Makes parts into a door or lid. */
 export const hinged = (hinge: Hinge, parts: readonly Part[]): Part[] =>
   parts.map((part) => ({ ...part, hinge }));
+
+/** Makes parts into one half of a book, or into the page that turns. */
+export const bound = (leaf: NonNullable<Part["leaf"]>, parts: readonly Part[]): Part[] =>
+  parts.map((part) => ({ ...part, leaf }));
 
 type Options = Pick<Part, "turn" | "paint" | "glow" | "flame" | "alpha" | "wheel" | "spin">;
 

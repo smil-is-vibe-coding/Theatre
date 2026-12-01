@@ -2,6 +2,7 @@ node_modules/
 dist/
 out/
 *.mp4
+!apps/studio/public/showcase/*.mp4
 *.tsbuildinfo
 .env
 .env.*

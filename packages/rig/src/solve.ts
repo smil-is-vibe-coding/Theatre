@@ -1,4 +1,18 @@
 import { DEFAULT_BODY, type Body } from "./body";
+import { aroundEdge, bookFrame, supportGrip, turnGrip, type Reading } from "./book";
+import {
+  aimHand,
+  fingerRotations,
+  gripOffset,
+  HAND_SHAPES,
+  PALM_DEPTH,
+  shapeOf,
+  type FingersGoal,
+  type HandAim,
+  type HandHold,
+  type HandShape,
+  type Holds,
+} from "./hand";
 import { armAt, ARM_REACH, legAt, outward, reachWith, stepWith, type Side } from "./ik";
 import {
   add,
@@ -80,10 +94,10 @@ export interface BodyGoal {
 }
 export type ArmGoal =
   { forward?: number; out?: number; bend?: number; twist?: number } | { reach: Target };
-export interface HandGoal {
-  bend?: number;
-  turn?: number;
-}
+export type HandGoal =
+  | { bend?: number; turn?: number }
+  /** Faces a certain way, however the arm is bent. It's relative to the person. */
+  | { aim: HandAim };
 export interface LegGoal {
   forward?: number;
   out?: number;
@@ -99,6 +113,8 @@ export interface PartGoals {
   right_arm: ArmGoal;
   left_hand: HandGoal;
   right_hand: HandGoal;
+  left_fingers: FingersGoal;
+  right_fingers: FingersGoal;
   left_leg: LegGoal;
   right_leg: LegGoal;
 }
@@ -111,6 +127,8 @@ export const PART_NAMES: readonly PartName[] = [
   "right_arm",
   "left_hand",
   "right_hand",
+  "left_fingers",
+  "right_fingers",
   "left_leg",
   "right_leg",
 ];
@@ -135,6 +153,10 @@ export interface Person {
   /** The animated pose, which the parts are added to. */
   pose: Pose;
   parts: PartBlends;
+  /** What's in each hand. This matters more than any goals for that hand. */
+  holds?: Holds;
+  /** The book that they're reading, which uses both hands. */
+  reading?: Reading;
   /** Raises the hips, in meters, for a seat that is higher than usual. */
   lift?: number;
   /** Seconds, for movements that repeat. */
@@ -298,19 +320,42 @@ function solveHead(person: Person, solved: Map<string, SolvedPerson>): void {
 
 // --- Arms ---------------------------------------------------------------------------------
 
+interface ArmPose {
+  arm: Quat;
+  foreArm: Quat;
+}
+
+/** Bends an arm to put its wrist at a point in the world. */
+function armTo(
+  { locate, pose, body }: SolvedPerson,
+  yaw: number,
+  side: Side,
+  wrist: Vec3,
+): ArmPose {
+  const frame = mul(rotY(yaw), poseTransform(pose, `${side}Shoulder`).rotation);
+  const offset = scale(subtract(wrist, locate(`${side}Arm`)), 1 / body.scale);
+  return reachWith(side, rotate(inverse(frame), offset));
+}
+
 function solveArms(person: Person, solved: Map<string, SolvedPerson>): Record<string, Quat> {
-  const { pose, body } = solved.get(person.id)!;
+  const self = solved.get(person.id)!;
+  const { pose, body } = self;
+  const { parts, holds, reading, yaw, time } = person;
   const result: Record<string, Quat> = {};
-  for (const [side, armBlend, handBlend] of [
-    ["Left", person.parts.left_arm, person.parts.left_hand],
-    ["Right", person.parts.right_arm, person.parts.right_hand],
-  ] as const) {
+  for (const side of SIDES) {
+    const [armBlend, handBlend, fingersBlend] =
+      side === "Left"
+        ? ([parts.left_arm, parts.left_hand, parts.left_fingers] as const)
+        : ([parts.right_arm, parts.right_hand, parts.right_fingers] as const);
+    const hold = holds?.[side];
+    const animated: ArmPose = {
+      arm: pose.rotations[`${side}Arm`] ?? IDENTITY,
+      foreArm: pose.rotations[`${side}ForeArm`] ?? IDENTITY,
+    };
+    let arm = animated;
+
     if (armBlend) {
-      const animated = {
-        arm: pose.rotations[`${side}Arm`] ?? IDENTITY,
-        foreArm: pose.rotations[`${side}ForeArm`] ?? IDENTITY,
-      };
-      const place = (goal: ArmGoal | null) => {
+      const place = (goal: ArmGoal | null): ArmPose => {
         if (!goal) return animated;
         if (!("reach" in goal)) {
           return armAt(side, {
@@ -320,34 +365,188 @@ function solveArms(person: Person, solved: Map<string, SolvedPerson>): Record<st
             twist: deg(goal.twist ?? 0),
           });
         }
-        const target = findTarget(goal.reach, person, solved, side);
-        const shoulder = solved.get(person.id)!.locate(`${side}Arm`);
+        const found = findTarget(goal.reach, person, solved, side);
+        const target = hold ? reachToHold(goal.reach, found, hold, person, self) : found;
         // People let go of each other as they move apart, instead of stretching.
-        const apart = Math.hypot(...subtract(target, shoulder));
+        const apart = Math.hypot(...subtract(target, self.locate(`${side}Arm`)));
         const grip = isContact(goal.reach) ? 1 - smoothstep(0.5, 0.64, apart / body.scale) : 1;
-        const frame = mul(rotY(person.yaw), poseTransform(pose, `${side}Shoulder`).rotation);
-        const offset = scale(subtract(target, shoulder), 1 / body.scale);
-        const hand = reachWith(side, rotate(inverse(frame), offset));
-        return {
-          arm: slerp(animated.arm, hand.arm, grip),
-          foreArm: slerp(animated.foreArm, hand.foreArm, grip),
-        };
+        return blendArm(animated, armTo(self, yaw, side, target), grip);
       };
-      const from = place(armBlend.from);
-      const to = place(armBlend.to);
-      result[`${side}Arm`] = slerp(from.arm, to.arm, armBlend.u);
-      result[`${side}ForeArm`] = slerp(from.foreArm, to.foreArm, armBlend.u);
+      arm = blendArm(place(armBlend.from), place(armBlend.to), armBlend.u);
     }
+
+    // Which way the hand faces, and what its fingers do. Reaching for someone or something
+    // shapes the hand by itself, and then the script's own goals can change it.
+    const name = `${side}Hand`;
+    const wrist = pose.rotations[name] ?? IDENTITY;
+    const aimed = (at: ArmPose, aim: Quat): Quat => {
+      const shoulder = poseTransform(pose, `${side}Shoulder`).rotation;
+      return mul(inverse(mul(shoulder, at.arm, at.foreArm)), aim);
+    };
+    const natural = (goal: ArmGoal | null | undefined) =>
+      goal && "reach" in goal ? handFor(goal.reach, side, time) : {};
+    const [before, after] = [natural(armBlend?.from), natural(armBlend?.to)];
+    const turned = ({ aim }: { aim?: HandAim }) => (aim ? aimed(arm, aimHand(side, aim)) : wrist);
+    let hand = armBlend ? slerp(turned(before), turned(after), armBlend.u) : wrist;
     if (handBlend) {
-      // In the rest pose the arm points sideways, so bending the wrist turns it about Z.
-      const s = outward(side);
-      const bend = rotZ(-s * deg(amount(handBlend, "bend")));
-      const turn = rotX(-deg(amount(handBlend, "turn")));
-      const hand = `${side}Hand`;
-      result[hand] = mul(bend, turn, pose.rotations[hand] ?? IDENTITY);
+      const base = hand;
+      const turn = (goal: HandGoal | null): Quat => {
+        if (!goal) return base;
+        if ("aim" in goal) return aimed(arm, aimHand(side, goal.aim));
+        // In the rest pose the arm points sideways, so bending the wrist turns it about Z.
+        const bend = rotZ(-outward(side) * deg(goal.bend ?? 0));
+        return mul(bend, rotX(-deg(goal.turn ?? 0)), base);
+      };
+      hand = slerp(turn(handBlend.from), turn(handBlend.to), handBlend.u);
     }
+
+    let fingers = animatedFingers(pose, side);
+    const bend = (shape: HandShape | undefined, u: number) => {
+      if (u > 0 && shape) fingers = blendAll(fingers, fingerRotations(side, shape), u);
+    };
+    if (armBlend) {
+      const [from, to] = [before.shape, after.shape];
+      const rest = fingers;
+      const start = from ? fingerRotations(side, from) : rest;
+      fingers = blendAll(start, to ? fingerRotations(side, to) : rest, armBlend.u);
+    }
+    if (fingersBlend) {
+      const rest = fingers;
+      const place = (goal: FingersGoal | null) =>
+        goal ? fingerRotations(side, shapeOf(goal)) : rest;
+      fingers = blendAll(place(fingersBlend.from), place(fingersBlend.to), fingersBlend.u);
+    }
+
+    if (hold) {
+      hand = slerp(hand, aimed(arm, holdAim(hold)), hold.amount);
+      // The hand opens on the way there, and then closes.
+      bend(READY, hold.amount * (1 - hold.closed));
+      bend(hold.shape, hold.closed);
+    }
+    if (reading) {
+      const book = readingArm(reading, person, self, side);
+      arm = blendArm(arm, book.arm, reading.amount);
+      hand = slerp(hand, aimed(arm, book.aim), reading.amount);
+      bend(HAND_SHAPES.support, reading.amount);
+      bend(HAND_SHAPES.pinch, reading.amount * book.grab);
+    }
+
+    if (armBlend || reading) {
+      result[`${side}Arm`] = arm.arm;
+      result[`${side}ForeArm`] = arm.foreArm;
+    }
+    result[name] = hand;
+    Object.assign(result, fingers);
   }
   return result;
+}
+
+/** How a hand looks just before it takes hold of something. */
+const READY: HandShape = {
+  thumb: [38, 4],
+  index: [14, 24],
+  middle: [14, 24],
+  ring: [16, 26],
+  pinky: [18, 28],
+  spread: 5,
+  out: 12,
+};
+
+function blendArm(a: ArmPose, b: ArmPose, u: number): ArmPose {
+  return { arm: slerp(a.arm, b.arm, u), foreArm: slerp(a.foreArm, b.foreArm, u) };
+}
+
+function blendAll(
+  a: Record<string, Quat>,
+  b: Record<string, Quat>,
+  u: number,
+): Record<string, Quat> {
+  return Object.fromEntries(Object.entries(b).map(([name, q]) => [name, slerp(a[name]!, q, u)]));
+}
+
+/** The fingers from the animation. Anything without them has relaxed hands. */
+function animatedFingers({ rotations }: Pose, side: Side): Record<string, Quat> {
+  const relaxed = fingerRotations(side, HAND_SHAPES.relaxed);
+  return Object.fromEntries(
+    Object.entries(relaxed).map(([name, q]) => [name, rotations[name] ?? q]),
+  );
+}
+
+/** How a hand naturally looks while it reaches for something. */
+function handFor(target: Target, side: Side, time: number): { aim?: HandAim; shape?: HandShape } {
+  const inward: Vec3 = [-outward(side), 0, 0];
+  if (target.type === "touch") return { shape: HAND_SHAPES.flat };
+  if (target.type === "tap" || (target.type === "lap" && target.tap)) {
+    const aim: HandAim = { fingers: [0, 0, 1], palm: [0, -1, 0] };
+    return { aim, shape: typingShape(side, time) };
+  }
+  if (target.type !== "meet") return {};
+  if (target.height === "high") {
+    return { aim: { fingers: [0, 1, 0], palm: [0, 0, 1] }, shape: HAND_SHAPES.open };
+  }
+  if (target.shake) return { aim: { fingers: [0, 0, 1], palm: inward }, shape: HAND_SHAPES.clasp };
+  return target.height === "low" ? { shape: HAND_SHAPES.clasp } : {};
+}
+
+/** Each finger presses its keys at its own times. */
+function typingShape(side: Side, time: number): HandShape {
+  const press = (i: number): [number, number] => {
+    const phase = i * 1.7 + (side === "Left" ? 0 : 0.8);
+    return [24 + 16 * Math.max(0, Math.sin(time * (9 + i) + phase)), 34];
+  };
+  return {
+    thumb: [22, 12],
+    index: press(0),
+    middle: press(1),
+    ring: press(2),
+    pinky: press(3),
+    spread: 5,
+    out: 4,
+  };
+}
+
+/** How a hand is turned while it holds something. They tip together. */
+export const holdAim = ({ aim, tip }: HandHold): Quat => mul(rotX(-tip), aim);
+
+/** Moves a target for the wrist so that the palm, or whatever it's holding, goes there instead. */
+function reachToHold(
+  { type }: Target,
+  wrist: Vec3,
+  hold: HandHold,
+  { yaw }: Person,
+  { locate, body }: SolvedPerson,
+): Vec3 {
+  if (type !== "world" && type !== "chest" && type !== "mouth") return wrist;
+  const turn = rotY(yaw);
+  const tipped = rotate(rotX(-hold.tip), hold.toLips);
+  const grip =
+    type === "mouth" ? subtract(locate("Head", [0, 0.07, 0.15]), rotate(turn, tipped)) : wrist;
+  const offset = scale(rotate(mul(turn, holdAim(hold)), hold.offset), body.scale);
+  return mix(wrist, subtract(grip, offset), hold.amount);
+}
+
+/** Where an arm goes to hold an open book, or turn its pages. */
+function readingArm(
+  reading: Reading,
+  { yaw }: Person,
+  self: SolvedPerson,
+  side: Side,
+): { arm: ArmPose; aim: Quat; grab: number } {
+  const { scale: size } = self.body;
+  const frame = bookFrame(size);
+  const grab = side === "Right" ? reading.grab : 0;
+  const support = supportGrip(side, reading);
+  const turn = turnGrip(reading);
+  const aim = mul(frame.turn, slerp(aimHand(side, support), aimHand(side, turn), grab));
+
+  const palm = gripOffset(side, 0);
+  // Between the tips of the thumb and first finger.
+  const pinch: Vec3 = [outward(side) * 0.118, -0.038, 0.03];
+  const point = add(mix(support.at, turn.at, grab), aroundEdge(grab));
+  const local = add(frame.at, rotate(frame.turn, point));
+  const offset = scale(rotate(aim, mix(palm, pinch, grab)), size);
+  const wrist = add(self.locate("Spine2"), rotate(rotY(yaw), subtract(local, offset)));
+  return { arm: armTo(self, yaw, side, wrist), aim, grab };
 }
 
 const isContact = ({ type }: Target) => type === "touch" || type === "meet";
@@ -401,7 +600,7 @@ function typing(time: number, side: Side): number {
 
 function meetingPoint(
   { side: otherSide, height, shake = 0 }: Extract<Target, { type: "meet" }>,
-  { time }: Person,
+  { time, yaw }: Person,
   self: SolvedPerson,
   other: SolvedPerson,
   side: Side,
@@ -434,10 +633,16 @@ function meetingPoint(
   const y = lowest > highest ? (lowest + highest) / 2 : clamp(wanted, lowest, highest);
   const wobble = shake * Math.sin(time * 2 * Math.PI * 2.2);
 
-  // Each wrist stays on its own side, so that the palms touch.
+  // Each wrist stays on its own side, so that the palms touch. In a high five the hands point up,
+  // so only their thickness is between them. In a handshake they point ahead, side by side.
   const apart = normalize([mine[0] - theirs[0] || 1e-6, 0, mine[2] - theirs[2]]);
+  const between = height === "high" ? PALM_DEPTH : PALM;
+  const beside = shake ? outward(side) * PALM_DEPTH * 0.8 * a : 0;
   return add(
-    add([middle[0], y, middle[2]], [ahead[0] * forward, wobble, ahead[2] * forward]),
-    scale(apart, Math.min(PALM * a, (across * a) / total)),
+    add(
+      [middle[0] + Math.cos(yaw) * beside, y, middle[2] - Math.sin(yaw) * beside],
+      [ahead[0] * forward, wobble, ahead[2] * forward],
+    ),
+    scale(apart, Math.min(between * a, (across * a) / total)),
   );
 }

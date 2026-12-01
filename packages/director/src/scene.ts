@@ -51,6 +51,7 @@ export class Scene {
       history: [...prop.history],
       swings: [...prop.swings],
       kite: prop.kite && [...prop.kite],
+      readings: prop.readings && [...prop.readings],
     }));
     const { sfx, speech, titles, effects, blocks, holding, seated, faced } = this;
     const lists = {

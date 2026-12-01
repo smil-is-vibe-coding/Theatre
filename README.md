@@ -12,7 +12,9 @@ and download it as an MP4.
 
 - **Characters** of different ages, builds and heights, with 10 hairstyles, 6 outfits, beards and
   glasses. They talk, show emotions, hug, hold hands, sit, carry things, eat, drink, type and dance,
-  and their actions fit their size.
+  and their actions fit their size. Their fingers grip handles, count out loud and make signs, and
+  they open books and turn the pages. Everyone laughs in a way that suits their age, gender, build
+  and voice.
 - **AI stories** that are planned and edited before they're turned into scenes. This needs a Gemini
   API key. Everything else works without one.
 - **Places:** furnished rooms, outdoor scenes with weather, city streets with traffic and crowds, a
@@ -25,6 +27,20 @@ and download it as an MP4.
   voices in English and Hindi.
 - **Repeatable rendering:** on the same setup, `pnpm render` makes the same frames every time. Use
   `--verify` to check.
+
+Four examples show laughing and what hands can do. You can watch them on the **Create** screen:
+
+![A girl counting to six on her fingers, a father turning a page of a bedtime story, and a man drinking from a mug that he's holding by its handle](docs/hands.jpg)
+
+| Example                                                          | What it shows                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------ |
+| [The Worst Joke](apps/studio/public/showcase/the-worst-joke.mp4) | Five people, who each laugh in their own way     |
+| [Ready or Not](apps/studio/public/showcase/ready-or-not.mp4)     | Counting to 10 on both hands, and a thumbs up    |
+| [One More Page](apps/studio/public/showcase/one-more-page.mp4)   | Opening a book, turning its pages and closing it |
+| [Great Coffee](apps/studio/public/showcase/great-coffee.mp4)     | Picking up a mug, drinking and an OK sign        |
+
+The laughs are recordings of real people, shared under CC0, so you can use them in any video without
+giving credit. [Here's who shared them](assets/shared/laughs/README.md).
 
 Here's the campfire example:
 
@@ -89,12 +105,30 @@ into the Linux filesystem. `corepack enable pnpm` fixes this; open a new termina
 | `pnpm asset-check`                        | Checks that every style has every object it needs        |
 | `pnpm typecheck`, `pnpm lint`             | Static checks                                            |
 | `pnpm gen:humanoid`                       | Rebuilds the character after editing `tools/humanoid`    |
+| `pnpm gen:laughs`                         | Rebuilds the laughs after editing `tools/laughs`         |
 | `pnpm gen:manifest`                       | Updates `assets/manifest.json` after editing the catalog |
 | `pnpm build:compiler`                     | Rebuilds the script checker that the Go server uses      |
 
 `pnpm dev` and `pnpm test:api` rebuild the checker for you. Run `pnpm build:compiler` yourself
 before using `go` commands directly. If you change the script rules while `pnpm dev` is running,
 restart it.
+
+### Example videos
+
+The videos on the **Create** screen are in `apps/studio/public/showcase`, named after their scripts.
+They're saved in the repo, so nothing needs to be rendered to run the studio. If you change one of
+their scripts, make its video and picture again:
+
+```sh
+name=ready-or-not
+pnpm render examples/scripts/$name.json -o out/$name.mp4
+ffmpeg -i out/$name.mp4 -c:v libx264 -preset slow -crf 25 -c:a aac -b:a 96k \
+  -movflags +faststart -y apps/studio/public/showcase/$name.mp4
+ffmpeg -ss 5 -i out/$name.mp4 -frames:v 1 -q:v 4 -y apps/studio/public/showcase/$name.jpg
+```
+
+Use a moment that shows the action clearly for the picture (`-ss` is in seconds). To add another
+video, also add it to the list in `apps/studio/src/Showcase.tsx`.
 
 ## Writing a script
 
@@ -188,6 +222,7 @@ audience and 90 faces the audience's right.
 | Fall over, then get up               | `knock_down`                                                                  |
 | Add smoke, sparkles or an explosion  | `effect`                                                                      |
 | Do something together                | `hold_hands`, `hug`, `handshake`, `high_five`                                 |
+| Use their fingers                    | `count` (says each number), `hand_sign` (such as `thumbs_up`)                 |
 | Show feelings                        | `emote` (the face), `look_at`, `play` (a gesture)                             |
 | Control any part of the body         | `pose`, then `relax`                                                          |
 | Speak, or narrate without an `actor` | `say`                                                                         |
@@ -211,8 +246,8 @@ It only changes the angles you give, so you can build up a movement in small ste
 { "actor": "yuki", "do": "relax" }
 ```
 
-The parts are `head`, `torso`, `body`, and the `left_` and `right_` `arm`, `hand` and `leg`. "Right"
-is always the character's own right. The studio's **What can I change?** panel lists every option.
+The parts are `head`, `torso`, `body`, and the `left_` and `right_` `arm`, `hand`, `fingers` and
+`leg`. Each finger goes from 0 (straight) to 1 (folded). "Right" is always the character's own right. The studio's **What can I change?** panel lists every option.
 
 ### Timing
 
@@ -279,7 +314,7 @@ happen. Catches don't use the engine. They follow an exact path, so they always 
 
 ## Sound
 
-`packages/audio` makes every sound in code, so there are no recordings to license. Each clip
+`packages/audio` makes every sound in code, except for speech and laughs. Laughs are CC0 recordings of real people. Each clip
 lists the moments that make a sound, such as a heel landing, in `tools/humanoid/clips.ts`. Tests
 check these against the motion. Footsteps also depend on the ground. The studio and the renderer
 use the same mix. Browsers only allow sound after a first click or key press.

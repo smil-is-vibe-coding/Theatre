@@ -168,6 +168,112 @@ nav a[aria-current] {
   color: var(--accent);
 }
 
+.showcase {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 1120px);
+  margin-top: 28px;
+}
+
+.home .showcase h2 {
+  font-size: 26px;
+}
+
+.showcase > p {
+  justify-self: center;
+  max-width: 640px;
+  text-align: center;
+}
+
+.showcase ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.showcase li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.showcase video,
+.showcase .poster {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin: 0 0 6px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.showcase .poster {
+  position: relative;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+.showcase .poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* In the corner, so that it doesn't cover anyone's face or hands. */
+.showcase .poster span {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: grid;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  padding-left: 3px;
+  border-radius: 50%;
+  font-size: 16px;
+  color: var(--bg);
+  background: var(--accent);
+}
+
+.showcase .poster:hover span {
+  filter: brightness(1.15);
+}
+
+.showcase em {
+  font:
+    600 12px/1.2 system-ui,
+    sans-serif;
+  color: var(--accent);
+}
+
+.showcase h3,
+.showcase li p {
+  margin: 0;
+}
+
+.showcase h3 {
+  font-size: 16px;
+}
+
+.showcase li p {
+  color: var(--muted);
+}
+
+/* Lines up the buttons, however long the descriptions are. */
+.showcase li > button:last-child {
+  margin-top: auto;
+}
+
 .examples {
   display: grid;
   align-content: start;

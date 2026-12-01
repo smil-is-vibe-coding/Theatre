@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Ready or Not",
+    "description": "Maya counts to ten on her fingers. Leo forgets the most important part of hide and seek.",
+    "fps": 30,
+    "resolution": [1280, 720]
+  },
+  "world": {
+    "environment": "outdoor",
+    "ground": "grass",
+    "sky": "day_clear",
+    "backdrop": "forest"
+  },
+  "entities": [
+    {
+      "id": "maya",
+      "archetype": "character",
+      "voice": "female_bright",
+      "body": {
+        "age": "kid",
+        "gender": "female"
+      },
+      "outfit": "dress",
+      "look": {
+        "hair": "pigtails",
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "yellow"
+      },
+      "place": {
+        "type": "at",
+        "x": -0.6,
+        "z": 0.6
+      },
+      "facing": 0
+    },
+    {
+      "id": "leo",
+      "archetype": "character",
+      "voice": "female_breezy",
+      "body": {
+        "age": "kid",
+        "gender": "male"
+      },
+      "outfit": "shorts",
+      "look": {
+        "hair": "curly",
+        "skin_tone": 3,
+        "hair_color": "brown",
+        "top_color": "blue"
+      },
+      "place": {
+        "type": "at",
+        "x": 0.7,
+        "z": 0.5
+      },
+      "facing": "maya"
+    },
+    {
+      "id": "oak",
+      "archetype": "tree_oak",
+      "place": {
+        "type": "at",
+        "x": -3.4,
+        "z": -3
+      }
+    },
+    {
+      "id": "oak2",
+      "archetype": "tree_oak",
+      "place": {
+        "type": "at",
+        "x": 3.6,
+        "z": -3.6
+      }
+    },
+    {
+      "id": "bench",
+      "archetype": "bench",
+      "place": {
+        "type": "at",
+        "x": 0.6,
+        "z": -2.6
+      }
+    },
+    {
+      "id": "ball",
+      "archetype": "ball",
+      "place": {
+        "type": "at",
+        "x": 2.2,
+        "z": -0.6
+      }
+    },
+    {
+      "id": "flowers",
+      "archetype": "flower_patch",
+      "place": {
+        "type": "at",
+        "x": -2.2,
+        "z": -1.4
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "rules",
+      "actions": [
+        {
+          "actor": "maya",
+          "do": "say",
+          "text": "I count to ten. You hide.",
+          "style": "bossy"
+        },
+        {
+          "actor": "leo",
+          "do": "hand_sign",
+          "sign": "thumbs_up",
+          "duration": 1
+        }
+      ],
+      "camera": {
+        "type": "two_shot",
+        "a": "maya",
+        "b": "leo",
+        "hold": true
+      }
+    },
+    {
+      "id": "count",
+      "camera": {
+        "type": "static_at",
+        "position": [-0.6, 1.15, 2.25],
+        "look_at": [-0.6, 0.98, 0.6],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "maya",
+          "do": "look_at",
+          "target": "audience",
+          "t": 0
+        },
+        {
+          "actor": "maya",
+          "do": "count",
+          "to": 10,
+          "style": "slow and clear"
+        }
+      ]
+    },
+    {
+      "id": "oops",
+      "camera": {
+        "type": "two_shot",
+        "a": "maya",
+        "b": "leo"
+      },
+      "actions": [
+        {
+          "actor": "maya",
+          "do": "look_at",
+          "target": "leo",
+          "t": 0
+        },
+        {
+          "actor": "maya",
+          "do": "face",
+          "target": "leo"
+        },
+        {
+          "actor": "maya",
+          "do": "emote",
+          "face": "surprised"
+        },
+        {
+          "actor": "maya",
+          "do": "say",
+          "text": "Leo. You didn't hide."
+        },
+        {
+          "actor": "leo",
+          "do": "emote",
+          "t": 1,
+          "face": "shy"
+        },
+        {
+          "actor": "leo",
+          "do": "say",
+          "text": "I was watching you count.",
+          "style": "shy"
+        }
+      ]
+    },
+    {
+      "id": "again",
+      "camera": {
+        "type": "static_at",
+        "position": [0.75, 1.15, 2.25],
+        "look_at": [0.7, 0.98, 0.5],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "leo",
+          "do": "face",
+          "target": "audience"
+        },
+        {
+          "actor": "leo",
+          "do": "look_at",
+          "target": "audience"
+        },
+        {
+          "actor": "leo",
+          "do": "emote",
+          "face": "happy"
+        },
+        {
+          "actor": "leo",
+          "do": "count",
+          "to": 3
+        },
+        {
+          "actor": "leo",
+          "do": "say",
+          "text": "See? Now I can do it too!",
+          "style": "proud"
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

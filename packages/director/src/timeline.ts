@@ -15,12 +15,17 @@ import {
   type BodyType,
   type FaceName,
   type FaceState,
+  type Holds,
   type PartBlends,
   type PartGoals,
   type PartName,
+  type Reading,
 } from "@theatre/rig";
 import { heightAlong, type Heights } from "./climb";
+import type { PropGrip } from "./grip";
+import { holdsAt, readingAt, SETTLE } from "./holding";
 import { kiteAt, type KiteChange, type KiteState } from "./kite";
+import { laughFaceAt, type LaughVoice } from "./laughter";
 import { vehicleAt, type DriveSegment, type Pose, type VehiclePose } from "./drive";
 import { lerp, smoothstep, walkedBy } from "./easing";
 import { toWorld, type Position } from "./footprint";
@@ -163,6 +168,8 @@ export interface ActorTrack {
   /** When they're on the ground, from the start of the fall until they're back on their feet. */
   falls: Segment[];
   rides: RideSegment[];
+  /** How they laugh. People passing by in the background don't need this. */
+  laugh?: LaughVoice;
   /** Offsets the idle loop, so that a group doesn't breathe in unison. */
   idleOffset: number;
 }
@@ -210,6 +217,18 @@ export interface PropHold {
   hands: Hands;
 }
 
+/** A time when someone reads a book, including raising and lowering it. */
+export interface BookReading extends Segment {
+  actor: string;
+  /** When it has finished opening, and when it starts to close. */
+  opened: number;
+  closes: number;
+  /** When each page starts to turn. */
+  turns: number[];
+}
+
+export type PropHistory = PropStay | PropFlight | PropHold | DriveSegment;
+
 export interface PropPlan {
   id: string;
   parts: Part[];
@@ -221,13 +240,17 @@ export interface PropPlan {
   facesHolder: boolean;
   /** How far above its base it's held, in meters. */
   gripHeight: number;
+  /** How hands hold it. */
+  grip: PropGrip;
   /** Where it is, or who has it. This is in time order, and starts with a stay at 0. */
-  history: (PropStay | PropFlight | PropHold | DriveSegment)[];
+  history: PropHistory[];
   /** How tightly it can turn, in meters, if it can be driven. */
   turning?: number;
   travel: Travel;
   /** When its door or lid moves, in time order. It starts closed. */
   swings: Swing[];
+  /** When people read it, in time order. Only books have this. */
+  readings?: BookReading[];
   /** When a kite goes up and comes down, in time order. */
   kite?: KiteChange[];
   /** Where its string is tied on, above its base. */
@@ -364,7 +387,26 @@ export interface ActorState extends Position {
   /** How much higher than usual the seat is, in meters. */
   lift: number;
   parts: PartBlends;
+  /** What's in each hand. */
+  holds?: Holds;
+  /** The book that they're reading. */
+  reading?: Reading;
   face: FaceState;
+}
+
+/** Where something is when nobody is holding it. */
+export interface Placement extends Position {
+  y: number;
+  yaw: number;
+  rotation?: Rotation;
+}
+
+/** Moves something smoothly between someone's hand and somewhere else. */
+export interface Handover {
+  /** Another place, or another person's hands. */
+  place: Placement | Pick<PropHold, "actor" | "hands">;
+  /** How close it is to that place, from 0 (in this person's hand) to 1. */
+  amount: number;
 }
 
 /** `open` is how far its door or lid has opened. It is 0 when closed, and 1 or -1 when open. */
@@ -384,7 +426,7 @@ export type PropState = {
       rolled?: number;
       spun?: number;
     }
-  | { held: true; actor: string; hands: Hands; kite?: KiteState }
+  | { held: true; actor: string; hands: Hands; kite?: KiteState; handover?: Handover }
 );
 
 export interface FrameState {
@@ -407,6 +449,19 @@ const CLIP_SEAT_HEIGHT = 0.45;
 /** Everything that can be seen at one moment. Depends only on its arguments. */
 export function sampleTimeline(timeline: Timeline, t: number): FrameState {
   const shot = shotAt(timeline, t);
+  const tipOf = (id: string) =>
+    tipAt(
+      timeline.actors.find((track) => track.id === id)!,
+      t,
+    );
+  const holds = holdsAt(timeline.props, timeline.actors, t, tipOf);
+  const readings = new Map<string, Reading>();
+  for (const prop of timeline.props) {
+    const found = readingAt(prop, t);
+    if (!found) continue;
+    const { actor, ...reading } = found;
+    readings.set(actor, reading);
+  }
   return {
     shot: shot.id,
     time: t,
@@ -417,6 +472,8 @@ export function sampleTimeline(timeline: Timeline, t: number): FrameState {
       clips: clipsAt(track, t),
       gestures: gesturesAt(track, t),
       parts: partsAt(track, t),
+      holds: holds.get(track.id),
+      reading: readings.get(track.id),
       face: faceAt(track, t),
     })),
     props: [...timeline.props, ...timeline.extras.props].map((prop) => ({
@@ -692,11 +749,14 @@ function faceAt(track: ActorTrack, t: number): FaceState {
   const index = track.faces.findLastIndex((change) => change.start <= t);
   const current = track.faces[index];
   const line = latest(track.lines, t);
+  const speech = line && t < line.end ? mouthAt(t - line.start, line.levels) : 0;
+  const laughing = laughFaceAt(track, t);
   return {
     from: track.faces[index - 1]?.face ?? "neutral",
     to: current?.face ?? "neutral",
     u: current ? smoothstep(current.start, current.start + FACE_CHANGE, t) : 1,
-    speech: line && t < line.end ? mouthAt(t - line.start, line.levels) : 0,
+    speech: Math.max(speech, laughing.open),
+    laugh: laughing.amount,
     blink: blinkAt(track.id, t),
   };
 }
@@ -718,20 +778,51 @@ export function propAt(
   { history, swings, kite: changes }: PropPlan,
   t: number,
 ): PropState extends infer S ? (S extends unknown ? Omit<S, "id"> : never) : never {
-  const entry = latest(history, t) ?? history[0]!;
+  const index = Math.max(
+    0,
+    history.findLastIndex((item) => item.start <= t),
+  );
+  const entry = history[index]!;
   const open = opennessAt(
     swings.filter(({ seat }) => seat === undefined),
     t,
   );
   if ("actor" in entry) {
     const kite = changes && kiteAt(changes, t);
-    return { held: true, actor: entry.actor, hands: entry.hands, open, ...(kite && { kite }) };
+    const handover = handoverAt(history, index, t);
+    const { actor, hands } = entry;
+    return { held: true, actor, hands, open, ...(kite && { kite }), ...(handover && { handover }) };
   }
   if ("motion" in entry) return { held: false, ...flightAt(entry, t), open };
   const doors = doorsAt(swings, t);
   if ("path" in entry) return { held: false, ...drivenTo(history, t), open, ...doors };
   const { x, y, z, yaw, rotation } = entry;
   return { held: false, x, y, z, yaw, ...(rotation && { rotation }), open, ...doors };
+}
+
+/** How something moves between its place in someone's hand and where it was, or is going. */
+function handoverAt(history: PropPlan["history"], index: number, t: number): Handover | undefined {
+  const { start } = history[index]!;
+  const next = history[index + 1];
+  if (next) {
+    const amount = smoothstep(next.start - SETTLE, next.start, t);
+    if (amount > 0) {
+      if ("actor" in next) return { place: next, amount };
+      const place = placementAt(next, next.start);
+      if (place) return { place, amount };
+    }
+  }
+  const before = history[index - 1];
+  // Something passed between people has already moved. Something they start with hasn't moved.
+  if (!before || "actor" in before || start <= 0) return undefined;
+  const amount = 1 - smoothstep(start, start + SETTLE, t);
+  const place = amount > 0 ? placementAt(before, start) : undefined;
+  return place && { place, amount };
+}
+
+function placementAt(entry: PropHistory, t: number): Placement | undefined {
+  if ("motion" in entry) return flightAt(entry, t);
+  return "x" in entry ? entry : undefined;
 }
 
 /** Where a vehicle is, after every trip that it has started by now. */

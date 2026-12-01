@@ -22,6 +22,7 @@ export const USES = {
   climb: "Climb",
   kite: "Fly on a string",
   type: "Type on",
+  pages: "Turn its pages",
 } as const;
 export type Use = keyof typeof USES;
 
@@ -103,6 +104,7 @@ export function listObjects(pack?: Pack): GuideObject[] {
         climb: attach.top !== undefined && attach.bottom !== undefined,
         kite: attach.string !== undefined,
         type: attach.keyboard !== undefined,
+        pages: parts.some(({ leaf }) => leaf === "page"),
       };
       const uses = (Object.keys(USES) as Use[]).filter((use) => can[use]);
       return { id, label: labelFor(id), category, uses };
@@ -122,8 +124,10 @@ export const ACTION_GROUPS: readonly {
   },
   {
     title: "Talk and show feelings",
-    does: "Speak with subtitles, change faces, look at things, and use gestures or exact poses.",
-    actions: ["say", "emote", "look_at", "play", "pose", "relax"],
+    does:
+      "Speak with subtitles, laugh out loud, change faces, count on their fingers, and use gestures, hand signs " +
+      "or exact poses.",
+    actions: ["say", "count", "hand_sign", "emote", "look_at", "play", "pose", "relax"],
   },
   {
     title: "Be together",
@@ -132,7 +136,9 @@ export const ACTION_GROUPS: readonly {
   },
   {
     title: "Use things",
-    does: "Sit, carry, put down, give, eat, drink, read, type, and open or close things.",
+    does:
+      "Sit, carry, put down, give, eat, drink, type, turn the pages of a book, and open or close " +
+      "things.",
     actions: [
       ...(["sit_on", "stand_up", "pick_up", "place_on", "drop", "give", "eat", "drink"] as const),
       ...(["read", "type", "open", "close", "interact"] as const),

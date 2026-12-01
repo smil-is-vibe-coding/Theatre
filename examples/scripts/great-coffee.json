@@ -1,0 +1,209 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Great Coffee",
+    "description": "Sam borrows a mug by its handle, takes a sip, and finds out what's in it.",
+    "fps": 30,
+    "resolution": [1280, 720]
+  },
+  "world": {
+    "environment": "indoor",
+    "room": "kitchen",
+    "sky": "day_clear"
+  },
+  "entities": [
+    {
+      "id": "table",
+      "archetype": "table",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -0.2
+      }
+    },
+    {
+      "id": "mug",
+      "archetype": "mug",
+      "variant": "red",
+      "place": {
+        "type": "on_top_of",
+        "target": "table"
+      }
+    },
+    {
+      "id": "sam",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "body": {
+        "gender": "male"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "spiky",
+        "skin_tone": 3,
+        "hair_color": "brown",
+        "top_color": "teal"
+      },
+      "place": {
+        "type": "at",
+        "x": -0.3,
+        "z": -1.15
+      },
+      "facing": 0
+    },
+    {
+      "id": "rosa",
+      "archetype": "character",
+      "voice": "female_warm",
+      "body": {
+        "gender": "female"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "ponytail",
+        "skin_tone": 5,
+        "hair_color": "black",
+        "top_color": "orange"
+      },
+      "place": {
+        "type": "at",
+        "x": 1.25,
+        "z": -0.95
+      },
+      "facing": "sam"
+    }
+  ],
+  "shots": [
+    {
+      "id": "grab",
+      "camera": {
+        "type": "static_at",
+        "position": [0.15, 1.5, 1.55],
+        "look_at": [-0.05, 1.1, -0.8],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "sam",
+          "do": "look_at",
+          "target": "mug",
+          "t": 0
+        },
+        {
+          "actor": "sam",
+          "do": "say",
+          "text": "Ooh, free coffee."
+        },
+        {
+          "actor": "sam",
+          "do": "pick_up",
+          "target": "mug"
+        },
+        {
+          "actor": "sam",
+          "do": "drink"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "camera": {
+        "type": "static_at",
+        "position": [0.05, 1.5, 1.0],
+        "look_at": [0.0, 1.22, -0.9],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "sam",
+          "do": "look_at",
+          "target": "audience",
+          "t": 0
+        },
+        {
+          "actor": "sam",
+          "do": "emote",
+          "t": 0,
+          "face": "happy"
+        },
+        {
+          "actor": "sam",
+          "do": "hand_sign",
+          "sign": "ok",
+          "duration": 1.6
+        },
+        {
+          "actor": "sam",
+          "do": "say",
+          "t": 0.5,
+          "parallel": true,
+          "text": "Wow. Really earthy."
+        }
+      ]
+    },
+    {
+      "id": "truth",
+      "actions": [
+        {
+          "actor": "rosa",
+          "do": "say",
+          "text": "Sam, that's my paint water."
+        },
+        {
+          "actor": "sam",
+          "do": "emote",
+          "t": 1.8,
+          "face": "scared"
+        },
+        {
+          "actor": "sam",
+          "do": "look_at",
+          "t": 1.8,
+          "target": "rosa"
+        }
+      ],
+      "camera": {
+        "type": "two_shot",
+        "a": "sam",
+        "b": "rosa",
+        "hold": true
+      }
+    },
+    {
+      "id": "back",
+      "camera": {
+        "type": "static_at",
+        "position": [0.15, 1.5, 1.55],
+        "look_at": [-0.05, 1.1, -0.8],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "sam",
+          "do": "look_at",
+          "target": "mug",
+          "t": 0
+        },
+        {
+          "actor": "sam",
+          "do": "place_on",
+          "target": "table"
+        },
+        {
+          "actor": "sam",
+          "do": "hand_sign",
+          "sign": "thumbs_up",
+          "duration": 1.6
+        },
+        {
+          "actor": "sam",
+          "do": "say",
+          "parallel": true,
+          "text": "Great color.",
+          "style": "weak"
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

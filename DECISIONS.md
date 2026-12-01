@@ -496,3 +496,65 @@ changing, so they weren't all on the same version.
 - **`pnpm story` has now made a whole video from one idea.** It took 4.5 minutes without a graphics
   card, for 19.7 seconds of 1080×1920 video with voices. It showed the hidden punchline above, which
   was then fixed. That video hasn't been made again, but its frames have been checked.
+
+## Phase 9, hands
+
+- **Each finger has two bones,** which adds 20 bones. Two are enough to make a fist or hold a handle.
+  Each clip has one shape for each hand, stored only at its start and end, so `humanoid.glb` only grew
+  from 1.4 MB to 1.5 MB. In the voxel style, fingers are blocks.
+- **Grips come from each object's history, not from actions.** `holding.ts` works out who is holding
+  what, so catching, giving and dropping all get good grips without any code of their own.
+- **How something is held depends on its model.** `grip.ts` uses the part at an object's `grip` point.
+  Its size says how far to close the fingers, and its longest side says which way to turn the hand.
+  Each finger closes until it touches. Small things without a handle rest on a palm, and large things
+  go between two hands. The mug's handle now has a gap for fingers, and tools are held by the handle.
+- **The palm goes to the object, instead of the wrist.** The object then moves smoothly into place,
+  instead of jumping. The same thing happens in reverse when they put it down.
+- **People make sure they can reach.** Before, they leaned by a rough guess. When taking a mug from the
+  middle of a table, their hand stopped up to 34 cm away, and the mug jumped the rest of the way. Now
+  the lean and crouch are worked out using the skeleton, and they choose a side of the table that's
+  close enough. If they can, they avoid turning their back to the audience, even if it means walking
+  behind the table. Adults now get within 2 cm of everything tested on a table, apart from a shelf
+  that's too high. Balls, boxes and bags on the floor are just as close.
+- **Some things are still too far to reach.** Small children stop up to 28 cm short of the middle of a
+  table, and older children stop 11 cm short. Adults stop 9 cm short of a mug on the floor, and 6 cm
+  short of an umbrella. Those things still move smoothly into their hands, but across a gap.
+- **A camera test ignores small heads.** Walking behind a table makes the person look smaller, so
+  someone nearer can look over 1.35 times bigger, even if both look small. Heads under 15% of the
+  picture's height now pass. The largest one over the old limit was 14%.
+- **Books have two halves that turn around the spine,** and the page is seven strips, so that it bends.
+  While someone reads, the book's place depends on their chest, and their hands follow the book. The
+  right hand opens the cover and turns each page, letting go once it's past the middle. Both pages
+  always show the same lines, because nobody could read real text at that size.
+- **`count` says its own numbers,** so each finger can go up as its word is said. If it were separate
+  from `say`, the AI would have to match their times. Word times are worked out from how loud the
+  recording is, so they're close but not exact. If a repair has to remove a count, it's still said.
+
+### Laughing
+
+- **Laughs used to be silent,** because the clip had no sound and Kokoro can't laugh.
+- **They're recordings of real people,** unlike every other sound, which is made in code. The first
+  version was made in code too, by modelling a voice. Its pitch, rhythm and brightness all measured
+  well, but it sounded like someone possessed, so it was deleted. Measurements can't tell whether a
+  voice sounds human, so someone has to listen to any new one.
+- **The recordings have to be CC0,** because they end up in people's videos. That ruled out VocalSound,
+  which is labelled by age and gender but is CC BY-SA. Under that licence, using a recording in a video
+  counts as adapting it, so the video might need the same licence. It also has no children.
+- **They come from Freesound, through FSD50K,** which lists each clip's licence. It has 458 laughs under
+  CC0. There are 28 laughs from 14 people here, chosen using what the recordists said about them and
+  FSD50K's labels, background noise and clipping. Nothing labelled as speech was used. Sources are in
+  `tools/laughs/sources.ts`, and thanks to the recordists are in `assets/shared/laughs/README.md`.
+- **An AI model couldn't choose them.** CLAP called most of the generated laughs scary, but also "My
+  daughter laughing" (99%) and most of the other real laughs, so its answers weren't used.
+- **Age, gender, build and voice decide whose laugh someone has** (`packages/director/src/laughter.ts`).
+  Deep voices and big men get the deep laugh. People in the same scene get different laughs if there
+  are enough. Each person keeps the same one, and uses its different recordings in turn.
+- **A recording's speed never changes by more than 7%.** Bigger changes make people sound strange.
+- **No older woman was found.** The only CC0 recording is a witch. Grandmothers use a younger woman's
+  laugh, about 5% slower and lower. Small boys, older boys and older men only have one person each.
+- **The mouth follows how loud the recording is,** and the eyes stay squeezed throughout, whatever the
+  expression. The body still shakes at its own steady speed.
+- **Laughs follow the `speech` volume,** get quieter under other people's recorded lines, and stop for
+  the person's own lines. They work with browser voices too.
+- **The sounds are 1.4 MB of text in the studio's code,** so mixing doesn't have to wait for downloads.
+- **`cry` is still silent.**

@@ -5,6 +5,10 @@ import cherryBlossoms from "../../../examples/scripts/cherry-blossoms.json?raw";
 import cityNights from "../../../examples/scripts/city-nights.json?raw";
 import curtainCall from "../../../examples/scripts/curtain-call.json?raw";
 import danceParty from "../../../examples/scripts/dance-party.json?raw";
+import greatCoffee from "../../../examples/scripts/great-coffee.json?raw";
+import oneMorePage from "../../../examples/scripts/one-more-page.json?raw";
+import readyOrNot from "../../../examples/scripts/ready-or-not.json?raw";
+import theWorstJoke from "../../../examples/scripts/the-worst-joke.json?raw";
 import freeCoffee from "../../../examples/scripts/free-coffee.json?raw";
 import messageInABottle from "../../../examples/scripts/message-in-a-bottle.json?raw";
 import treasureTest from "../../../examples/scripts/treasure-test.json?raw";
@@ -39,6 +43,10 @@ export function template(id: string, text: string, custom?: boolean): Template {
 
 /** The example scripts, in the order the studio shows them. */
 export const TEMPLATES: readonly Template[] = [
+  template("the-worst-joke", theWorstJoke),
+  template("ready-or-not", readyOrNot),
+  template("one-more-page", oneMorePage),
+  template("great-coffee", greatCoffee),
   template("hold-on-tight", holdOnTight),
   template("small-teacher", smallTeacher),
   template("higher-echo", higherEcho),

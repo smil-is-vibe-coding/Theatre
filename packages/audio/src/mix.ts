@@ -1,10 +1,13 @@
 import {
   FrameClock,
+  laughterOf,
   positionAt,
   sampleTimeline,
+  type ActorTrack,
   type Ground,
   type Timeline,
 } from "@theatre/director";
+import { playLaugh } from "./laugh";
 import { soundEvents, type SoundName } from "./events";
 import {
   SAMPLE_RATE,
@@ -65,6 +68,7 @@ const FIRE_LEVEL = 0.2;
 const FIRE_LOOP = 11;
 
 const SPEECH_LEVEL = 1;
+const LAUGH_LEVEL = 0.9;
 /** Everything else drops to this while someone speaks, so that they're easy to hear. */
 const DUCKED = 0.45;
 /** How long the change takes, in seconds. */
@@ -179,10 +183,42 @@ export function mixTimeline(timeline: Timeline, voices: Voices = new Map()): Mix
     }
   }
 
-  if (audio.speech > 0) addSpeech(timeline, voices, left, right);
+  if (audio.speech > 0) {
+    // Before speech, so that laughs get quieter while someone else talks.
+    addLaughs(timeline, left, right);
+    addSpeech(timeline, voices, left, right);
+  }
 
   for (const channel of [left, right]) finish(channel);
   return { sampleRate: SAMPLE_RATE, left, right };
+}
+
+/** How far each side someone's voice comes from, given their place and the camera's. */
+function voicePan(timeline: Timeline, actor: ActorTrack | undefined, time: number): number {
+  const camera = sampleTimeline(timeline, time).camera.position[0];
+  // Voices stay close to the middle, where they're easiest to understand.
+  const offset = actor ? (positionAt(actor, time).x - camera) / 12 : 0;
+  return ((Math.max(-0.3, Math.min(0.3, offset)) + 1) * Math.PI) / 4;
+}
+
+/**
+ * Adds everyone's laughter. It's there with any voices, because it doesn't use them. It still
+ * follows the speech volume, because it comes from someone's mouth.
+ */
+function addLaughs(timeline: Timeline, left: Float32Array, right: Float32Array): void {
+  const gain = LAUGH_LEVEL * timeline.audio.speech * Math.SQRT2;
+  for (const actor of timeline.actors) {
+    for (const play of laughterOf(actor)) {
+      const samples = playLaugh(play);
+      const angle = voicePan(timeline, actor, play.start);
+      const from = Math.round(play.start * SAMPLE_RATE);
+      const count = Math.min(samples.length, left.length - from);
+      for (let i = 0; i < count; i++) {
+        left[from + i]! += samples[i]! * gain * Math.cos(angle);
+        right[from + i]! += samples[i]! * gain * Math.sin(angle);
+      }
+    }
+  }
 }
 
 /** Adds the lines that have been recorded, and turns down everything else under them. */
@@ -216,10 +252,7 @@ function addSpeech(
 
   for (const { start, end, samples, actor: id } of lines) {
     const actor = timeline.actors.find((track) => track.id === id);
-    const camera = sampleTimeline(timeline, start).camera.position[0];
-    // Voices stay close to the middle, where they're easiest to understand.
-    const offset = actor ? (positionAt(actor, start).x - camera) / 12 : 0;
-    const angle = ((Math.max(-0.3, Math.min(0.3, offset)) + 1) * Math.PI) / 4;
+    const angle = voicePan(timeline, actor, start);
     const gain = SPEECH_LEVEL * timeline.audio.speech * Math.SQRT2;
     const from = Math.round(start * SAMPLE_RATE);
     const count = Math.min(

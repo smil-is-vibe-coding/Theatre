@@ -1,4 +1,4 @@
-import { box, cone, corners, cylinder, hinged, sphere, type Part, type Vec3 } from "./parts";
+import { bound, box, cone, corners, cylinder, hinged, sphere, type Part, type Vec3 } from "./parts";
 
 /* Building blocks shared by many archetypes. Each returns the parts of one model. */
 
@@ -106,6 +106,38 @@ export const machine = (color: string, w = 0.95, h = 1.85, d = 0.75): Part[] => 
   box("#bfe8f2", [w * 0.72, h * 0.42, 0.03], [0, h * 0.68, d / 2 + 0.01], { glow: true }),
   box(DARK, [w * 0.6, h * 0.12, 0.03], [0, h * 0.2, d / 2 + 0.01]),
 ];
+
+/**
+ * A closed book on its back, with its spine at -X. Each half has a cover, its share of the pages,
+ * and the text on its inside page, which can only be seen when the book is open.
+ */
+export function book(color: string): Part[] {
+  const [w, h, d] = [0.19, 0.04, 0.26];
+  const half = (top: boolean): Part[] => {
+    // `out` goes from the middle of the book to this half's cover.
+    const out = top ? 1 : -1;
+    const y = (distance: number) => h / 2 + out * distance;
+    const lines = Array.from({ length: 8 }, (_, i) => {
+      const width = i === 7 ? 0.07 : i === 0 ? 0.11 : 0.13;
+      // Lines start at the spine side of the right page, and the outer side of the left one.
+      const x = top ? 0.08 - width / 2 : -0.055 + width / 2;
+      return box("#8f8a80", [width, 0.0012, 0.006], [x, y(0.0006), -0.085 + i * 0.024]);
+    });
+    return bound(top ? "front" : "back", [
+      box(color, [w, 0.006, d], [0, y(h / 2 - 0.003), 0], { paint: true }),
+      box(color, [0.006, h / 2, d], [-w / 2 + 0.003, y(h / 4), 0], { paint: true }),
+      box("#f6f0e0", [w - 0.014, 0.0135, d - 0.016], [-0.002, y(0.0072), 0]),
+      ...lines,
+      ...(top
+        ? [0.06, 0.035].map((z, i) =>
+            box("#e3bd5b", [i === 0 ? 0.11 : 0.07, 0.001, 0.01], [0, h, z - 0.11]),
+          )
+        : []),
+    ]);
+  };
+  const page = box("#fbf6e8", [w * 0.93, 0.0015, d - 0.02], [-0.006, h / 2, 0]);
+  return [...half(true), ...half(false), ...bound("page", [page])];
+}
 
 /** A long-handled tool or weapon, lying flat. */
 export function tool(length: number, head: "blade" | "pick" | "axe" | "hammer" | "spade"): Part[] {

@@ -75,3 +75,11 @@ AAC may also need patent licenses in some countries, so check this before launch
 The stage in the hello demo is built in code (`packages/engine/src/world/stage.ts`).
 
 Objects (`packages/assets`), sounds (`packages/audio`) and outdoor scenes are also built in code.
+
+## Laughs
+
+The laughs in `shared/laughs` are recordings of real people from Freesound, all under
+[CC0](https://creativecommons.org/publicdomain/zero/1.0/). Nobody has to be credited, but
+[shared/laughs/README.md](shared/laughs/README.md) lists everyone who shared them. The copies come from
+FSD50K. Its creators license the collection as a whole under CC BY 4.0, and each clip keeps its own
+license. We only use individual clips, and we credit the collection there too.

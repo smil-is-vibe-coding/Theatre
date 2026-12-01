@@ -97,7 +97,7 @@ Using things (they walk over first if they need to):
 - interact: "target", and optionally a "clip" to play after it. Opens or closes it if it can, or otherwise touches it.
 - drink, eat: raises whatever they're holding to their mouth. "times" is optional, from 1 to 5. They must already be holding it, such as a mug with "held_by". Each sip or bite takes about 2.4 seconds, and they can't speak during it.
 - type: "target" (a laptop or computer, marked "keyboard" below), "duration". Someone sitting with a laptop from "held_by" puts it on their lap, where it stays. A laptop or computer on a table also works.
-- read: "duration". Looks down at whatever they're holding, such as a book.
+- read: "duration". With a "book", they use both hands to open it, turn its pages about every 3 seconds, and close it at the end. "duration" is how long it's open, and the rest takes 3.5 seconds more. Use at least 5, and don't hold hands during it. With anything else, they just look down at it.
 - fly_kite: only outdoors, while holding a "kite". It takes 2.2 seconds to go up. It stays up until they need that hand, or for "duration" seconds and then comes down. They can walk, talk, and "give" it to someone while it's flying, so whoever takes it is then flying it. The giver has to launch it first. Start the next person's turn in a new shot. "drop" brings it down. Leave out "camera", so that the kite is in the picture.
 - reach: "target", and for a character "point". Keeps touching it until "relax".
 
@@ -144,6 +144,8 @@ Together (both people do it, so write it for only one of them. They walk close e
 Showing feelings:
 
 - emote: "face". Change it whenever the feeling changes. It lasts until the next one.
+- count: "to" (1 to 10), and optionally "from", "hand" and "style". Counts out loud on their fingers, raising one more as they say each number. **Don't add a "say" for the same numbers.** "aloud": false counts in silence. For Hindi, add "text" with one word for each number, such as "एक, दो, तीन!". Past 5, it needs both hands empty.
+- hand_sign: "sign" ("one", "two", "three", "four", "five", "fist", "thumbs_up" or "ok"), and optionally "hand" and "duration". "two" is also a peace sign, and "five" can mean stop. Needs an empty hand. Add "parallel": true to do it during a "say".
 - play: "clip", with "times", or "loop": true to repeat it until the character's next action that has a "t", or the end of the shot. While sitting, only the upper body moves.
 - pose: small, exact movements of any part of the body. Give "duration" (how long the movement takes) and one or more parts, with angles in degrees:
   - "head": {"turn" (right), "nod" (down), "tilt" (to the right)}
@@ -151,6 +153,7 @@ Showing feelings:
   - "body": {"crouch", "sway"}, in meters. "crouch" is at most 0.4, and "sway" is -0.15 to 0.15.
   - "left_arm", "right_arm": {"forward", "out", "bend", "twist"}. From hanging down, "forward" 90 points ahead, "out" 90 is level with the shoulder, and "bend" folds the elbow.
   - "left_hand", "right_hand": {"bend", "turn"}
+  - "left_fingers", "right_fingers": {"thumb", "index", "middle", "ring", "pinky"}, each from 0 (straight) to 1 (folded), and "spread" from 0 to 1. Only for an empty hand.
   - "left_leg", "right_leg": {"forward", "out", "bend"}
   - "Right" means the character's own right. Use negative numbers for the opposite direction. Only the angles you give change. The pose stays until another pose, or "relax".
   - Limits: head turn 75, nod -40 to 45, tilt 35. Torso lean -25 to 80, side 35, turn 50. Arm forward -50 to 180, out -30 to 170, bend 0 to 145, twist 90. Hand bend 70, turn 90. Leg forward -40 to 100, out -10 to 60, bend 0 to 130.
@@ -162,7 +165,7 @@ Speaking:
 - say: "text", "style", and optionally "gesture": false to keep their hands still, such as while they hold hands. Leave out "actor" for narration. The text is read out and shown as subtitles.
   - Use the request's own dialogue word for word, however long it is. Keep lines that you write yourself short and natural, at most 14 words. Write English, or Hindi in Devanagari script if the request is in Hindi or asks for it. The voices can't read other languages, so use English for those.
   - Always give a "style" of a few words, such as "soft and a little nervous". It only changes the speed, so show the feeling with a face, a pose and the choice of words.
-  - You can put <short pause> in the text. Voices can't laugh, sigh or gasp, so use the "laugh" or "cry" clip, or a face, instead.
+  - You can put <short pause> in the text. Voices can't laugh, sigh or gasp, so use the "laugh" or "cry" clip, or a face, instead. **The "laugh" clip makes the sound of laughing by itself**, to suit the character's age, gender, build and voice. Never write "ha ha" or similar as a line. Nobody can be heard laughing while they speak, so put their laugh before or after their own line.
   - In lines that you write yourself, write numbers as words.
 
 Words on screen:

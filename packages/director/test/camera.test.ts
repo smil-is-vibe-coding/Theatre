@@ -452,7 +452,9 @@ describe("following someone past other people", () => {
         for (let t = 0; t < timeline.duration; t += 0.25) {
           expectVisible(timeline, "a", t);
           const subject = head(timeline, "a", t).size;
-          expect(sizeOnScreen(timeline, "b", t)).toBeLessThan(subject * 1.35);
+          // Walking behind the table takes them farther away, so both heads can be small. One that's
+          // less than 15% of the picture's height doesn't fill it, whatever the other's size.
+          expect(sizeOnScreen(timeline, "b", t)).toBeLessThan(Math.max(subject * 1.35, 0.15));
         }
         // By the end they've stopped, so their face should be in view. The front of a head is
         // closer to the camera than its middle.

@@ -58,10 +58,14 @@ const sit = (parts: Part[], height = 0.45, width = 0.46, depth = 0.45): Entry =>
 };
 
 /** Something with a handle or stems, held in one hand at this height. */
-const grip = (height: number, parts: Part[]): Entry => ({
-  parts,
-  attach: { grip: [0, height, 0] },
-});
+const grip = (height: number, parts: Part[]): Entry => gripAt([0, height, 0], parts);
+
+/** Something whose handle isn't in the middle. It's held by whichever part is at this point. */
+const gripAt = (at: Vec3, parts: Part[]): Entry => ({ parts, attach: { grip: at } });
+
+/** A tool that lies along z, and is held near the end without the head. */
+const tool = (length: number, head: Parameters<typeof r.tool>[1]): Entry =>
+  gripAt([0, 0.04, length * (head === "blade" ? -0.38 : -0.28)], r.tool(length, head));
 
 /** A building, with the named spots that every building needs. */
 const house = (shape: r.HouseShape): Entry => {
@@ -221,11 +225,11 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       box(METAL, [0.04, 0.04, 0.2], [0, 1.13, -0.12]),
     ],
     plate: [cylinder(WHITE, [0.26, 0.025, 0.26], [0, 0.0125, 0], { paint: true })],
-    cup: [cylinder("#d9574c", [0.09, 0.11, 0.09], [0, 0.055, 0], { paint: true })],
-    bottle: [
+    cup: grip(0.055, [cylinder("#d9574c", [0.09, 0.11, 0.09], [0, 0.055, 0], { paint: true })]),
+    bottle: grip(0.12, [
       cylinder("#3e8f5c", [0.09, 0.22, 0.09], [0, 0.11, 0], { paint: true }),
       cylinder("#3e8f5c", [0.035, 0.1, 0.035], [0, 0.27, 0], { paint: true }),
-    ],
+    ]),
     pan: [
       cylinder(DARK, [0.3, 0.06, 0.3], [0, 0.03, 0]),
       box(DARK_WOOD, [0.04, 0.03, 0.26], [0, 0.05, 0.27]),
@@ -251,11 +255,18 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       ],
       attach: { keyboard: [0, 0.02, -0.02] },
     },
-    mug: grip(0.06, [
-      cylinder("#e9e4d8", [0.1, 0.12, 0.1], [0, 0.06, 0], { paint: true }),
-      cylinder("#3b2417", [0.084, 0.004, 0.084], [0, 0.121, 0]),
-      box("#e9e4d8", [0.04, 0.07, 0.018], [0.062, 0.06, 0], { paint: true }),
-    ]),
+    // The handle has a gap that fingers fit through.
+    mug: gripAt(
+      [0.089, 0.06, 0],
+      [
+        cylinder("#e9e4d8", [0.1, 0.12, 0.1], [0, 0.06, 0], { paint: true }),
+        cylinder("#3b2417", [0.084, 0.004, 0.084], [0, 0.121, 0]),
+        ...[0.016, 0.104].map((y) =>
+          box("#e9e4d8", [0.052, 0.013, 0.02], [0.068, y, 0], { paint: true }),
+        ),
+        box("#e9e4d8", [0.013, 0.098, 0.02], [0.089, 0.06, 0], { paint: true }),
+      ],
+    ),
     marshmallow_stick: grip(0.06, [
       cylinder(WOOD, [0.018, 0.7, 0.018], [0, 0.35, 0]),
       cylinder("#fbf6ec", [0.07, 0.08, 0.07], [0, 0.69, 0]),
@@ -264,10 +275,7 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       box(DARK, [0.08, 0.02, 0.16], [0, 0.01, 0]),
       box("#7fc4e8", [0.07, 0.005, 0.14], [0, 0.0225, 0], { glow: true }),
     ],
-    book: [
-      box("#8c3b4a", [0.18, 0.04, 0.25], [0, 0.02, 0], { paint: true }),
-      box(WHITE, [0.16, 0.03, 0.02], [0, 0.02, 0.122]),
-    ],
+    book: r.book("#8c3b4a"),
     bag: grip(0.45, [
       box("#3d6b8e", [0.36, 0.42, 0.2], [0, 0.21, 0], { paint: true }),
       box(DARK, [0.16, 0.06, 0.04], [0, 0.45, 0]),
@@ -277,7 +285,7 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       box("#d9c39a", [0.08, 0.01, 0.4], [0, 0.325, 0]),
     ],
     ball: [sphere("#e2543f", [0.24, 0.24, 0.24], [0, 0.12, 0], { paint: true })],
-    sword_generic: r.tool(1, "blade"),
+    sword_generic: tool(1, "blade"),
     torch: grip(0.15, [
       cylinder(DARK_WOOD, [0.06, 0.5, 0.06], [0, 0.25, 0]),
       cone("#ffae3d", [0.14, 0.22, 0.14], [0, 0.6, 0], { glow: true, flame: true }),
@@ -317,9 +325,9 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
       cylinder(WHITE, [0.26, 0.02, 0.26], [0, 0.01, 0]),
       sphere("#c98a45", [0.2, 0.14, 0.16], [0, 0.09, 0], { paint: true }),
     ],
-    tool_hammer: r.tool(0.35, "hammer"),
-    tool_pickaxe: r.tool(0.8, "pick"),
-    tool_axe: r.tool(0.75, "axe"),
+    tool_hammer: tool(0.35, "hammer"),
+    tool_pickaxe: tool(0.8, "pick"),
+    tool_axe: tool(0.75, "axe"),
   },
   outdoor: {
     stairs: {
@@ -418,10 +426,12 @@ const COMMON: Partial<Record<Category, Record<string, Entry>>> = {
   },
   light: {
     lamp: r.lamp(0.35, 0.26),
-    lantern: grip(0.4, [
+    lantern: grip(0.44, [
       box(DARK, [0.24, 0.04, 0.24], [0, 0.02, 0]),
       box(LIGHT, [0.17, 0.24, 0.17], [0, 0.16, 0], { glow: true }),
       cone(DARK, [0.28, 0.12, 0.28], [0, 0.34, 0]),
+      ...[1, -1].map((s) => box(DARK, [0.012, 0.1, 0.012], [s * 0.065, 0.39, 0])),
+      box(DARK, [0.14, 0.016, 0.016], [0, 0.44, 0]),
     ]),
     candle: [
       cylinder(WHITE, [0.07, 0.18, 0.07], [0, 0.09, 0], { paint: true }),
@@ -684,10 +694,10 @@ const EXTRAS: Partial<Record<Pack, Partial<Record<Category, Record<string, Entry
       mob_golem_generic: r.biped(2.6, "#8b8f7a", "#6f7363", 1.5),
     },
     item: {
-      sword: like("sword_generic", r.tool(1, "blade")),
-      pickaxe: like("tool_pickaxe", r.tool(0.8, "pick")),
-      axe: like("tool_axe", r.tool(0.75, "axe")),
-      shovel: like("tool_axe", r.tool(0.8, "spade")),
+      sword: like("sword_generic", tool(1, "blade")),
+      pickaxe: like("tool_pickaxe", tool(0.8, "pick")),
+      axe: like("tool_axe", tool(0.75, "axe")),
+      shovel: like("tool_axe", tool(0.8, "spade")),
       bow: like("sword_generic", [
         ...[1, -1].map((s) =>
           box(WOOD, [0.06, 0.05, 0.55], [0.08, 0.025, s * 0.25], {

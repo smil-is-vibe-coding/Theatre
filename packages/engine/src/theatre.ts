@@ -6,12 +6,30 @@ import { Scene } from "@babylonjs/core/scene";
 import {
   CAMERA_FOV,
   FrameClock,
+  holdFor,
   sampleTimeline,
-  tipAt,
+  type ActorState,
+  type Hands,
+  type Placement,
   type PropPlan,
   type Timeline,
 } from "@theatre/director";
-import { mix, solvePeople, type SolvedPerson } from "@theatre/rig";
+import {
+  add,
+  bookPose,
+  mix,
+  mul,
+  rotate,
+  rotX,
+  rotY,
+  slerp,
+  solvePeople,
+  type HandHold,
+  type Quat,
+  type Side,
+  type SolvedPerson,
+  type Vec3,
+} from "@theatre/rig";
 import { Humanoid, loadHumanoidModel } from "./actors/humanoid";
 import { Prop } from "./actors/prop";
 import { Style } from "./materials/style";
@@ -199,6 +217,7 @@ export class Theatre {
       const { prop } = props.get(state.id)!;
       prop.tie();
       prop.swing(state.open, state.doors);
+      prop.read();
       if (!state.held) {
         const { x, y, z, yaw, rotation, rolled = 0, spun = 0 } = state;
         prop.roll(rolled);
@@ -209,33 +228,32 @@ export class Theatre {
       }
       const holder = actors.find(({ id }) => id === state.actor)!;
       const body = solved.get(holder.id)!;
-      if (state.hands === "lap") {
-        // Turned to face the person whose lap it's on.
-        const [x, y, z] = body.locate("Hips", [0, 0.075, 0.27]);
-        prop.place(x, y, z, holder.yaw + Math.PI, time);
-        return;
-      }
-      const hand = gripPoint(body, state.hands);
-      const [x, y, z] = hand;
+      const plan = this.timeline.props[i]!;
       if (state.kite) {
-        prop.fly(hand, state.kite, this.timeline.props[i]!, holder.yaw, time);
+        prop.fly(gripPoint(body, holder, plan, state.hands), state.kite, plan, holder.yaw, time);
         return;
       }
-      // The cup tips around the hand that's holding it.
-      const tip = tipAt(
-        this.timeline.actors.find(({ id }) => id === holder.id)!,
-        time,
-      );
-      const grip = this.timeline.props[i]!.gripHeight;
-      const back = grip * Math.sin(tip);
-      prop.place(
-        x + back * Math.sin(holder.yaw),
-        y - grip * Math.cos(tip),
-        z + back * Math.cos(holder.yaw),
-        holder.yaw + (this.timeline.props[i]!.facesHolder ? Math.PI : 0),
-        time,
-        -tip,
-      );
+
+      let pose = heldPose(body, holder, plan, state.hands);
+      if (state.handover) {
+        const { place, amount } = state.handover;
+        const other = "actor" in place ? actors.find(({ id }) => id === place.actor)! : undefined;
+        const there =
+          "actor" in place
+            ? heldPose(solved.get(place.actor)!, other!, plan, place.hands)
+            : placedPose(place);
+        pose = blendPose(pose, there, amount);
+      }
+      const { reading } = holder;
+      if (reading && plan.readings) {
+        prop.read(reading);
+        const { at, turn } = bookPose(reading, body.body.scale);
+        const facing = rotY(holder.yaw);
+        const chest = add(body.locate("Spine2"), rotate(facing, at));
+        pose = blendPose(pose, { at: chest, turn: mul(facing, turn) }, reading.amount);
+      }
+      const [x, y, z] = pose.at;
+      prop.tumble(x, y, z, pose.turn, holder.yaw, time);
     });
     blocks?.world.update(time);
     effects?.effects.update(time, camera.position);
@@ -244,14 +262,59 @@ export class Theatre {
   }
 }
 
-/** The middle of whatever someone is holding. */
+interface HeldPose {
+  at: Vec3;
+  turn: Quat;
+}
+
+function blendPose(a: HeldPose, b: HeldPose, u: number): HeldPose {
+  return { at: mix(a.at, b.at, u), turn: slerp(a.turn, b.turn, u) };
+}
+
+function placedPose({ x, y, z, yaw, rotation }: Placement): HeldPose {
+  return { at: [x, y, z], turn: rotation ?? rotY(yaw) };
+}
+
+/** How each of the hands that has something holds it. */
+function gripsOf({ holds, body }: ActorState, plan: PropPlan, hands: Hands): [Side, HandHold][] {
+  return (["Left", "Right"] as const)
+    .filter((side) => hands === "both" || hands === side.toLowerCase())
+    .map((side) => [
+      side,
+      holds?.[side] ?? {
+        ...holdFor(plan, side, hands, body.scale),
+        tip: 0,
+        amount: 1,
+        closed: 1,
+      },
+    ]);
+}
+
+/** The point that an object is held by. With both hands, it's halfway between them. */
 function gripPoint(
   { locate }: SolvedPerson,
-  hands: Extract<PropPlan["history"][number], { hands: unknown }>["hands"],
-): [number, number, number] {
-  const left = locate("LeftHand", [0.075, -0.02, 0]);
-  const right = locate("RightHand", [-0.075, -0.02, 0]);
-  return hands === "both" ? mix(left, right, 0.5) : hands === "left" ? left : right;
+  holder: ActorState,
+  plan: PropPlan,
+  hands: Hands,
+): Vec3 {
+  const points = gripsOf(holder, plan, hands).map(([side, { offset }]) =>
+    locate(`${side}Hand`, offset),
+  );
+  return points.length > 1 ? mix(points[0]!, points[1]!, 0.5) : points[0]!;
+}
+
+/** Where an object is while someone holds it. */
+function heldPose(body: SolvedPerson, holder: ActorState, plan: PropPlan, hands: Hands): HeldPose {
+  const facing = rotY(holder.yaw);
+  if (hands === "lap") {
+    // Turned to face the person whose lap it's on.
+    return { at: body.locate("Hips", [0, 0.075, 0.27]), turn: mul(facing, rotY(Math.PI)) };
+  }
+  const [, { toBase, turn, tip }] = gripsOf(holder, plan, hands)[0]!;
+  // It tips along with the hand that's holding it.
+  const tipped = mul(facing, rotX(-tip));
+  const grip = gripPoint(body, holder, plan, hands);
+  return { at: add(grip, rotate(tipped, toBase)), turn: mul(tipped, turn) };
 }
 
 function removeMissing<T>(

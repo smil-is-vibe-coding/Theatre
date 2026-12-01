@@ -6,7 +6,19 @@ import {
   type Hinge,
   type Vec3,
 } from "@theatre/assets";
-import type { ArmGoal, PartGoals, PartName, Side, Target } from "@theatre/rig";
+import {
+  ARM_REACH,
+  poseTransform,
+  restPosition,
+  rotX,
+  type ArmGoal,
+  type HandAim,
+  type HandShapeName,
+  type PartGoals,
+  type PartName,
+  type Side,
+  type Target,
+} from "@theatre/rig";
 import {
   didYouMean,
   PART_NAMES,
@@ -51,11 +63,13 @@ import {
 } from "./physics";
 import { ROOM, STREET, streetPosts } from "./places";
 import { PERSON_BOUNDS, ridesIn, roadEnds, SEAT_TO_FEET, surface, type Placed } from "./layout";
+import { baseToGrip, gripWidth, heldYaw } from "./grip";
+import { CLOSE, OPEN, planReading } from "./holding";
 import { KITE_TIME } from "./kite";
 import { findClimb, reversed, type Climb, type Heights } from "./climb";
 import { findPath, heading, pathLength, pointAlong, turnBetween } from "./nav";
 import { Scene, type SceneProp } from "./scene";
-import { estimateDuration, speechKey, type SpeechLibrary } from "./speech";
+import { estimateDuration, speechKey, timeWords, visibleText, type SpeechLibrary } from "./speech";
 import {
   heightAt,
   fallAmount,
@@ -101,6 +115,8 @@ export const SUPPORTED = [
   "face",
   "look_at",
   "play",
+  "count",
+  "hand_sign",
   "emote",
   "say",
   "pose",
@@ -207,6 +223,15 @@ const BREATH = 0.25;
 /** For things that last until something else changes them. */
 const FOREVER = 1e9;
 const EPSILON = 1e-3;
+
+/** How long it takes to hold up a hand, or lower it. */
+const RAISE_HAND = 0.5;
+const PALM_OUT: HandAim = { fingers: [0, 1, 0], palm: [0, 0, 1] };
+/** How far a hand turns to show an OK sign, in radians. */
+const OK_TURN = (42 * Math.PI) / 180;
+/** The shape of a hand with each number of fingers up. */
+const COUNTING: readonly HandShapeName[] = ["fist", "one", "two", "three", "four", "five"];
+const NUMBERS = "One Two Three Four Five Six Seven Eight Nine Ten".split(" ");
 
 /** How close two people should be for each kind of contact, and the farthest that works. */
 const CONTACT = {
@@ -376,11 +401,11 @@ class ShotScheduler {
       // before the question, just because that character had nothing else to do first.
       const nextLine = Math.min(
         ...waiting.flatMap(({ items }) =>
-          items.filter(({ action }) => action.do === "say").map(({ index }) => index),
+          items.filter(({ action }) => speaks(action)).map(({ index }) => index),
         ),
       );
       const next = waiting
-        .filter(({ items }) => items[0]!.action.do !== "say" || items[0]!.index === nextLine)
+        .filter(({ items }) => !speaks(items[0]!.action) || items[0]!.index === nextLine)
         // The same goes for things that get passed around. Nothing only ever waits for something
         // that was written earlier, so this can't get stuck.
         .filter(({ items }) => {
@@ -507,11 +532,11 @@ class ShotScheduler {
   private book(queue: Queue, action: Action, index: number, earliest: number): void {
     const { name, last } = queue;
     // People take turns to speak, so a line waits for any that has already started.
-    const turn = action.do === "say" ? this.voiceFree() : 0;
+    const turn = speaks(action) ? this.voiceFree() : 0;
     // They can't use something until they have it, such as a ball that's still in the air.
     const has = queue.actor && USES_HELD.has(action.do) ? this.holdingSince(queue.actor) : 0;
     const start = Math.max(earliest, turn, has);
-    if (action.do === "say") queue.spoke = true;
+    if (speaks(action)) queue.spoke = true;
     const path = [...this.path, "actions", index];
     const timePath = action.t === undefined ? path : [...path, "t"];
     const parallel = isParallel(action);
@@ -667,6 +692,10 @@ class ShotScheduler {
         return this.planPose(plan, action);
       case "relax":
         return this.planRelax(plan, action);
+      case "count":
+        return this.planCount(plan, action);
+      case "hand_sign":
+        return this.planHandSign(plan, action);
       case "reach":
         return this.planReach(plan, action);
       case "walk_to":
@@ -844,8 +873,8 @@ class ShotScheduler {
     for (const part of PART_NAMES) {
       const change = action[part];
       if (!change) continue;
-      const hand = part === "left_arm" ? "left" : part === "right_arm" ? "right" : undefined;
-      if (hand && !this.handIsFree(plan, hand, [...plan.path, part])) return undefined;
+      const [, hand] = /^(left|right)_(?:arm|fingers)$/.exec(part) ?? [];
+      if (hand && !this.handIsFree(plan, hand as Hands, [...plan.path, part])) return undefined;
       // Angles that aren't mentioned stay as they are, so small changes are easy to write.
       const current = this.currentGoal(actor, part, start);
       const keep = current && !("look" in current) && !("reach" in current) ? current : {};
@@ -882,6 +911,117 @@ class ShotScheduler {
     if (!held || (held.hands !== "both" && hands !== "both" && held.hands !== hands)) return true;
     this.error(path, `${actor.id} is using that hand to hold "${held.prop}". Use "drop" first.`);
     return false;
+  }
+
+  // --- Counting and hand signs ---------------------------------------------------------------
+
+  /** Chooses a hand that's free, or checks the one that the script chose. */
+  private freeHand(plan: Plan, hand: "left" | "right" | undefined): Side | undefined {
+    const { actor, path } = plan;
+    const held = this.scene.holding.get(actor.id)?.hands;
+    const chosen = hand ?? (held === "right" ? "left" : "right");
+    if (!this.handIsFree(plan, chosen, hand ? [...path, "hand"] : path)) return undefined;
+    return chosen === "left" ? "Left" : "Right";
+  }
+
+  /** Holds a hand up beside the face, and lowers it again later. */
+  private raiseHand(plan: Plan, side: Side, aim: HandAim, start: number, end: number): void {
+    const s = side === "Left" ? 1 : -1;
+    // Far enough out that it doesn't hide their face.
+    const x = s * (0.13 + 0.17 * plan.actor.body.head);
+    const reach: Target = { type: "chest", at: [x, 0.12, 0.28] };
+    this.borrow(plan, armPart(side), { reach }, start, end, RAISE_HAND);
+    this.borrow(plan, side === "Left" ? "left_hand" : "right_hand", { aim }, start, end, 0.45);
+  }
+
+  /** Changes the shape of a hand at several times, and then goes back to how it was. */
+  private shapeHand(
+    plan: Plan,
+    side: Side,
+    shapes: { start: number; shape: HandShapeName; duration: number }[],
+    end: number,
+  ): void {
+    const part = side === "Left" ? "left_fingers" : "right_fingers";
+    const before = this.currentGoal(plan.actor, part, shapes[0]!.start);
+    for (const { start, shape, duration } of shapes) {
+      this.setPart(plan, plan.actor, part, { shape }, start, duration);
+    }
+    this.setPart(plan, plan.actor, part, before, end, 0.4);
+    plan.use(part);
+  }
+
+  private planCount(plan: Plan, action: Of<"count">): Plan | undefined {
+    const { actor, path } = plan;
+    const { from = 1, to, aloud = true, style } = action;
+    const main = this.freeHand(plan, action.hand);
+    if (!main) return undefined;
+    if (to > 5 && !this.handIsFree(plan, "both", path)) return undefined;
+
+    const numbers = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+    const text = countText(action);
+    const words = visibleText(text).split(" ").filter(Boolean).length;
+    if (aloud && words !== numbers.length) {
+      return this.error(
+        [...path, "text"],
+        `This has ${words} words, but it needs one for each number, which is ${numbers.length}.`,
+      );
+    }
+
+    const start = plan.end;
+    const first = start + RAISE_HAND;
+    let times = numbers.map((_, i) => first + i * 0.8);
+    let done = first + numbers.length * 0.8;
+    if (aloud) {
+      const say: Of<"say"> = { do: "say", actor: actor.id, text, style, gesture: false };
+      const line = this.line(say, actor, first);
+      times = timeWords(text, line.end - first, line.levels).map((word) => first + word.start);
+      done = line.end + BREATH;
+      plan.use("voice");
+      plan.at(first, () => this.addLine(say, actor, first));
+    }
+
+    const end = done + 0.5;
+    for (const [side, extra] of [
+      [main, 0],
+      [otherSide(main), 5],
+    ] as const) {
+      if (to <= extra) continue;
+      const fingersUp = (n: number) => COUNTING[Math.min(5, Math.max(0, n - extra))]!;
+      const next = numbers.findIndex((n) => n > extra);
+      // The second hand only goes up when it's needed.
+      const raise = Math.max(start, times[next]! - RAISE_HAND);
+      const shapes = [
+        { start: raise, shape: fingersUp(from - 1), duration: 0.3 },
+        ...numbers.flatMap((n, i) =>
+          n > extra && n <= extra + 5
+            ? [{ start: Math.max(raise, times[i]! - 0.06), shape: fingersUp(n), duration: 0.2 }]
+            : [],
+        ),
+      ];
+      this.raiseHand(plan, side, PALM_OUT, raise, end);
+      this.shapeHand(plan, side, shapes, end);
+    }
+    plan.end = end + RAISE_HAND;
+    return plan;
+  }
+
+  private planHandSign(plan: Plan, action: Of<"hand_sign">): Plan | undefined {
+    const { sign, duration = 1.2 } = action;
+    const side = this.freeHand(plan, action.hand);
+    if (!side) return undefined;
+    const start = plan.end;
+    const end = start + RAISE_HAND + duration;
+    const inward = side === "Left" ? -1 : 1;
+    const aims: Partial<Record<typeof sign, HandAim>> = {
+      thumbs_up: { fingers: [inward, 0, 0], palm: [0, 0, -1] },
+      // Turned outward, so that the circle can be seen from the front.
+      ok: { fingers: [0, 1, 0], palm: [-inward * Math.sin(OK_TURN), 0, Math.cos(OK_TURN)] },
+    };
+    const aim = aims[sign] ?? PALM_OUT;
+    this.raiseHand(plan, side, aim, start, end);
+    this.shapeHand(plan, side, [{ start: start + 0.1, shape: sign, duration: 0.3 }], end);
+    plan.end = end + RAISE_HAND;
+    return plan;
   }
 
   private planReach(plan: Plan, action: Of<"reach">): Plan | undefined {
@@ -1737,8 +1877,9 @@ class ShotScheduler {
   private goTo(plan: Plan, place: Position, y: number, name: string, ignore?: string): boolean {
     const reachable = 0.72 * plan.actor.body.scale;
     if (gap(plan.position, place) > reachable) {
-      const spot =
+      const usual =
         this.sideSpot(plan, place, ignore) ?? this.edgeOf(plan, place, plan.position, ignore);
+      const spot = this.closerSpot(plan, place, usual, ignore) ?? usual;
       if (!spot) {
         this.error(plan.path, `${plan.actor.id} can't get close enough to reach ${name}.`);
         return false;
@@ -1785,6 +1926,40 @@ class ShotScheduler {
   }
 
   /**
+   * Something on a table can be out of reach from one side, but not from another. If so, this finds
+   * the best side, without a long walk or turning their back to the audience if possible.
+   */
+  private closerSpot(
+    plan: Plan,
+    place: Position,
+    usual: Position | undefined,
+    ignore?: string,
+  ): Position | undefined {
+    const { scale } = plan.actor.body;
+    const comfortable = 0.66 * scale;
+    const from = usual ? gap(usual, place) : Infinity;
+    if (from <= comfortable + 0.08) return undefined;
+    const shapes = this.obstacles(plan, ignore);
+    const limit = gap(plan.position, place) + 2.5;
+    const spots = Array.from({ length: 16 }, (_, i) => {
+      const angle = (i / 16) * Math.PI * 2;
+      const side = { x: place.x + Math.sin(angle), z: place.z + Math.cos(angle) };
+      for (let stop = 0.46 * scale; stop < from - 0.05; stop += 0.05) {
+        const spot = toward(place, side, stop);
+        // Any closer, and the way there would cut across its corners.
+        if (shapes.some((shape) => covers(shape, spot, 0.24)) || this.isTaken(plan, spot)) continue;
+        const route = findPath(plan.position, spot, shapes);
+        const length = route ? pathLength(route) : Infinity;
+        if (length > limit) return [];
+        const back = Math.max(0, -Math.cos(heading(spot, place) ?? 0));
+        return [{ spot, cost: 5 * Math.max(0, stop - comfortable) + 0.3 * length + 2.5 * back }];
+      }
+      return [];
+    }).flat();
+    return spots.sort((a, b) => a.cost - b.cost)[0]?.spot;
+  }
+
+  /**
    * If going straight to something would turn their back on the audience, this finds a place to
    * stand beside it instead. Returns undefined if there's no need, or no room.
    */
@@ -1814,18 +1989,17 @@ class ShotScheduler {
     const { scale } = actor.body;
     const low = clamp((0.95 - at[1] / scale) / 0.85, 0, 1);
     const far = clamp(gap(plan.position, { x: at[0], z: at[2] }) / scale - 0.4, 0, 0.5);
-    if (!this.isSitting(plan)) {
-      this.setPart(plan, actor, "body", { crouch: 0.36 * low }, start, duration);
+    const sitting = this.isSitting(plan);
+    const usual = {
+      crouch: sitting ? 0 : 0.36 * low,
+      lean: Math.min(MOST_LEAN - 5, 58 * low + 70 * far),
+    };
+    const { crouch, lean } = bendToReach(plan, hands, at, width, usual, sitting);
+    if (!sitting) {
+      this.setPart(plan, actor, "body", { crouch }, start, duration);
       plan.use("body", "legs");
     }
-    this.setPart(
-      plan,
-      actor,
-      "torso",
-      { lean: Math.min(75, 58 * low + 70 * far) },
-      start,
-      duration,
-    );
+    this.setPart(plan, actor, "torso", { lean }, start, duration);
     this.setPart(plan, actor, "head", { nod: 12 }, start, duration);
     plan.use("torso", "head");
     // Two hands go on either side of the object.
@@ -1881,8 +2055,12 @@ class ShotScheduler {
     const hands = hand ?? bestHands(prop, this.sideToward(plan, stay));
     const { max, min } = prop.bounds;
     const y = stay.y + Math.max(0.05, stay.rotation ? 0 : (max[1] + min[1]) / 2);
-    if (!this.goTo(plan, stay, y, `"${target}"`, target)) return undefined;
-    const grabbed = this.reachDown(plan, hands, [stay.x, y, stay.z], gripWidth(prop.bounds));
+    const isTool = prop.grip.type === "handle" && prop.grip.axis === "z";
+    const handle = isTool ? this.gripAt(prop, hands, stay, stay.yaw) : undefined;
+    const near = handle ? { x: handle[0], z: handle[2] } : stay;
+    if (!this.goTo(plan, near, y, `"${target}"`, target)) return undefined;
+    const at = handle ?? this.gripAt(prop, hands, stay, plan.yaw) ?? [stay.x, y, stay.z];
+    const grabbed = this.reachDown(plan, hands, at, gripWidth(prop.bounds));
     plan.at(start, () => this.scene.contacts.add(`${actor.id} ${target}`));
     plan.at(grabbed, () => {
       prop.history.push({ start: grabbed, actor: actor.id, hands });
@@ -1892,6 +2070,22 @@ class ShotScheduler {
     this.carry(plan, actor, hands, prop, grabbed);
     plan.end = grabbed + 0.7;
     return plan;
+  }
+
+  /**
+   * Where to take hold of something, or let go of it. Once it's in their hand, it turns so that its
+   * handle is here. Tools are long, so they're taken by wherever their handle really is, which is
+   * when `facing` is the tool's own direction. This can't be used for something that has fallen over.
+   */
+  private gripAt(
+    prop: SceneProp,
+    hands: Hands,
+    { x, y, z, rotation }: Omit<PropStay, "start">,
+    facing: number,
+  ): Vec3 | undefined {
+    if (rotation) return undefined;
+    const [dx, dy, dz] = baseToGrip(prop, hands, facing);
+    return [x + dx, y + Math.max(0.03, dy), z + dz];
   }
 
   private planPutDown(plan: Plan, action: Of<"drop"> | Of<"place_on">): Plan | undefined {
@@ -1909,7 +2103,9 @@ class ShotScheduler {
     this.bringDown(plan, prop, hands);
     if (action.do === "drop" && action.fall) return this.letGo(plan, prop, hands);
     const height = prop.bounds.max[1] - prop.bounds.min[1];
-    let spot = toWorld({ ...plan.position, yaw: plan.yaw }, { x: 0, z: 0.5 });
+    // Closer for smaller people, but not so close that it would be on their feet.
+    const ahead = Math.max(0.46 * actor.body.scale, Math.min(0.25, prop.bounds.max[2]) + 0.2);
+    let spot = toWorld({ ...plan.position, yaw: plan.yaw }, { x: 0, z: ahead });
     let y = 0;
 
     if (action.do === "place_on") {
@@ -1939,9 +2135,10 @@ class ShotScheduler {
       return this.error([...path, "target"], `To put it on something, use "place_on".`);
     }
 
-    const grip: [number, number, number] = [spot.x, y + Math.max(0.05, height / 2), spot.z];
+    // It stays facing the way it's held, so that it doesn't turn as they let go.
+    const yaw = plan.yaw + (prop.attach.keyboard ? 0 : heldYaw(prop, hands));
+    const grip = this.gripAt(prop, hands, { ...spot, y, yaw: plan.yaw }, plan.yaw)!;
     const released = this.reachDown(plan, hands, grip, gripWidth(prop.bounds));
-    const { yaw } = plan;
     plan.at(released, () => {
       prop.history.push({ start: released, x: spot.x, y, z: spot.z, yaw });
       this.scene.holding.delete(actor.id);
@@ -3655,6 +3852,8 @@ class ShotScheduler {
     if (!held || held.hands === "lap") {
       return this.error(path, `${actor.id} needs to be holding something to read, such as a book.`);
     }
+    const prop = this.scene.props.get(held.prop);
+    if (prop?.readings) return this.planBook(plan, prop, held.hands, duration);
     const start = plan.end;
     const end = start + 0.6 + duration;
     for (const side of sidesOf(held.hands)) {
@@ -3669,6 +3868,42 @@ class ShotScheduler {
       );
     }
     plan.end = end + 0.6;
+    return plan;
+  }
+
+  /** Opens a book, turns its pages, and closes it. The hands follow the book by themselves. */
+  private planBook(plan: Plan, prop: SceneProp, hands: Hands, duration: number): Plan | undefined {
+    const { actor, path } = plan;
+    for (const side of ["Left", "Right"] as const) {
+      if (sidesOf(hands).includes(side)) continue;
+      const goal = this.currentGoal(actor, armPart(side), plan.end);
+      if (goal && "reach" in goal && /^(touch|meet)$/.test(goal.reach.type)) {
+        return this.error(
+          path,
+          `${actor.id} needs both hands to read "${prop.id}". Use "relax" first.`,
+        );
+      }
+    }
+    const reading = planReading(actor.id, plan.end, duration);
+    const { start, opened, closes, end, turns } = reading;
+    plan.at(start, (cutoff) => prop.readings!.push({ ...reading, end: Math.min(end, cutoff) }));
+    this.borrow(plan, "head", { nod: 24 }, start, closes + CLOSE, 0.7);
+    const sound = (time: number, volume: number) =>
+      plan.at(time, () =>
+        this.scene.sfx.push({ time, sound: "page_turn", volume, actor: actor.id }),
+      );
+    sound(opened - OPEN * 0.7, 0.3);
+    for (const turn of turns) sound(turn + 0.15, 0.5);
+    plan.at(closes + CLOSE - 0.08, () =>
+      this.scene.sfx.push({
+        time: closes + CLOSE - 0.08,
+        sound: "thud",
+        volume: 0.12,
+        actor: actor.id,
+      }),
+    );
+    plan.use("left_arm", "right_arm");
+    plan.end = end;
     return plan;
   }
 
@@ -3779,9 +4014,25 @@ const CHANNEL_NAMES: Record<Channel, string> = {
   right_arm: "right arm",
   left_hand: "left hand",
   right_hand: "right hand",
+  left_fingers: "left fingers",
+  right_fingers: "right fingers",
   left_leg: "left leg",
   right_leg: "right leg",
 };
+
+/** What someone says as they count. */
+export function countText({ from = 1, to, text }: Pick<Of<"count">, "from" | "to" | "text">) {
+  return (
+    text ??
+    NUMBERS.slice(from - 1, to)
+      .map((n) => `${n}.`)
+      .join(" ")
+  );
+}
+
+/** Whether someone says something during an action. Only one person speaks at a time. */
+export const speaks = (action: Action): boolean =>
+  action.do === "say" || (action.do === "count" && action.aloud !== false);
 
 /** Changing expression or looking around takes no time, so it can happen during anything. */
 function isParallel({ do: kind, t, parallel = false }: Action): boolean {
@@ -4017,14 +4268,72 @@ function isLarge(prop: SceneProp): boolean {
   return !prop.attach.grip && sizes(prop)[1]! > 0.24;
 }
 
+/** The farthest that people can lean forward, in degrees, and crouch, in meters. */
+const MOST_LEAN = 80;
+const MOST_CROUCH = 0.54;
+/** How high the hips are above a seat, before scaling. */
+const HIPS_ABOVE_SEAT = 0.09;
+
+interface Bend {
+  crouch: number;
+  lean: number;
+}
+
+/**
+ * How far someone has to crouch and lean before their hands can reach a point. It's never less than
+ * the usual amount. This uses their real skeleton, so their hands get all the way there. If nothing
+ * is enough, it's whatever gets closest.
+ */
+function bendToReach(
+  { actor: { body }, position, yaw, height }: Plan,
+  hands: Hands,
+  at: Vec3,
+  width: number,
+  usual: Bend,
+  sitting: boolean,
+): Bend {
+  const { x, z } = toLocal({ ...position, yaw }, { x: at[0], z: at[2] });
+  /** How far the farthest wrist would be from where it needs to go. */
+  const missing = ({ crouch, lean }: Bend): number => {
+    const hips: Vec3 = sitting
+      ? [0, SEAT_HEIGHT / body.scale + HIPS_ABOVE_SEAT, -SEAT_TO_FEET / body.scale]
+      : [0, restPosition("Hips")[1] - crouch, 0];
+    const bend = rotX((lean * Math.PI) / 180 / 3);
+    const pose = { hips, rotations: { Spine: bend, Spine1: bend, Spine2: bend } };
+    const gaps = sidesOf(hands).map((side) => {
+      const s = side === "Left" ? 1 : -1;
+      const shoulder = poseTransform(pose, `${side}Arm`, body).position;
+      const target: Vec3 = [x + (hands === "both" ? (s * width) / 2 : 0), at[1] - height, z];
+      const apart = Math.hypot(...target.map((v, i) => v / body.scale - shoulder[i]!));
+      return Math.max(0, apart - ARM_REACH);
+    });
+    return Math.max(...gaps);
+  };
+
+  let best = usual;
+  // Getting there matters most, and then bending as little as possible.
+  const cost = (bend: Bend) =>
+    missing(bend) * 100 + (bend.crouch - usual.crouch) * 6 + (bend.lean - usual.lean) * 0.03;
+  const low = usual.crouch > 0.2;
+  for (let crouch = usual.crouch; crouch <= (low ? MOST_CROUCH : usual.crouch); crouch += 0.02) {
+    for (let lean = usual.lean; lean <= MOST_LEAN; lean += 2) {
+      if (cost({ crouch, lean }) < cost(best)) best = { crouch, lean };
+    }
+  }
+  return best;
+}
+
 /** Where the arms go to hold something in front of the chest. */
-function carryGoals({ bounds }: SceneProp, hands: Hands, { body }: ActorTrack) {
+function carryGoals({ bounds, grip }: SceneProp, hands: Hands, { body }: ActorTrack) {
   // Goals are scaled along with the body, but the object isn't.
   const width = gripWidth(bounds) / body.scale;
+  // A palm is held higher than a fist, so that the forearm stays below what's on it.
+  const onPalm = hands !== "both" && grip.type === "palm";
   return sidesOf(hands).map((side) => {
     const s = side === "Left" ? 1 : -1;
     const x = hands === "both" ? (s * width) / 2 : s * 0.17;
-    const goal: ArmGoal = { reach: { type: "chest", at: [x, -0.16, 0.33] } };
+    const at: Vec3 = onPalm ? [x, -0.07, 0.32] : [x, -0.16, 0.38];
+    const goal: ArmGoal = { reach: { type: "chest", at } };
     return { part: armPart(side), goal };
   });
 }
@@ -4054,11 +4363,6 @@ export function startHolding(scene: Scene, actor: ActorTrack, prop: SceneProp): 
 
 function bestHands(prop: SceneProp, side: Side): Hands {
   return isLarge(prop) ? "both" : side === "Left" ? "left" : "right";
-}
-
-/** How far apart to put two hands that are holding something. */
-function gripWidth({ min, max }: SceneProp["bounds"]): number {
-  return clamp(max[0] - min[0], 0.12, 0.4);
 }
 
 /** Clips that `play` can use. Moving and sitting have their own actions. */

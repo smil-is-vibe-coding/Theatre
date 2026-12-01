@@ -19,6 +19,7 @@
     "format": "prettier --write . --ignore-path .gitignore --ignore-path .prettierignore",
     "test": "vitest run --project unit",
     "test:render": "vitest run --project render",
+    "gen:laughs": "tsx tools/laughs/build.ts",
     "gen:manifest": "tsx tools/asset-check/check.ts --write",
     "asset-check": "tsx tools/asset-check/check.ts",
     "build:compiler": "tsx tools/compiler/build.ts",

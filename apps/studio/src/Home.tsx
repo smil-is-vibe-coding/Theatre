@@ -4,7 +4,9 @@ import { HD_DOWNLOAD_MB } from "@theatre/tts/text";
 import { useEffect, useRef, useState } from "react";
 import { AccessCode, fits, LengthPicker, PromptCount, validLength } from "./AiFields";
 import type { AiRequest } from "./ai";
+import { Showcase } from "./Showcase";
 import { Steps } from "./Steps";
+import type { Template } from "./templates";
 import { Toolbox } from "./Toolbox";
 import { aiProblem, type Ai } from "./useAi";
 
@@ -44,6 +46,12 @@ const STARTERS = [
       "other takes their hand.",
   },
   {
+    title: "Count it out",
+    prompt:
+      "A proud little kid shows their grandmother that they can count to ten on their fingers. " +
+      "They get all the way there, then ask for ten cookies. She holds up two fingers.",
+  },
+  {
     title: "Explain an idea",
     prompt:
       "A cheerful teacher explains why the sky is blue to a curious student in a sunny park. " +
@@ -57,10 +65,12 @@ interface Props {
   onChange(idea: Idea): void;
   /** Called with the script's text, and a note about its length if it's shorter than expected. */
   onCreated(text: string, idea: Idea, note?: string): void;
+  /** Opens an example in the studio. */
+  onOpen(template: Template): void;
 }
 
 /** Where a new video starts: one large box for describing it. */
-export function Home({ ai, idea, onChange, onCreated }: Props) {
+export function Home({ ai, idea, onChange, onCreated, onOpen }: Props) {
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const { prompt, length, format, place, pack, hd } = idea;
@@ -226,6 +236,7 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
         ))}
         <a href="#/examples">Browse examples →</a>
       </div>
+      <Showcase onOpen={onOpen} />
       <Toolbox pack={pack} onAdd={add} />
     </main>
   );

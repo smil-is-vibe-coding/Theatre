@@ -7,6 +7,7 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Hinge, Part, Vec3 } from "@theatre/assets";
 import type { KiteState, PropPlan, Rotation } from "@theatre/director";
+import { coverAngles, pageAngles, PAGE_STRIPS, type Reading } from "@theatre/rig";
 import type { Style } from "../materials/style";
 import { hash } from "../materials/textures";
 import type { SetDesign } from "../world/set";
@@ -24,6 +25,9 @@ export class Prop {
   /** Each axle turns by itself. */
   private readonly axles: { node: TransformNode; key: string; radius: number }[] = [];
   private readonly rotors: { node: TransformNode; key: string; axis: "x" | "y" | "z" }[] = [];
+  /** A book's covers, and the strips of the page that turns, starting at the spine. */
+  private covers?: { front: TransformNode; back: TransformNode };
+  private readonly page: TransformNode[] = [];
   /** Only kites have one. */
   private string?: Mesh;
   private yaw = 0;
@@ -32,7 +36,7 @@ export class Prop {
   private readonly seed: number;
 
   constructor(
-    plan: Pick<PropPlan, "id" | "parts" | "life">,
+    plan: Pick<PropPlan, "id" | "parts" | "life" | "bounds">,
     private readonly scene: Scene,
     private readonly style: Style,
     set: SetDesign,
@@ -49,21 +53,28 @@ export class Prop {
         this.addFlame(part, scene, style);
         continue;
       }
+      if (part.leaf === "page") {
+        this.addPage(part, plan.bounds, scene, style);
+        continue;
+      }
       const key = JSON.stringify([
         part.color,
         part.glow,
         part.alpha,
         part.hinge,
+        part.leaf,
         part.spin,
         part.wheel && [part.at[1], part.at[2]],
       ]);
       surfaces.set(key, [...(surfaces.get(key) ?? []), part]);
     }
     for (const parts of surfaces.values()) {
-      const { hinge, wheel, spin, at: first } = parts[0]!;
+      const { hinge, wheel, spin, leaf, at: first } = parts[0]!;
       const pivot: Part["at"] = wheel
         ? [0, first[1], first[2]]
-        : (spin?.at ?? hinge?.at ?? [0, 0, 0]);
+        : leaf
+          ? spineOf(plan.bounds)
+          : (spin?.at ?? hinge?.at ?? [0, 0, 0]);
       const pieces = parts.flatMap((part) => {
         // Measured from the hinge or axle, so that turning it moves the part around it.
         const at = part.at.map((v, i) => v - pivot[i]!) as Part["at"];
@@ -80,11 +91,60 @@ export class Prop {
           ? this.rotorNode(spin, scene)
           : hinge
             ? this.hingeNode(hinge, scene)
-            : this.root;
+            : leaf === "front" || leaf === "back"
+              ? this.coverNode(leaf, pivot, scene)
+              : this.root;
       if (glow || (alpha ?? 1) < 1) continue; // light sources and glass don't cast shadows
       set.castShadow(mesh);
-      style.finish(mesh);
+      // A normal outline would be thicker than a book's covers.
+      style.finish(mesh, leaf ? 0.0025 : undefined);
     }
+  }
+
+  private coverNode(side: "front" | "back", spine: Vec3, scene: Scene): TransformNode {
+    if (!this.covers) {
+      const node = (name: string) => {
+        const cover = new TransformNode(`${this.root.name} ${name}`, scene);
+        cover.position.set(...spine);
+        cover.parent = this.root;
+        return cover;
+      };
+      this.covers = { front: node("front"), back: node("back") };
+    }
+    return this.covers[side];
+  }
+
+  /** Makes a page from strips that are joined in a row, so that it can bend. */
+  private addPage(part: Part, bounds: PropPlan["bounds"], scene: Scene, style: Style): void {
+    const [width, height, depth] = part.size;
+    const strip = width / PAGE_STRIPS;
+    let parent = this.root;
+    for (let i = 0; i < PAGE_STRIPS; i++) {
+      const node = new TransformNode(`${this.root.name} page ${i}`, scene);
+      node.position.set(...(i === 0 ? spineOf(bounds) : ([strip, 0, 0] as Vec3)));
+      node.parent = parent;
+      const size: Vec3 = [strip * 1.03, height, depth];
+      const mesh = buildPart({ ...part, size, at: [strip / 2, 0, 0] }, scene, style.boxy)[0]!;
+      mesh.material = style.material({ color: part.color });
+      mesh.parent = node;
+      this.page.push(node);
+      parent = node;
+    }
+    this.page[0]?.setEnabled(false);
+  }
+
+  /** Opens a book and turns its page. Without anything, it's closed. */
+  read({ open, page }: Pick<Reading, "open" | "page"> = { open: 0, page: 0 }): void {
+    if (!this.covers) return;
+    const { front, back } = coverAngles(open);
+    this.covers.front.rotation.z = front;
+    this.covers.back.rotation.z = back;
+    this.page[0]?.setEnabled(page > 0 && page < 1);
+    let before = 0;
+    pageAngles(page).forEach((angle, i) => {
+      this.page[i]!.rotation.z = angle - before;
+      before = angle;
+    });
   }
 
   private hingeNode(hinge: Hinge, scene: Scene): TransformNode {
@@ -264,6 +324,9 @@ export class Prop {
     this.root.dispose();
   }
 }
+
+/** The line that a book's covers turn around, which is halfway up its left edge. */
+const spineOf = ({ min, max }: PropPlan["bounds"]): Vec3 => [min[0], (min[1] + max[1]) / 2, 0];
 
 /** Makes the meshes for a part. They have their final positions, but no material yet. */
 function buildPart({ shape, size, at, turn }: Part, scene: Scene, boxy: boolean): Mesh[] {

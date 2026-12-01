@@ -14,7 +14,16 @@ import {
   type GuideObject,
   type Use,
 } from "@theatre/director";
-import { FACES, HAIRSTYLES, OUTFITS, PACKS, SFX, VOICES, type Pack } from "@theatre/schema";
+import {
+  FACES,
+  HAIRSTYLES,
+  HAND_SIGNS,
+  OUTFITS,
+  PACKS,
+  SFX,
+  VOICES,
+  type Pack,
+} from "@theatre/schema";
 import { useMemo, useState, type ReactNode } from "react";
 
 const TABS = ["Objects", "Physics", "Actions", "Characters", "Places and sound"] as const;
@@ -64,6 +73,22 @@ const PHYSICS: readonly { title: string; does: string }[] = [
 ];
 
 const ANIMATED: readonly { title: string; does: string }[] = [
+  {
+    title: "Hands and fingers",
+    does:
+      "Fingers close around handles, small things rest on a palm, and large things take two " +
+      "hands. Hands also change shape for waves, handshakes, high fives and typing.",
+  },
+  {
+    title: "Books",
+    does: "Readers open the cover, turn the pages by hand, and close the book at the end.",
+  },
+  {
+    title: "Laughing",
+    does:
+      "These are recordings of real people, from little children to grandfathers. They suit each " +
+      "character's age, gender, build and voice, and their face and mouth move with the sound.",
+  },
   { title: "Catches", does: "They follow an exact path, so they always work." },
   { title: "People falling over", does: "They fall back, lie there, and get up by themselves." },
   {
@@ -237,6 +262,11 @@ function Characters() {
       <Chips title="Also" items={["Beard", "Glasses", "6 skin tones", "Hair and clothes colors"]} />
       <Chips title="Faces" items={FACES.map(words)} />
       <Chips title="Gestures" items={gestureNames().map(words)} />
+      <Chips
+        title="Hand signs"
+        items={HAND_SIGNS.map((sign) => (sign === "ok" ? "OK" : words(sign)))}
+      />
+      <Chips title="Counting" items={["1 to 10, out loud or in silence"]} />
       <Chips
         title="Voices (English and Hindi)"
         items={Object.entries(VOICES).map(

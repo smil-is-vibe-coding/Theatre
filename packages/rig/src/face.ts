@@ -51,6 +51,8 @@ export interface FaceState {
   u: number;
   /** How far speech opens the mouth, from 0 to 1. */
   speech: number;
+  /** How much they're laughing, from 0 to 1. This squeezes their eyes and widens their mouth. */
+  laugh?: number;
   /** 0 is open eyes and 1 is closed. */
   blink: number;
 }
@@ -64,7 +66,14 @@ export interface FaceBone {
 }
 
 /** Works out where each part of the face goes. */
-export function solveFace({ from, to, u, speech, blink }: FaceState): Record<string, FaceBone> {
+export function solveFace({
+  from,
+  to,
+  u,
+  speech,
+  laugh = 0,
+  blink,
+}: FaceState): Record<string, FaceBone> {
   const a: FaceShape = FACES[from];
   const b: FaceShape = FACES[to];
   const get = (key: keyof FaceShape) => lerp(a[key], b[key], u);
@@ -74,14 +83,21 @@ export function solveFace({ from, to, u, speech, blink }: FaceState): Record<str
 
   // As the mouth opens, its closed shape shrinks away.
   const open = Math.max(get("open"), clamp01(speech));
-  const closed = 1 - clamp01(open * 5);
-  const eye = { ...still, scale: size(1, get("eyes") * lerp(1, 0.08, blink)) };
+  const closed = (1 - clamp01(open * 5)) * (1 - laugh);
+  const eye = {
+    ...still,
+    scale: size(lerp(1, 1.15, laugh), lerp(get("eyes"), 0.28, laugh) * lerp(1, 0.08, blink)),
+  };
   const brow = (side: 1 | -1) => ({
-    move: [0, get("raise") / 1000, 0] as Vec3,
-    turn: (-side * get("worry") * Math.PI) / 180,
+    move: [0, lerp(get("raise"), 14, laugh) / 1000, 0] as Vec3,
+    turn: (-side * lerp(get("worry"), 4, laugh) * Math.PI) / 180,
     scale: size(1),
   });
-  const cheek = { ...still, scale: size(get("blush")) };
+  const cheek = {
+    ...still,
+    move: [0, 0.008 * laugh, 0] as Vec3,
+    scale: size(lerp(get("blush"), 1.5, laugh)),
+  };
   const mouth = (amount: number) => ({
     ...still,
     scale: size(amount * closed, Math.min(1, amount) * closed),
@@ -94,9 +110,24 @@ export function solveFace({ from, to, u, speech, blink }: FaceState): Record<str
     RightBrow: brow(-1),
     LeftCheek: cheek,
     RightCheek: cheek,
-    MouthSmile: mouth(get("smile")),
+    // Its ends stick out on each side of a laughing mouth, which turns the corners up.
+    MouthSmile: {
+      move: [0, 0.004 * laugh, 0],
+      turn: 0,
+      scale: size(
+        lerp(get("smile") * closed, 1.22, laugh),
+        lerp(Math.min(1, get("smile")) * closed, 1.15, laugh),
+      ),
+    },
     MouthFlat: mouth(get("flat")),
     MouthSad: mouth(get("sad")),
-    MouthOpen: { ...still, scale: size(open > 0.02 ? 0.65 + 0.35 * open : 0, open) },
+    MouthOpen: {
+      ...still,
+      scale: size(
+        open > 0.02 ? lerp(0.65 + 0.35 * open, 1.75, laugh) : 0,
+        // It stays well open between each "ha", or it would look like a straight line.
+        lerp(open, 0.7 + 0.65 * open, laugh),
+      ),
+    },
   };
 }

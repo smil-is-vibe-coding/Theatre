@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Examples } from "./Examples";
 import { Home, NEW_IDEA } from "./Home";
 import { Studio } from "./Studio";
+import type { Template } from "./templates";
 import { useAi } from "./useAi";
 import { useScript } from "./useScript";
 import { useVoices } from "./useVoices";
@@ -36,6 +37,11 @@ export function App() {
   const ai = useAi();
   const voices = useVoices();
   const script = useScript(voices.library satisfies SpeechLibrary);
+  const open = (template: Template) => {
+    setNote(undefined);
+    script.choose(template);
+    go("studio");
+  };
 
   return (
     <div className="app">
@@ -56,6 +62,7 @@ export function App() {
           ai={ai}
           idea={idea}
           onChange={setIdea}
+          onOpen={open}
           onCreated={(text, { hd }, newNote) => {
             setNote(newNote);
             voices.setHd(hd);
@@ -66,15 +73,7 @@ export function App() {
         />
       )}
       {screen === "examples" && (
-        <Examples
-          templates={script.templates}
-          isEdited={script.isEdited}
-          onOpen={(template) => {
-            setNote(undefined);
-            script.choose(template);
-            go("studio");
-          }}
-        />
+        <Examples templates={script.templates} isEdited={script.isEdited} onOpen={open} />
       )}
       {screen === "studio" && (
         <Studio

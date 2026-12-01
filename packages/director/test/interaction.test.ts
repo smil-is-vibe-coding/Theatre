@@ -479,10 +479,11 @@ describe("facing the audience", () => {
   ];
   const fetch = [act("a", "pick_up", { target: "apple" }), act("a", "eat")];
 
-  it("stands beside things that are farther back, so that their face can be seen", () => {
+  it("stands where they can reach things, and where their face can be seen", () => {
     const timeline = compile(scene(entities(), fetch));
-    const { x, yaw } = state(timeline, "a", timeline.duration);
-    expect(Math.abs(x)).toBeGreaterThan(0.7);
+    const { x, z, yaw } = state(timeline, "a", timeline.duration);
+    // The middle of this table is out of reach from its ends, so beside it isn't close enough.
+    expect(Math.hypot(x, z + 1)).toBeLessThan(0.75);
     expect(Math.cos(yaw)).toBeGreaterThan(-0.3);
   });
 

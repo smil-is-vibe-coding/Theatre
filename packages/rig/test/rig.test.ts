@@ -203,4 +203,13 @@ describe("solveFace", () => {
     expect(face(0.8, 0).MouthSmile!.scale[0]).toBeLessThan(0.01);
     expect(face(0, 1).LeftEye!.scale[1]).toBeLessThan(0.2);
   });
+
+  it("squeezes the eyes and widens the mouth to laugh, whatever the expression", () => {
+    for (const name of FACE_NAMES) {
+      const face = (laugh: number) =>
+        solveFace({ from: name, to: name, u: 1, speech: 0.9, laugh, blink: 0 });
+      expect(face(1).LeftEye!.scale[1]).toBeLessThan(0.35);
+      expect(face(1).MouthOpen!.scale[0]).toBeGreaterThan(face(0).MouthOpen!.scale[0] * 1.5);
+    }
+  });
 });

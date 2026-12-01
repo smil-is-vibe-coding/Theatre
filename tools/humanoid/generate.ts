@@ -66,10 +66,11 @@ for (const [name, clip] of Object.entries(CLIPS)) {
   const times = Array.from({ length: frames + 1 }, (_, i) => (i / frames) * clip.duration);
   const poses = times.map((t) => clip.pose(t));
   const input = accessor("SCALAR", new Float32Array(times));
+  const ends = accessor("SCALAR", new Float32Array([0, clip.duration]));
   const animation = doc.createAnimation(name);
 
-  const track = (bone: string, path: "translation" | "rotation", output: Accessor) => {
-    const sampler = doc.createAnimationSampler().setInput(input).setOutput(output);
+  const track = (bone: string, path: "translation" | "rotation", output: Accessor, at = input) => {
+    const sampler = doc.createAnimationSampler().setInput(at).setOutput(output);
     const channel = doc
       .createAnimationChannel()
       .setTargetNode(nodes.get(bone)!)
@@ -83,7 +84,11 @@ for (const [name, clip] of Object.entries(CLIPS)) {
   for (const bone of BONE_NAMES) {
     if (FACE_BONE_NAMES.includes(bone)) continue; // expressions move these
     const values = poses.flatMap((p) => p.rotations[bone] ?? IDENTITY);
-    track(bone, "rotation", accessor("VEC4", new Float32Array(values)));
+    // Fingers keep one shape for a whole clip, so they only need its ends.
+    const still = /Hand(Thumb|Index|Middle|Ring|Pinky)[12]$/.test(bone);
+    if (still) values.splice(4, values.length - 8);
+    const output = accessor("VEC4", new Float32Array(values));
+    track(bone, "rotation", output, still ? ends : input);
   }
 }
 

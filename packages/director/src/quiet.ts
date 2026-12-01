@@ -32,7 +32,8 @@ export function quietSpans(timeline: Timeline, longest: number): Span[] {
     }
     for (const ride of actor.rides) add(ride.start, 1.3);
   }
-  for (const { history, swings, kite = [] } of props) {
+  for (const { history, swings, kite = [], readings = [] } of props) {
+    busy.push(...readings);
     for (const entry of history) {
       if ("path" in entry) busy.push(entry);
       else if (entry.start > 0) add(entry.start, "motion" in entry ? 1.5 : 0.5);

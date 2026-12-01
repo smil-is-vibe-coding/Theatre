@@ -1,5 +1,21 @@
 import type { ActorShape } from "@theatre/director";
-import { BONE_NAMES, isChild, lerp, restPosition, smoothstep, type Vec3 } from "@theatre/rig";
+import {
+  add,
+  BONE_NAMES,
+  FINGER_SIZES,
+  fingerBone,
+  FINGERS,
+  isChild,
+  lerp,
+  mul,
+  restPosition,
+  rotate,
+  rotY,
+  rotZ,
+  smoothstep,
+  type Quat,
+  type Vec3,
+} from "@theatre/rig";
 
 /** Bone influences for a vertex: up to four [bone name, weight] pairs summing to 1. */
 export type Weights = [string, number][];
@@ -87,6 +103,17 @@ export class MeshBuilder {
     }
     // Pole caps are flat discs; at this ring count they are too small to notice.
     return this.loft("y", list, () => [[bone, 1]], segments);
+  }
+
+  /** Turns and then moves everything that `build` adds. */
+  placed(rotation: Quat, at: Vec3, build: () => void): this {
+    const first = this.positions.length;
+    build();
+    for (let i = first; i < this.positions.length; i += 3) {
+      const p: Vec3 = [this.positions[i]!, this.positions[i + 1]!, this.positions[i + 2]!];
+      add(rotate(rotation, p), at).forEach((v, d) => (this.positions[i + d] = v));
+    }
+    return this;
   }
 
   /** Smooth normals, weighted by face area. */
@@ -556,10 +583,7 @@ export function buildParts(shape: ActorShape, boxy: boolean): Part[] {
       );
     }
 
-    // Mitten hand. In T-pose the palm faces down and the thumb points forward.
-    const hand = `${side(s)}Hand`;
-    skin.ellipsoid(hand, [s * 0.055, 0, 0], [0.068, 0.03, 0.045]);
-    skin.ellipsoid(hand, [s * 0.04, -0.004, 0.044], [0.024, 0.017, 0.032]);
+    addHand(skin, s, boxy);
 
     const hip = restPosition(`${side(s)}UpLeg`);
     const knee = restPosition(`${side(s)}Leg`);
@@ -642,6 +666,73 @@ export function buildParts(shape: ActorShape, boxy: boolean): Part[] {
     { name: "frames", color: "#22252e", roughness: 0.4, mesh: frames },
   ];
   return parts.filter(({ mesh }) => mesh.indices.length > 0);
+}
+
+/** Adds a hand with five fingers. In T-pose the palm faces down and the thumb points forward. */
+function addHand(skin: MeshBuilder, s: 1 | -1, boxy: boolean): void {
+  const bone = `${side(s)}Hand`;
+  const [wx, wy, wz] = restPosition(bone);
+  const palm: [x: number, height: number, width: number][] = [
+    [-0.004, 0.018, 0.022],
+    [0.004, 0.024, 0.031],
+    [0.026, 0.026, 0.042],
+    [0.055, 0.0245, 0.0485],
+    [0.078, 0.02, 0.0485],
+    [0.09, 0.016, 0.045],
+    [0.095, 0.009, 0.037],
+  ];
+  skin.loft(
+    "x",
+    palm.map(([x, h, w]) => ({ c: [wx + s * x, wy, wz], r: [h, w] })),
+    () => [[bone, 1]],
+  );
+  if (!boxy) skin.ellipsoid(bone, [s * 0.036, -0.008, 0.03], [0.028, 0.0175, 0.022], 8, 12);
+
+  for (const finger of FINGERS) {
+    const { along, lengths, radius } = FINGER_SIZES[finger];
+    const [first, second] = [fingerBone(side(s), finger, 1), fingerBone(side(s), finger, 2)];
+    const [knuckle, length] = [lengths[0], lengths[0] + lengths[1]];
+    // Built pointing straight out from the body, and then turned to point along the finger.
+    const turn = mul(rotY(-s * Math.atan2(along[2], along[0])), rotZ(s * Math.asin(along[1])));
+    skin.placed(turn, restPosition(first), () => {
+      if (boxy) {
+        // Each part is its own block, and they overlap where they bend.
+        for (const [bones, from, to] of [
+          [first, -0.008, knuckle + radius * 0.5],
+          [second, knuckle - radius * 0.5, length],
+        ] as const) {
+          const rings = [from, to].map((x): Ring => ({ c: [s * x, 0, 0], r: [radius, radius] }));
+          skin.loft("x", rings, () => [[bones, 1]]);
+        }
+        return;
+      }
+      const rings: Ring[] = [];
+      const ring = (x: number, r: number) => rings.push({ c: [s * x, 0, 0], r: [r, r] });
+      const steps = 9;
+      const round = length - radius * 0.9;
+      ring(-radius, radius * 0.5);
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        ring(lerp(-radius * 0.5, round, u), radius * lerp(1, 0.9, u));
+      }
+      for (const a of [0.4, 0.8, 1.15, 1.4]) {
+        ring(round + Math.sin(a) * radius * 0.9, Math.cos(a) * radius * 0.9);
+      }
+      skin.loft(
+        "x",
+        rings,
+        ([x]) => {
+          const bent = smoothstep(knuckle - 0.009, knuckle + 0.009, Math.abs(x));
+          const weights: Weights = [
+            [first, 1 - bent],
+            [second, bent],
+          ];
+          return weights.filter(([, w]) => w > 1e-4);
+        },
+        10,
+      );
+    });
+  }
 }
 
 /** Adds a hairstyle. Long hair follows the back lower down, so it doesn't swing through it. */

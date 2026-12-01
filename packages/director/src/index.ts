@@ -37,12 +37,22 @@ export {
   type Cell,
   type Quad,
 } from "./voxels";
+export { holdFor } from "./grip";
 export { KITE_TIME, kiteAt, type KiteState } from "./kite";
+export {
+  laughFaceAt,
+  laughterOf,
+  laughVoiceOf,
+  type LaughFace,
+  type LaughPlay,
+  type LaughVoice,
+} from "./laughter";
 export { quietSpans } from "./quiet";
 export { MOTION_STEP, type Rotation } from "./physics";
 export { ACTION_GROUPS, listObjects, USES, type GuideObject, type Use } from "./guide";
 export {
   BLAST_RADIUS,
+  countText,
   FARTHEST_THROW,
   gestureNames,
   SUPPORTED as SUPPORTED_ACTIONS,
@@ -83,6 +93,7 @@ export {
   type FrameState,
   type Ground,
   type Hands,
+  type Placement,
   type Position,
   type PropPlan,
   type PropState,

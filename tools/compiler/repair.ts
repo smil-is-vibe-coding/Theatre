@@ -1,4 +1,4 @@
-import { compileText } from "@theatre/director";
+import { compileText, countText } from "@theatre/director";
 
 type Json = Record<string, unknown>;
 
@@ -64,6 +64,15 @@ export function repair(text: string): Repair | undefined {
         );
         if (!optional) return undefined;
         delete action[optional];
+      } else if (action.do === "count" && action.aloud !== false) {
+        // If they can't use their fingers, such as when their hands are full, they still say it.
+        const { actor, from, to, text: custom } = action;
+        const isNumber = (n: unknown): n is number => typeof n === "number" && n >= 1 && n <= 10;
+        const first = isNumber(from) ? from : 1;
+        const last = isNumber(to) ? Math.max(first, to) : first;
+        const said = typeof custom === "string" && custom.trim() ? custom : undefined;
+        const line = countText({ from: first, to: last, text: said });
+        shot.actions![Number(actionIndex)] = { do: "say", actor, text: line };
       } else {
         const found = broken.get(Number(shotIndex)) ?? new Set<number>();
         broken.set(Number(shotIndex), found.add(Number(actionIndex)));

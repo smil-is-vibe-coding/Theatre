@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "One More Page",
+    "description": "A bedtime story with real page turns, and a child who isn't ready to sleep.",
+    "fps": 30,
+    "resolution": [1280, 720]
+  },
+  "world": {
+    "environment": "indoor",
+    "room": "living_room",
+    "sky": "night"
+  },
+  "entities": [
+    {
+      "id": "sofa",
+      "archetype": "sofa",
+      "place": {
+        "type": "at",
+        "x": 0,
+        "z": -0.4
+      },
+      "facing": 0
+    },
+    {
+      "id": "dad",
+      "archetype": "character",
+      "voice": "male_friendly",
+      "body": {
+        "gender": "male"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "short",
+        "beard": true,
+        "glasses": true,
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "green"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "sofa"
+      }
+    },
+    {
+      "id": "ivy",
+      "archetype": "character",
+      "voice": "female_bright",
+      "body": {
+        "age": "small_kid",
+        "gender": "female"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "bob",
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "pink"
+      },
+      "place": {
+        "type": "seated_on",
+        "target": "sofa"
+      }
+    },
+    {
+      "id": "book",
+      "archetype": "book",
+      "variant": "blue",
+      "place": {
+        "type": "held_by",
+        "target": "dad"
+      }
+    },
+    {
+      "id": "lamp",
+      "archetype": "lamp_floor",
+      "place": {
+        "type": "at",
+        "x": 2.2,
+        "z": -1
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "story",
+      "camera": {
+        "type": "static_at",
+        "position": [-0.4, 1.55, 2.0],
+        "look_at": [-0.5, 1.05, -0.1],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "dad",
+          "do": "read",
+          "duration": 6.5
+        },
+        {
+          "actor": "dad",
+          "do": "say",
+          "t": 2,
+          "parallel": true,
+          "text": "The sleepy dragon closed one eye.",
+          "style": "soft"
+        },
+        {
+          "actor": "ivy",
+          "do": "look_at",
+          "t": 0,
+          "target": "dad"
+        }
+      ]
+    },
+    {
+      "id": "ask",
+      "camera": {
+        "type": "two_shot",
+        "a": "dad",
+        "b": "ivy"
+      },
+      "actions": [
+        {
+          "actor": "dad",
+          "do": "look_at",
+          "t": 0,
+          "target": "ivy"
+        },
+        {
+          "actor": "dad",
+          "do": "say",
+          "text": "The end. Time for bed."
+        },
+        {
+          "actor": "ivy",
+          "do": "emote",
+          "t": 1,
+          "face": "sad"
+        },
+        {
+          "actor": "ivy",
+          "do": "say",
+          "text": "How long can I stay up?",
+          "style": "hopeful"
+        },
+        {
+          "actor": "dad",
+          "do": "say",
+          "text": "Two more minutes."
+        }
+      ]
+    },
+    {
+      "id": "five",
+      "camera": {
+        "type": "static_at",
+        "position": [0.1, 1.25, 2.1],
+        "look_at": [-0.08, 0.98, -0.2],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "ivy",
+          "do": "emote",
+          "t": 0,
+          "face": "happy"
+        },
+        {
+          "actor": "ivy",
+          "do": "hand_sign",
+          "sign": "five",
+          "duration": 2
+        },
+        {
+          "actor": "ivy",
+          "do": "say",
+          "t": 0.6,
+          "parallel": true,
+          "text": "You mean this many!"
+        },
+        {
+          "actor": "dad",
+          "do": "emote",
+          "t": 1.5,
+          "face": "surprised"
+        },
+        {
+          "actor": "dad",
+          "do": "play",
+          "t": 3.2,
+          "clip": "laugh"
+        }
+      ]
+    },
+    {
+      "id": "again",
+      "camera": {
+        "type": "static_at",
+        "position": [-0.4, 1.55, 2.0],
+        "look_at": [-0.5, 1.05, -0.1],
+        "hold": true
+      },
+      "actions": [
+        {
+          "actor": "dad",
+          "do": "emote",
+          "t": 0,
+          "face": "loving"
+        },
+        {
+          "actor": "dad",
+          "do": "say",
+          "text": "Fine. One more page."
+        },
+        {
+          "actor": "dad",
+          "do": "read",
+          "duration": 3.2
+        }
+      ],
+      "fade_out": true
+    }
+  ]
+}

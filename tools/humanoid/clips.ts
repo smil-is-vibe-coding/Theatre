@@ -3,6 +3,8 @@ import {
   armAt,
   BONES,
   deg,
+  fingerRotations,
+  HAND_SHAPES,
   lerp,
   mul,
   poseTransform,
@@ -14,6 +16,7 @@ import {
   slerp,
   smoothstep,
   stepWith,
+  type HandShapeName,
   type Pose,
   type Quat,
   type Side,
@@ -675,7 +678,7 @@ function blowKissPose(t: number): Pose {
   });
 }
 
-export const CLIPS: Record<string, Clip> = {
+const BODY_CLIPS: Record<string, Clip> = {
   idle: { duration: IDLE_DURATION, loop: true, pose: idlePose },
   walk: {
     duration: WALK.duration,
@@ -813,3 +816,33 @@ export const CLIPS: Record<string, Clip> = {
     })),
   },
 };
+
+/** What people's hands do in each clip, on their left and right. They're relaxed in the others. */
+const HANDS: Record<string, readonly [HandShapeName, HandShapeName]> = {
+  run: ["loose", "loose"],
+  jump: ["loose", "loose"],
+  dance: ["loose", "loose"],
+  warm_hands: ["open", "open"],
+  shrug: ["open", "open"],
+  think: ["relaxed", "point"],
+  point: ["relaxed", "point"],
+  blow_kiss: ["relaxed", "flat"],
+  wave: ["relaxed", "five"],
+  cheer: ["fist", "fist"],
+  clap: ["flat", "flat"],
+};
+
+export const CLIPS: Record<string, Clip> = Object.fromEntries(
+  Object.entries(BODY_CLIPS).map(([name, clip]) => {
+    const [left, right] = HANDS[name] ?? ["relaxed", "relaxed"];
+    const fingers = {
+      ...fingerRotations("Left", HAND_SHAPES[left]),
+      ...fingerRotations("Right", HAND_SHAPES[right]),
+    };
+    const pose = (t: number): Pose => {
+      const { hips, rotations } = clip.pose(t);
+      return { hips, rotations: { ...rotations, ...fingers } };
+    };
+    return [name, { ...clip, pose }];
+  }),
+);
