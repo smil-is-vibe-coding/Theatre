@@ -389,14 +389,14 @@ layered, faces don't change, there is no speech, and shots need a duration.
   editor is now given the list, and a story gets a second edit if it still needs something that
   doesn't exist. Anything left after that is taken off the list, so the script isn't asked for it.
   This can't find things that are only mentioned in the text, so it relies on the list being complete.
-- **Phase 8 is nearly finished.** The first test, while the code was still changing, gave one good
+- **How the stories were tested.** The first test, while the code was still changing, gave one good
   story out of five. The second ran all five on one version, only using Gemini's backup model
   (`gemini-3.5-flash-lite`). It took seven tries, because Gemini was overloaded twice. All five were
   planned and gave working scripts, and the kite story flies a kite. Three were within 8% of the
   right length, and only one had no warnings. The puppy story was 10 s short and the kite story was
   5 s long. Four had someone bumping into a person or a door. One line mentions a poster that
   isn't there. These were checked by reading the scripts and looking at four frames from each video.
-  Still to do: fix those problems, and test the whole `pnpm story` command, from idea to MP4.
+  Most of these problems have been fixed since. See "Length" below for the latest tests.
 - **There's no Claude version or provider interface yet.** PLAN.md lists both, but Claude needs a paid
   key, and nobody has asked for it. `writer.Generator` is already a small interface that another
   provider could use.
@@ -423,3 +423,76 @@ layered, faces don't change, there is no speech, and shots need a duration.
   except vehicles, so the list can't disagree with what really happens. Another test makes sure that
   every action is included. The descriptions of physics are written by hand.
 - **It follows the chosen style,** so it never suggests an object that the style doesn't have.
+
+### Who the camera shows
+
+I measured 45 scenes in wide and tall videos, ten times a second, before and after these changes.
+
+| Problem                                | Before          | After              |
+| -------------------------------------- | --------------- | ------------------ |
+| Walking outside the picture, wide      | 0.5% of walking | 0%                 |
+| Walking outside the picture, tall      | 10.4%           | 6.3%               |
+| Speakers with their back to the camera | 15.0% to 15.8%  | 3.9% to 4.4%       |
+| Speakers outside the picture           | 0.6%            | 0% wide, 0.7% tall |
+
+- **After planning a shot, the camera checks who should be seen,** and cuts to anyone who speaks or
+  walks outside the picture. Being too small to notice counts as outside it. When this replaces part
+  of a group shot, the rest of that shot is framed again. Before, it stayed far enough away to show
+  everywhere that people walked, so they were tiny.
+- **What's left in tall videos** is mostly two people walking at once, too far apart to fit, so it shows
+  one and then the other. The rest is someone walking while somebody far away talks. It shows up to
+  1.8 seconds of the arrival, and then whoever is talking. That's also why speakers are off screen
+  slightly more often in tall videos.
+- **People have to be at least 20% of a tall picture's height** to count as seen, and 15% of a wide
+  one. This means that fewer pairs of people fit together, so walking off screen went from 5.0% to
+  6.3% in tall videos. But nobody is too small to see on a phone.
+- **A speaker behind someone else doesn't count as seen.** Seeing over someone's head isn't enough,
+  because their hair can still hide the lower half of the face. The checks used to ignore that, so a
+  punchline was said by someone who couldn't be seen. This happened in 0.6% to 0.7% of speech in 50
+  scenes, and now it doesn't happen in any of them. People closer together than 0.6 m, as in a hug,
+  always overlap, so they aren't checked when deciding whether to cut.
+- **A parked car doesn't count as driving,** so the camera moves in on someone who talks in one. While a
+  vehicle is moving, the camera follows all of it.
+- **Long lines show the speaker with the listener,** instead of only the listener.
+- **People "cheat out", as stage actors do.** Nearly every speaker with their back to the camera had
+  just walked away from the audience. The camera can't go behind the set, so they turn instead.
+- **Two people don't stop in the same spot.** Someone who walks somewhere, or goes to reach something,
+  stops beside anyone who is there or on their way. Doors are the exception, because people have to
+  stand by the handle.
+
+### Length
+
+- **Short videos used to be stretched by making every shot longer.** That caused most of the empty
+  pauses. One 47-second video had 23 seconds when nothing happened. The AI was also told to plan at
+  most 10 beats, when 120 seconds needs about 20, and never to add dialogue.
+- **Now, empty time is removed instead of added.** On ten saved AI scenes, this cut it from 60 seconds
+  to 2.6, and kept every line. Only new scenes are changed, because people who change their own
+  scene may want its pauses. Set shot lengths also caused pauses if the real voices were faster than
+  estimated.
+- **Plans that are too short get a second edit.** This can mean one more Gemini request.
+- **Code finds some things that are mentioned but can't be seen,** such as a poster, from a list of
+  common ones. It can't find everything.
+- **A script that still doesn't work after every try is repaired in code.** Longer scripts have more
+  chances for small mistakes, and one was enough to lose a whole video. The repair
+  (`tools/compiler/repair.ts`) only changes cameras, transitions and actions. It never removes
+  anything that's said. It can't fix a missing person, object or place.
+- **Puppies and kittens are made small in code,** because the AI ignored the instruction.
+- **A plan that's too short is judged by how much is missing.** Before, a 142-word plan for a
+  120-second video lost to a 22-word one, because it had more small problems.
+
+I also tested new AI stories with only Gemini's backup model. These ran while the code was still
+changing, so they weren't all on the same version.
+
+| Story                      | Before                  | After                                     |
+| -------------------------- | ----------------------- | ----------------------------------------- |
+| A parking spot, 60 s, tall | not tested              | 54.6 s, no gaps over 2 s                  |
+| A new café, 120 s, tall    | 54 s, in the first test | 123.6 s, with one gap of 3.5 s, now fixed |
+| A lost puppy, 40 s, wide   | 29.8 s                  | 36.5 s                                    |
+
+- **The first café video had no gaps,** but was short because the fuller plan was thrown away.
+- **The second one needed a repair.** It had mistakes in all four tries, so one action was removed. It's
+  121.4 s without its gap, with all 14 lines. The gap was the "idle" gesture, which is only standing
+  still, so it's now treated like a wait. An earlier try failed, before repairs were added.
+- **`pnpm story` has now made a whole video from one idea.** It took 4.5 minutes without a graphics
+  card, for 19.7 seconds of 1080×1920 video with voices. It showed the hidden punchline above, which
+  was then fixed. That video hasn't been made again, but its frames have been checked.

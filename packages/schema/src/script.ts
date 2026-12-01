@@ -542,10 +542,16 @@ const move = z
 const point = z.tuple([z.number(), z.number(), z.number()]);
 
 const camera = <K extends string, S extends z.ZodRawShape>(type: K, shape: S) =>
-  z.strictObject({ type: z.literal(type), move, ...shape });
+  z.strictObject({
+    type: z.literal(type),
+    move,
+    /** Stays exactly as it is, even if someone speaks or walks outside the picture. */
+    hold: z.boolean().optional(),
+    ...shape,
+  });
 
 const CAMERAS = [
-  /** Edits by itself: shows the group, then whoever is talking, and how others react. */
+  /** Edits by itself: shows the group, then whoever is talking, sometimes with a listener. */
   camera("auto", {}),
   camera("wide", { subject: id.optional() }),
   camera("establishing", { subject: id.optional() }),

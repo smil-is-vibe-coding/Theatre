@@ -34,7 +34,7 @@ Use 2 or 3 characters, unless the request says otherwise. Someone alone has nobo
 - People can walk, sit, talk, show feelings, look, reach, hug, hold hands, and pick up, carry, give, throw, catch, push, eat, drink, open and drive things. They can fall down playfully, and build with blocks in a block world.
 - Animals and objects can't move or act by themselves. People can react to small ones, carry them and give them away. If an animal has to do something, build the story around what people do about it.
 - Everything happens in one place. It can't show flashbacks, crowds doing things, costume changes, writing on objects, or close-ups of tiny details. Only use the objects listed below. If something isn't there, use the closest thing.
-- Use about 1 beat for every 6 seconds, and between 3 and 10 in total. Leave at least a third of the time for things we see rather than hear. Unless the request asks for no speech, aim for 1 to 1.5 spoken words per second. Each beat should have enough going on to fill its time.
+- Use about 1 beat for every 6 seconds: 5 for 30 seconds, 10 for 60 and 20 for 120. Longer stories need more problems, attempts, discoveries and changes of plan, not slower versions of the same events. Empty time is cut from the video, so it can't be used to reach the length. Leave at least a third of the time for things we see rather than hear. Unless the request asks for no speech, aim for 1 to 1.5 spoken words per second. Each beat should have enough going on to fill its time.
 
 # The plan
 

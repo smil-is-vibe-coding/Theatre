@@ -32,6 +32,7 @@ function useScreen(): [Screen, (screen: Screen) => void] {
 export function App() {
   const [screen, go] = useScreen();
   const [idea, setIdea] = useState(NEW_IDEA);
+  const [note, setNote] = useState<string>();
   const ai = useAi();
   const voices = useVoices();
   const script = useScript(voices.library satisfies SpeechLibrary);
@@ -55,7 +56,8 @@ export function App() {
           ai={ai}
           idea={idea}
           onChange={setIdea}
-          onCreated={(text, { hd }) => {
+          onCreated={(text, { hd }, newNote) => {
+            setNote(newNote);
             voices.setHd(hd);
             script.addScene(text);
             setIdea((current) => ({ ...current, prompt: "" }));
@@ -68,6 +70,7 @@ export function App() {
           templates={script.templates}
           isEdited={script.isEdited}
           onOpen={(template) => {
+            setNote(undefined);
             script.choose(template);
             go("studio");
           }}
@@ -78,6 +81,8 @@ export function App() {
           ai={ai}
           voices={voices}
           script={script}
+          note={note}
+          onDismissNote={() => setNote(undefined)}
           onClose={() => go("examples")}
           onNewScene={(prompt) => {
             if (prompt) setIdea((current) => ({ ...current, prompt }));

@@ -194,6 +194,10 @@ const SPEED_LIMITS = { min: 0.3, max: 6 };
 const RUN_FROM = 2.2;
 const TURN_SPEED = (300 * Math.PI) / 180;
 const MIN_TURN = 0.2;
+/** Facing farther from the audience than this shows someone's back, in radians. */
+const BACK_TURNED = (95 * Math.PI) / 180;
+/** How far from the audience people turn when they cheat out, in radians. */
+const CHEAT = (62 * Math.PI) / 180;
 /** Smaller turns happen while setting off, instead of beforehand. */
 const TURN_FIRST = 0.8;
 /** How far from a character to stop by default. */
@@ -756,8 +760,54 @@ class ShotScheduler {
     const end = line.end + BREATH;
     line.end = Math.min(line.end, this.start + this.duration);
     this.scene.speech.push(line);
-    if (actor) insert(actor.lines, line);
+    if (actor) {
+      insert(actor.lines, line);
+      this.cheatOut(actor, line);
+    }
     return end;
+  }
+
+  /**
+   * Turns someone partly toward the audience before they speak, if they've ended up with their back
+   * to it. Actors call this "cheating out". They can still look at whoever they're talking to.
+   * Nobody turns while they're doing something that depends on which way they face.
+   */
+  private cheatOut(actor: ActorTrack, { start, end }: SpeechLine): void {
+    const yaw = yawAt(actor, start);
+    if (Math.abs(turnBetween(0, yaw)) < BACK_TURNED) return;
+    const { moves, turns, rides, falls, parts } = actor;
+    const last = [...moves, ...turns].filter((change) => change.start <= start + EPSILON);
+    const latest = Math.max(-1, ...last.map((change) => change.start));
+    // They started that way, or the script chose an exact direction.
+    if (latest < 0 || (this.scene.faced.get(actor.id) ?? -1) >= latest) return;
+    // Lines often start at the exact moment when a walk ends, which is fine.
+    const changing = [...moves, ...turns].some((change) => change.end > start + EPSILON);
+    const during = (span: { start: number; end: number }) => span.start < end && span.end > start;
+    if (changing || rides.some(during) || falls.some(during)) return;
+    if (this.scene.seated.has(actor.id)) return;
+    for (const part of ["left_arm", "right_arm"] as const) {
+      const keys = parts[part] ?? [];
+      const now = keys.findLastIndex((key) => key.start <= start + EPSILON);
+      const soon = keys.filter((key, i) => i === now || (key.start > start && key.start < end));
+      // These would pull their arms behind them.
+      const fixed = soon.some(({ goal }) => {
+        return goal && "reach" in goal && !/^(chest|mouth|lap)$/.test(goal.reach.type);
+      });
+      if (fixed) return;
+    }
+
+    // Toward the side that the nearest person is on, so that they stay open to each other.
+    const here = positionAt(actor, start);
+    const others = [...this.scene.actors.values()]
+      .filter((other) => other !== actor)
+      .map((other) => positionAt(other, start))
+      .sort((a, b) => gap(a, here) - gap(b, here));
+    const across = (others[0]?.x ?? here.x) - here.x;
+    const side = Math.sign(Math.abs(across) > 0.2 ? across : turnBetween(0, yaw)) || 1;
+    const by = turnBetween(yaw, side * (others.length > 0 ? CHEAT : CHEAT / 2));
+    const duration = Math.max(MIN_TURN, Math.abs(by) / TURN_SPEED);
+    const stop = Math.min(start + duration, this.start + this.duration);
+    insert(actor.turns, { start, end: stop, from: yaw, by, duration });
   }
 
   // --- Body parts -------------------------------------------------------------------------
@@ -900,6 +950,8 @@ class ShotScheduler {
     }
     if (!this.scene.seated.has(actor.id)) {
       this.turn(plan, yaw);
+      // Only an exact angle means that it matters which way they face.
+      if (angle !== undefined) plan.at(start, () => this.scene.faced.set(actor.id, start));
       return plan;
     }
     // Someone who is sitting turns their shoulders and head, and stays on the seat.
@@ -1018,12 +1070,13 @@ class ShotScheduler {
     if (prop && front && stop === undefined) {
       // Buildings are entered at the door, rather than at the nearest wall.
       const door = toWorld(this.footprint(prop, place), { x: front[0], z: front[2] });
-      this.travel(plan, door, speed);
+      this.travel(plan, this.freeSpot(plan, door), speed);
     } else if (prop && stop === undefined && prop.obstacle) {
       const distance = stoppingDistance(this.footprint(prop, place), position);
-      this.travel(plan, toward(place, position, distance), speed);
+      this.travel(plan, this.freeSpot(plan, toward(place, position, distance)), speed);
     } else {
-      this.travel(plan, place, speed, {
+      const to = person || stop !== undefined ? place : this.freeSpot(plan, place, target);
+      this.travel(plan, to, speed, {
         stop: stop ?? (person ? PERSONAL_SPACE : 0),
         ignore: target,
       });
@@ -1034,6 +1087,41 @@ class ShotScheduler {
     }
     plan.use("turn");
     return plan;
+  }
+
+  /** Whether someone else is standing somewhere, or is already on their way there. */
+  private isTaken({ actor, end: t }: Plan, spot: Position): boolean {
+    return [...this.scene.actors.values()].some((other) => {
+      if (other === actor || this.rideOf(other)) return false;
+      const move = other.moves[other.moves.length - 1];
+      const arriving = move && !move.steps && move.end > t;
+      const place = arriving ? move.path[move.path.length - 1]! : positionAt(other, t);
+      return gap(spot, place) < 0.34 * (other.body.scale + actor.body.scale);
+    });
+  }
+
+  /**
+   * The closest place to a point that nobody else is standing on, or already walking to. Returns
+   * the point itself if it's free, or if there's no room beside it.
+   */
+  private freeSpot(plan: Plan, to: Position, ignore?: string): Position {
+    if (!this.isTaken(plan, to)) return to;
+    const shapes = this.obstacles(plan, ignore);
+    // Tries the sides first, from the side that they're coming from, and then farther around.
+    const from = heading(to, plan.position) ?? 0;
+    for (const distance of [0.75, 0.95, 1.2]) {
+      for (const degrees of [90, -90, 60, -60, 30, -30, 0, 120, -120]) {
+        const angle = from + (degrees * Math.PI) / 180;
+        const spot = {
+          x: to.x + Math.sin(angle) * distance,
+          z: to.z + Math.cos(angle) * distance,
+        };
+        const blocked = shapes.some((shape) => covers(shape, spot, 0.25));
+        if (!this.isTaken(plan, spot) && !blocked && findPath(plan.position, spot, shapes))
+          return spot;
+      }
+    }
+    return to;
   }
 
   /** Walks or runs to a point, going around anything in the way. */
@@ -1677,7 +1765,21 @@ class ShotScheduler {
     const shapes = this.obstacles(plan, ignore);
     for (let stop = 0.46 * plan.actor.body.scale; stop < 1.2; stop += 0.05) {
       const spot = toward(place, from, stop);
-      if (!shapes.some((shape) => covers(shape, spot, 0.16))) return spot;
+      if (shapes.some((shape) => covers(shape, spot, 0.16))) continue;
+      if (!this.isTaken(plan, spot)) return spot;
+      // Comes from a little to one side, rather than standing on top of someone.
+      for (const turn of [0.6, -0.6, 1.1, -1.1, 1.7, -1.7]) {
+        const angle = (heading(place, from) ?? 0) + turn;
+        const other = {
+          x: place.x + Math.sin(angle) * stop,
+          z: place.z + Math.cos(angle) * stop,
+        };
+        const blocked = shapes.some((shape) => covers(shape, other, 0.16));
+        if (!blocked && !this.isTaken(plan, other) && findPath(plan.position, other, shapes)) {
+          return other;
+        }
+      }
+      return spot;
     }
     return undefined;
   }

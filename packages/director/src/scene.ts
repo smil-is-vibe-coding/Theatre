@@ -36,6 +36,8 @@ export class Scene {
   blocks: BlockChange[] = [];
   /** What each person is holding. */
   holding = new Map<string, { prop: string; hands: Hands }>();
+  /** When a script last chose an exact direction for someone to face. */
+  faced = new Map<string, number>();
   /** Where each person is sitting. */
   seated = new Map<string, { prop: string; seat: number }>();
   /** Pairs of people and objects that are meant to touch, as "actor prop". */
@@ -50,7 +52,7 @@ export class Scene {
       swings: [...prop.swings],
       kite: prop.kite && [...prop.kite],
     }));
-    const { sfx, speech, titles, effects, blocks, holding, seated } = this;
+    const { sfx, speech, titles, effects, blocks, holding, seated, faced } = this;
     const lists = {
       sfx: [...sfx],
       speech: [...speech],
@@ -59,6 +61,7 @@ export class Scene {
       blocks: [...blocks],
       holding: new Map(holding),
       seated: new Map(seated),
+      faced: new Map(faced),
     };
     return () => {
       for (const { actor, copy } of actors) Object.assign(actor, copy);

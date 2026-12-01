@@ -116,6 +116,9 @@ interface Props {
   ai: Ai;
   voices: ReturnType<typeof useVoices>;
   script: ReturnType<typeof useScript>;
+  /** Explains why a new video is shorter than expected. */
+  note: string | undefined;
+  onDismissNote(): void;
   /** Called after the open scene is deleted. */
   onClose(): void;
   /** Starts a new scene. Includes what was typed, unless that was empty. */
@@ -123,7 +126,7 @@ interface Props {
 }
 
 /** Plays a scene, changes it, and saves it as a video. */
-export function Studio({ ai, voices, script, onClose, onNewScene }: Props) {
+export function Studio({ ai, voices, script, note, onDismissNote, onClose, onNewScene }: Props) {
   const { hd, prepare } = voices;
   const { template, checked } = script;
   const { timeline, result } = checked;
@@ -157,6 +160,12 @@ export function Studio({ ai, voices, script, onClose, onNewScene }: Props) {
   return (
     <main className="studio">
       <section className="preview" aria-label="Preview">
+        {note && (
+          <div className="length-note" role="status">
+            <span>{note}</span>
+            <button onClick={onDismissNote}>OK</button>
+          </div>
+        )}
         <div className="stage">
           <div className="frame" style={{ "--ratio": width / height }}>
             <canvas ref={preview.canvasRef} aria-label="3D preview" />

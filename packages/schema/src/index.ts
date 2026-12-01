@@ -1,6 +1,7 @@
 import { ScriptSchema, type Script } from "./script";
 import type { Issue } from "./issues";
 
+export * from "./fields";
 export * from "./issues";
 export * from "./script";
 

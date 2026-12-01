@@ -44,6 +44,57 @@ func TestStoryIsPlannedThenEditedThenWritten(t *testing.T) {
 	}
 }
 
+func TestNotesFindThingsThatCannotBeSeen(t *testing.T) {
+	w := New(&fakeGenerator{}, &fakeChecker{}, "", "", testPlaces, testObjects)
+	story := &Story{
+		Objects: []string{"kite", "spoon", "table", "drawer"},
+		Beats: []Beat{
+			{Happens: "ana flies the kite past two posters", Lines: []Line{{By: "ana", Text: "My photo!"}}},
+		},
+	}
+	if got := strings.Join(w.unseen(story, Request{Prompt: "hi"}), " "); got != "poster photo" {
+		t.Errorf("got %q", got)
+	}
+	if got := w.unseen(story, Request{Prompt: "Ana finds a photo and a poster"}); len(got) != 0 {
+		t.Errorf("the user asked for these, but got %v", got)
+	}
+}
+
+func TestThinStoriesAreEditedAgain(t *testing.T) {
+	// Two beats and three words can't fill a minute, so the story gets both edits.
+	req := Request{Prompt: "a baker", Duration: 60}
+	_, generator, _ := writeWithPlan(t, req, testStory, testStory, testStory, `{}`)
+	if len(generator.inputs) != 4 {
+		t.Errorf("asked %d times, want 4", len(generator.inputs))
+	}
+	for _, want := range []string{"only 2 beats", "Use at least 8", "Use at least 66"} {
+		if !strings.Contains(generator.inputs[1], want) {
+			t.Errorf("the edit isn't asked for %q", want)
+		}
+	}
+}
+
+func TestLongerStoriesBeatTidyShortOnes(t *testing.T) {
+	// Every line has a stock phrase, so longer stories have many more small problems.
+	line := `{"by":"ana","text":"I can't believe it, you took my very best silver spoon today"}`
+	beat := `{"happens":"ana looks for it","lines":[` + line + `]},`
+	story := func(beats int) string {
+		return strings.Replace(testStory, `"beats":[`, `"beats":[`+strings.Repeat(beat, beats), 1)
+	}
+	req := Request{Prompt: "a baker", Duration: 120}
+	for name, replies := range map[string][]string{
+		"long enough":                       {testStory, story(17), `{}`},
+		"both too short, but one is closer": {testStory, story(8), story(8), `{}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, checker := writeWithPlan(t, req, replies...)
+			if got := len(checker.briefs[0].Lines); got < 8 {
+				t.Errorf("the short story was used, with %d lines", got)
+			}
+		})
+	}
+}
+
 func TestStoriesOnlyUseObjectsThatExist(t *testing.T) {
 	missing := strings.Replace(testStory, `"spoon"`, `"dragon"`, 1)
 	for name, test := range map[string]struct {

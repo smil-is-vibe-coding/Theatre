@@ -31,6 +31,8 @@ type Report struct {
 	Duration float64 `json:"duration"`
 	// Script may differ slightly from the draft, to match the length in the brief.
 	Script string `json:"script"`
+	// Removed is how many broken actions were taken out, if the script was repaired.
+	Removed int `json:"removed"`
 }
 
 // Brief is what the user asked for. Empty fields aren't checked.
@@ -46,6 +48,8 @@ type Brief struct {
 	// Prompt is checked for quoted dialogue, which a new script must include.
 	Prompt string `json:"prompt,omitempty"`
 	IsNew  bool   `json:"isNew,omitempty"`
+	// Repair fixes or removes actions that don't work, instead of reporting them.
+	Repair bool `json:"repair,omitempty"`
 	// Cast is a list of characters whose bodies, clothes, looks and voices the script must use.
 	Cast any `json:"cast,omitempty"`
 	// Objects must be in the script.

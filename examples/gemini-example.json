@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "meta": {
+    "title": "Galileo's Craziest Physics Lie?",
+    "description": "A rock to the knees starts an argument about gravity.",
+    "pack": "voxel",
+    "fps": 30,
+    "resolution": [1080, 1920]
+  },
+  "world": {
+    "environment": "outdoor",
+    "biome": "plains",
+    "sky": "day_clear"
+  },
+  "audio": {
+    "pace": 1.08
+  },
+  "subtitles": {
+    "style": "reel",
+    "position": "bottom",
+    "highlight": "yellow"
+  },
+  "spots": [
+    {
+      "id": "kick_target",
+      "relation": {
+        "type": "at",
+        "x": 6,
+        "z": 1.5
+      }
+    },
+    {
+      "id": "test_left",
+      "relation": {
+        "type": "at",
+        "x": -0.8,
+        "z": 1.2
+      }
+    },
+    {
+      "id": "test_right",
+      "relation": {
+        "type": "at",
+        "x": 0.8,
+        "z": 1.2
+      }
+    },
+    {
+      "id": "kite_spot",
+      "relation": {
+        "type": "at",
+        "x": -0.4,
+        "z": 1.6
+      }
+    }
+  ],
+  "entities": [
+    {
+      "id": "arjun",
+      "archetype": "character",
+      "voice": "male_deep",
+      "body": {
+        "age": "adult",
+        "gender": "male",
+        "build": "average"
+      },
+      "outfit": "casual",
+      "look": {
+        "hair": "short",
+        "glasses": true,
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "teal",
+        "bottom_color": "navy"
+      },
+      "place": {
+        "type": "at",
+        "x": -2.4,
+        "z": 1
+      },
+      "facing": "rohan"
+    },
+    {
+      "id": "rohan",
+      "archetype": "character",
+      "voice": "male_upbeat",
+      "body": {
+        "age": "adult",
+        "gender": "male",
+        "build": "muscular"
+      },
+      "outfit": "sporty",
+      "look": {
+        "hair": "spiky",
+        "skin_tone": 4,
+        "hair_color": "black",
+        "top_color": "red",
+        "bottom_color": "black"
+      },
+      "place": {
+        "type": "at",
+        "x": 0.6,
+        "z": 1
+      },
+      "facing": "arjun"
+    },
+    {
+      "id": "rock",
+      "archetype": "rock_small",
+      "place": {
+        "type": "held_by",
+        "target": "arjun"
+      }
+    },
+    {
+      "id": "kick_ball",
+      "archetype": "ball",
+      "variant": "yellow",
+      "place": {
+        "type": "at",
+        "x": 3.6,
+        "z": 1.4
+      }
+    },
+    {
+      "id": "hammer",
+      "archetype": "tool_hammer",
+      "place": {
+        "type": "at",
+        "x": -0.9,
+        "z": 2.3
+      }
+    },
+    {
+      "id": "light_ball",
+      "archetype": "ball",
+      "variant": "blue",
+      "place": {
+        "type": "at",
+        "x": 1.2,
+        "z": 2.3
+      }
+    },
+    {
+      "id": "kite",
+      "archetype": "kite",
+      "place": {
+        "type": "at",
+        "x": 2.4,
+        "z": 2.4
+      }
+    },
+    {
+      "id": "tnt",
+      "archetype": "block_tnt_generic",
+      "place": {
+        "type": "at",
+        "x": 1.4,
+        "z": -3.4
+      }
+    },
+    {
+      "id": "crate_1",
+      "archetype": "crate",
+      "place": {
+        "type": "at",
+        "x": 0.2,
+        "z": -3.4
+      }
+    },
+    {
+      "id": "crate_2",
+      "archetype": "crate",
+      "place": {
+        "type": "on_top_of",
+        "target": "crate_1"
+      }
+    },
+    {
+      "id": "barrel_1",
+      "archetype": "barrel",
+      "place": {
+        "type": "at",
+        "x": 2.6,
+        "z": -3.4
+      }
+    },
+    {
+      "id": "barrel_2",
+      "archetype": "barrel",
+      "place": {
+        "type": "at",
+        "x": 1.4,
+        "z": -4.7
+      }
+    }
+  ],
+  "shots": [
+    {
+      "id": "hook",
+      "actions": [
+        {
+          "t": 0.1,
+          "do": "show_text",
+          "text": "GALILEO'S CRAZIEST · PHYSICS LIE?",
+          "duration": 3.5,
+          "position": "top"
+        },
+        {
+          "actor": "arjun",
+          "do": "throw",
+          "item": "rock",
+          "at": "rohan",
+          "on_hit": "knock_down"
+        },
+        {
+          "actor": "arjun",
+          "do": "emote",
+          "face": "smirk"
+        }
+      ]
+    },
+    {
+      "id": "argue",
+      "actions": [
+        {
+          "actor": "rohan",
+          "do": "emote",
+          "face": "angry",
+          "t": 0.1
+        },
+        {
+          "actor": "rohan",
+          "do": "say",
+          "text": "Ow! Bro, why did you throw a rock at me?",
+          "style": "angry and loud"
+        },
+        {
+          "actor": "rohan",
+          "do": "play",
+          "clip": "point",
+          "parallel": true
+        },
+        {
+          "actor": "arjun",
+          "do": "say",
+          "text": "Science. If I drop a heavy hammer and a light ball together, which lands first?",
+          "style": "calm and clever"
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "actions": [
+        {
+          "actor": "rohan",
+          "do": "emote",
+          "face": "smirk",
+          "t": 0.1
+        },
+        {
+          "actor": "rohan",
+          "do": "say",
+          "text": "The hammer! It's way heavier. Common sense, bro.",
+          "style": "confident and laughing"
+        },
+        {
+          "actor": "rohan",
+          "do": "kick",
+          "item": "kick_ball",
+          "at": "kick_target"
+        },
+        {
+          "actor": "arjun",
+          "do": "build",
+          "structure": "tower",
+          "pos": [-3, 0, -5],
+          "size": [3, 4, 3],
+          "block": "stone",
+          "trim": "glass",
+          "duration": 4,
+          "t": 0.3
+        }
+      ]
+    },
+    {
+      "id": "explain",
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "show_text",
+          "text": "MORE MASS = MORE INERTIA",
+          "duration": 4,
+          "position": "top"
+        },
+        {
+          "actor": "arjun",
+          "do": "walk_to",
+          "target": "test_left",
+          "t": 0,
+          "speed": "run"
+        },
+        {
+          "actor": "arjun",
+          "do": "emote",
+          "face": "thoughtful",
+          "t": 0.5
+        },
+        {
+          "actor": "arjun",
+          "do": "say",
+          "text": "Wrong. Heavy things are pulled harder, but they're also harder to move. It cancels out.",
+          "style": "like a teacher"
+        }
+      ]
+    },
+    {
+      "id": "fetch",
+      "actions": [
+        {
+          "actor": "arjun",
+          "do": "pick_up",
+          "target": "hammer",
+          "t": 0
+        },
+        {
+          "actor": "arjun",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "rohan",
+          "do": "pick_up",
+          "target": "light_ball",
+          "t": 0
+        },
+        {
+          "actor": "rohan",
+          "do": "face",
+          "angle": 0
+        }
+      ]
+    },
+    {
+      "id": "drop",
+      "camera": {
+        "type": "two_shot",
+        "a": "arjun",
+        "b": "rohan"
+      },
+      "actions": [
+        {
+          "t": 0,
+          "do": "sfx",
+          "sound": "drum_roll"
+        },
+        {
+          "actor": "arjun",
+          "do": "drop",
+          "fall": true,
+          "t": 0.8
+        },
+        {
+          "actor": "rohan",
+          "do": "drop",
+          "fall": true,
+          "t": 0.8
+        },
+        {
+          "t": 1.6,
+          "do": "sfx",
+          "sound": "chime"
+        },
+        {
+          "t": 1.6,
+          "do": "show_text",
+          "text": "SAME SPEED: 9.8 m/s²",
+          "duration": 3.2,
+          "position": "top"
+        },
+        {
+          "actor": "rohan",
+          "do": "emote",
+          "face": "surprised",
+          "t": 1.8
+        },
+        {
+          "actor": "rohan",
+          "do": "say",
+          "text": "Wait... they landed together?!",
+          "style": "shocked"
+        },
+        {
+          "actor": "arjun",
+          "do": "emote",
+          "face": "happy",
+          "t": 3.2
+        },
+        {
+          "actor": "arjun",
+          "do": "play",
+          "clip": "nod"
+        }
+      ]
+    },
+    {
+      "id": "kite",
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "show_text",
+          "text": "ON THE MOON, A FEATHER · DROPS LIKE A ROCK",
+          "duration": 5,
+          "position": "top"
+        },
+        {
+          "actor": "rohan",
+          "do": "pick_up",
+          "target": "kite",
+          "t": 0
+        },
+        {
+          "actor": "rohan",
+          "do": "face",
+          "angle": 0
+        },
+        {
+          "actor": "rohan",
+          "do": "fly_kite"
+        },
+        {
+          "actor": "arjun",
+          "do": "say",
+          "t": 1,
+          "text": "Air slows wide, light things. On the Moon, a feather drops like a brick.",
+          "style": "warm and amazed"
+        }
+      ]
+    },
+    {
+      "id": "finale",
+      "camera": {
+        "type": "wide"
+      },
+      "actions": [
+        {
+          "t": 0.6,
+          "do": "effect",
+          "type": "explosion_cartoon",
+          "target": "tnt"
+        },
+        {
+          "t": 0.9,
+          "do": "effect",
+          "type": "smoke",
+          "target": "tnt"
+        },
+        {
+          "t": 1.2,
+          "do": "effect",
+          "type": "sparkle",
+          "target": "tnt"
+        },
+        {
+          "actor": "arjun",
+          "do": "emote",
+          "face": "happy",
+          "t": 0.8
+        },
+        {
+          "actor": "rohan",
+          "do": "emote",
+          "face": "surprised",
+          "t": 0.8
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "fade_out": false,
+      "actions": [
+        {
+          "t": 0.2,
+          "do": "show_text",
+          "text": "FOLLOW FOR · MORE PHYSICS",
+          "duration": 4.5,
+          "position": "top"
+        },
+        {
+          "actor": "rohan",
+          "do": "say",
+          "text": "Okay, science is undefeated!",
+          "style": "excited",
+          "t": 0.1
+        },
+        {
+          "actor": "arjun",
+          "do": "emote",
+          "face": "smirk",
+          "t": 1
+        },
+        {
+          "actor": "arjun",
+          "do": "say",
+          "text": "Never trust common sense over physics.",
+          "style": "cool and smug"
+        },
+        {
+          "actor": "arjun",
+          "do": "play",
+          "clip": "wave",
+          "parallel": true
+        }
+      ]
+    }
+  ]
+}

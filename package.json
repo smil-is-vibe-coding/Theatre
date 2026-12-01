@@ -11,6 +11,7 @@
     "dev": "pnpm build:compiler && pnpm run \"/^dev:/\"",
     "render": "tsx packages/renderer/src/cli.ts",
     "story": "pnpm -s build:compiler && tsx tools/story/cli.ts",
+    "json-guide": "tsx tools/guide/cli.ts",
     "gen:humanoid": "tsx tools/humanoid/generate.ts",
     "build": "pnpm -r build",
     "typecheck": "tsc --noEmit",

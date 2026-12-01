@@ -28,6 +28,8 @@ export interface AiResult {
   warnings: string[];
   /** How long the video is, in seconds. */
   duration: number;
+  /** Why the video isn't as long as they asked for, if it isn't. */
+  note?: string;
 }
 
 export class AiError extends Error {

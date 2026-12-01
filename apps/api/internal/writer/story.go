@@ -36,7 +36,7 @@ const (
 	defaultDuration = 35
 	longestLine     = 14 // words
 	leastObjects    = 4
-	// maxEdits is more than 1 so that a story can be changed if it needs something we don't have.
+	// maxEdits is more than 1, in case a story needs something that we don't have, or is too short.
 	maxEdits = 2
 )
 
@@ -111,8 +111,8 @@ func (w *Writer) plan(ctx context.Context, req Request, brief string, waits *int
 			break
 		}
 		story = edited
-		if len(w.unknown(story, req)) == 0 {
-			break // only something that can't be shown is worth another request
+		if len(w.unknown(story, req)) == 0 && !story.isThin(req) {
+			break // nothing else is worth another request
 		}
 	}
 	// The script can't use these, so don't ask for them.
@@ -145,10 +145,18 @@ func (w *Writer) review(
 		slog.Warn("Could not review the story", "error", err)
 		return nil
 	}
-	if len(w.allNotes(edited, req)) > len(notes) {
+	if w.weakness(edited, req) > w.weakness(story, req) {
+		slog.Debug("The edit made the story worse")
 		return nil
 	}
 	return edited
+}
+
+// weakness scores how much is wrong with a story. Being too short matters far more than small
+// problems, because a longer story has more lines that could each have one.
+func (w *Writer) weakness(story *Story, req Request) int {
+	score := len(w.allNotes(story, req)) + 3*len(w.unknown(story, req))
+	return score + int(60*story.shortfall(req))
 }
 
 // available lists the objects in the chosen style, in order.
@@ -175,6 +183,36 @@ func (w *Writer) unknown(story *Story, req Request) []string {
 	return unknown
 }
 
+// visible has things that stories often mention, but that usually can't be shown. Stories would
+// only make sense if we could see them. It leaves out words with other common meanings, such as
+// "ring" and "letter".
+var visible = strings.Fields("poster photo photograph painting newspaper necklace bracelet diary " +
+	"notebook envelope camera guitar piano violin drum microphone balloon suitcase backpack " +
+	"wallet umbrella kite bicycle skateboard ladder telescope compass trophy medal crown robot " +
+	"sandwich pizza cookie cupcake teddy doll puzzle crossword receipt passport ticket postcard")
+
+// unseen lists things that a story mentions, but that aren't in its objects. The user's own
+// request can mention anything.
+func (w *Writer) unseen(story *Story, req Request) []string {
+	var text strings.Builder
+	for _, beat := range story.Beats {
+		text.WriteString(" " + beat.Happens)
+	}
+	mentioned := " " + plainWords(text.String()+" "+strings.Join(story.lines(), " ")) + " "
+	asked := " " + plainWords(req.Prompt) + " "
+	objects := strings.Join(story.Objects, " ")
+	var unseen []string
+	for _, thing := range visible {
+		in := func(text string) bool {
+			return strings.Contains(text, " "+thing+" ") || strings.Contains(text, " "+thing+"s ")
+		}
+		if in(mentioned) && !in(asked) && !strings.Contains(objects, thing) {
+			unseen = append(unseen, thing)
+		}
+	}
+	return unseen
+}
+
 // allNotes lists everything that code can find wrong with a story.
 func (w *Writer) allNotes(story *Story, req Request) []string {
 	notes := story.notes(req)
@@ -182,6 +220,10 @@ func (w *Writer) allNotes(story *Story, req Request) []string {
 		notes = append(notes, fmt.Sprintf("There is no object called %q, so nobody would see it. "+
 			"Use one that exists and means the same to the story. If nothing does, change the "+
 			"beats and lines so that they don't need it.", object))
+	}
+	for _, thing := range w.unseen(story, req) {
+		notes = append(notes, fmt.Sprintf("The story mentions a %s, but nobody would see it. Use "+
+			"something that's in \"objects\" instead, or take it out of the beats and lines.", thing))
 	}
 	if len(story.Objects) < leastObjects {
 		notes = append(notes, fmt.Sprintf("List at least %d \"objects\": everything that the "+
@@ -217,6 +259,18 @@ func lengthAdvice(req Request) string {
 	return fmt.Sprintf("Plan for %d seconds, with at most %d spoken words in total.",
 		seconds, wordLimit(seconds))
 }
+
+// leastWords is how many words keep a story moving. Long ones need more, because actions alone
+// can't fill the time.
+func leastWords(seconds int) int {
+	if seconds >= 45 {
+		return seconds * 11 / 10
+	}
+	return seconds * 7 / 10
+}
+
+// leastBeats is how many beats a story needs to fill its time.
+func leastBeats(seconds int) int { return seconds / 7 }
 
 // wordLimit leaves time between the lines for people to move and react.
 func wordLimit(seconds int) int { return seconds * 17 / 10 }
@@ -307,12 +361,12 @@ func (s *Story) notes(req Request) []string {
 			words, most))
 	}
 	// A story without any lines is probably meant to be silent.
-	if least := limit * 7 / 10; lines > 0 && words < least && req.Duration > 0 {
+	if least := leastWords(limit); lines > 0 && words < least && req.Duration > 0 {
 		notes = append(notes, fmt.Sprintf("There are only %d spoken words, which won't fill %d "+
 			"seconds. Use at least %d, by adding conflict between the characters.",
 			words, limit, least))
 	}
-	if least := limit / 8; len(s.Beats) < least {
+	if least := leastBeats(limit); len(s.Beats) < least {
 		notes = append(notes, fmt.Sprintf("There are only %d beats, which won't fill %d seconds. "+
 			"Use at least %d.", len(s.Beats), limit, least))
 	}
@@ -331,6 +385,25 @@ func (s *Story) notes(req Request) []string {
 		}
 	}
 	return notes
+}
+
+// isThin reports whether a story has too little in it to fill the length that the user chose.
+func (s *Story) isThin(req Request) bool { return s.shortfall(req) > 0 }
+
+// shortfall is how much of a story is missing, from 0 (none) to 1 (all of it). It's whichever is
+// shorter, the beats or the dialogue.
+func (s *Story) shortfall(req Request) float64 {
+	if req.Duration == 0 {
+		return 0
+	}
+	missing := func(have, want int) float64 { return max(0, 1-float64(have)/float64(max(1, want))) }
+	beats := missing(len(s.Beats), leastBeats(req.Duration))
+	lines := s.lines()
+	if len(lines) == 0 {
+		return beats // it's probably meant to be silent
+	}
+	words := len(strings.Fields(plainWords(strings.Join(lines, " "))))
+	return max(beats, missing(words, leastWords(req.Duration)))
 }
 
 var notWords = regexp.MustCompile(`[^\p{L}\p{M}\p{N}]+`)

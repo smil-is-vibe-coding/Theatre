@@ -192,9 +192,9 @@ Other: wait: "duration". sfx: "t", "sound", "volume" (0 to 1). Footsteps, claps 
 
 # Directing the camera
 
-The camera frames people by itself, avoids things in the way, and never cuts anyone off. Choose what each shot should say:
+The camera frames people by itself, avoids things in the way, and cuts to anyone who speaks or walks outside the picture. People who have their back to the audience usually turn partway around before they speak. Choose what each shot should say:
 
-- {"type": "auto"}: works like a film editor. It shows whoever is talking, cuts to reactions during long lines, and shows everyone when people move. **This is the best choice for conversations, and for any shot where you're unsure.**
+- {"type": "auto"}: works like a film editor. It shows whoever is talking, shows them with a listener during long lines, and shows everyone when people move. **This is the best choice for conversations, and for any shot where you're unsure.**
 - {"type": "wide"}: shows everyone. Good for the opening, for group actions and for endings. {"type": "establishing"} shows more of the place.
 - {"type": "medium", "subject"}: one person from the waist up. Good for gestures, drinking, typing and holding things.
 - {"type": "close_up", "subject"}: a face, for emotion or an important line. Use "extreme_close_up" rarely.
@@ -211,8 +211,8 @@ Any camera can have a "move": "slow_push_in" to build tension, "pull_out" for an
 
 # Storytelling
 
-- If you're told how long the video must last, match it. Otherwise, follow the length in the request, or make it 20 to 40 seconds long. Use 3 to 8 shots and 1 to 3 characters unless the request says otherwise.
-- To plan the length, allow about 2.2 spoken words per second, 0.3 seconds between lines, and the listed time for each action. Walking takes about 1 second per 1.4 m. To fill time, add reactions, small actions and story beats. Don't fill it with long waits.
+- If you're told how long the video must last, match it. Otherwise, follow the length in the request, or make it 20 to 40 seconds long. Use about 1 shot for every 6 seconds, and at least 3: about 10 for 60 seconds, and 20 for 120. Use 1 to 3 characters unless the request says otherwise.
+- To plan the length, allow about 2.2 spoken words per second, 0.3 seconds between lines, and the listed time for each action. Walking takes about 1 second per 1.4 m. To fill time, add reactions, small actions and story beats. **Never use "wait", long poses, late "t" times or a shot's "duration" to fill time.** Nothing should stop for more than 2 seconds. Any longer gaps are cut out, which makes the video shorter.
 - Tell a small story with a beginning, a change and an ending. Reels need a hook in the first 2 seconds, such as an intriguing line or a sudden action, and a satisfying last moment.
 - Break each emotional moment into small steps: look, change the face, a small pose, speak, then touch. React to what others say and do, with a face, a look or a pose.
 - Nobody should sit or stand still like a statue. In each shot, give **every** visible character at least one small thing to do that suits them, such as a change of face, a glance, a nod, a small lean or a sip. Spread these out with "t", so they don't all happen at once.

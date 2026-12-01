@@ -1,4 +1,4 @@
-import { compileText, PLACES, type Timeline } from "@theatre/director";
+import { compileText, PLACES, quietSpans, type Timeline } from "@theatre/director";
 import { EntitySchema } from "@theatre/schema";
 
 /** What the user asked for, apart from the story itself. Everything is optional. */
@@ -14,6 +14,8 @@ export interface Brief {
   prompt?: string;
   /** Whether this is a new scene, rather than a change to one. */
   isNew?: boolean;
+  /** Fixes or removes actions that don't work, instead of reporting them. */
+  repair?: boolean;
   /** The characters in the planned story. */
   cast?: CastMember[];
   /** The objects that the planned story needs. */
@@ -35,42 +37,115 @@ const CUTTABLE = 0.2;
 
 /** How far the length can be from what was asked for, as a fraction of it. */
 const TOLERANCE = 0.08;
-/** Scenes that are a little short get slightly longer pauses, instead of being written again. */
-const STRETCH = 0.18;
+/** Any slower than this, and people sound sleepy. */
+const SLOWEST = 0.93;
 /** Any faster than this, and people sound rushed. */
 const FASTEST = 1.2;
 
+/** The longest time with nothing happening, in seconds. Any more feels like the video has stopped. */
+const LONGEST_QUIET = 2;
+/** How much of a longer silence to keep, because a short pause can be part of the story. */
+const KEPT_QUIET = 1.1;
+/** The longest that a script can wait, or show a place without any action, in seconds. */
+const LONGEST_WAIT = 0.8;
+const LONGEST_HUG = 3;
+const LONGEST_EMPTY_SHOT = 3;
+
 interface Draft {
   audio?: { pace?: number };
-  shots: { duration?: number }[];
+  shots: {
+    duration?: number;
+    actions?: {
+      do?: string;
+      t?: number;
+      duration?: number;
+      clip?: string;
+      times?: number;
+      loop?: boolean;
+    }[];
+  }[];
 }
 
+/** Compiles a script without its cameras, which is much faster. */
+const timingOf = (text: string) => compileText(text, {}, { timingOnly: true });
+
 /**
- * Brings a script closer to a length in seconds, without changing what happens in it. People
- * talk a little faster, or each shot lasts a little longer.
+ * Removes times when nothing happens, without changing the story. Models add them to make a video
+ * the right length, but it looks as if it has stopped.
  */
-export function fit(text: string, target: number): string {
-  const { input, timeline } = compileText(text, {}, { timingOnly: true });
+export function tighten(text: string): string {
+  const { input, timeline } = timingOf(text);
   if (!timeline) return text;
   // This is a copy. goja doesn't have structuredClone.
   const script = JSON.parse(JSON.stringify(input)) as Draft;
-  const { duration, speech, shots, audio } = timeline;
-
-  if (duration > target * (1 + TOLERANCE / 2)) {
-    const spoken = speech.reduce((sum, { start, end }) => sum + end - start, 0);
-    const wanted = spoken / Math.max(1, spoken - (duration - target));
-    const pace = Math.round(Math.min(FASTEST, audio.pace * wanted) * 100) / 100;
-    if (spoken === 0 || pace <= audio.pace) return text;
-    script.audio = { ...script.audio, pace };
-  } else if (duration < target && duration >= target * (1 - STRETCH)) {
-    shots.forEach(({ start, end }, i) => {
-      script.shots[i]!.duration = Math.round(((end - start) * target * 100) / duration) / 100;
-    });
-  } else {
-    return text;
+  for (const shot of script.shots) {
+    const { actions = [] } = shot;
+    // Without a set length, a shot only lasts as long as it needs, whichever voices are used.
+    if (actions.length > 0) delete shot.duration;
+    else shot.duration = Math.min(shot.duration ?? LONGEST_EMPTY_SHOT, LONGEST_EMPTY_SHOT);
+    // Standing still isn't worth watching, but other actions may be timed to follow it.
+    for (const action of actions) {
+      if (action.do === "play" && action.clip === "idle") {
+        action.do = "wait";
+        action.duration = LONGEST_WAIT;
+        for (const key of ["clip", "times", "loop"] as const) delete action[key];
+      }
+    }
+    for (const action of actions) {
+      if (action.do === "hug" && action.duration !== undefined) {
+        action.duration = Math.min(action.duration, LONGEST_HUG);
+      }
+      if (action.do === "wait") action.duration = Math.min(action.duration ?? 1, LONGEST_WAIT);
+    }
   }
+  let best = text;
+  let next = JSON.stringify(script);
+  // Moving one thing earlier can leave a gap somewhere else.
+  for (let pass = 0; pass < 4; pass++) {
+    const result = timingOf(next);
+    if (!result.timeline) return best;
+    best = next;
+    const { shots } = result.timeline;
+    let changed = false;
+    // Starts from the end, so that earlier times stay right.
+    for (const { start, end } of quietSpans(result.timeline, LONGEST_QUIET).reverse()) {
+      const index = shots.findIndex((shot) => start < shot.end && end <= shot.end + 0.01);
+      const from = shots[index]?.start ?? 0;
+      if (index < 0 || start < from - 0.01) continue;
+      for (const action of script.shots[index]!.actions ?? []) {
+        if (action.t === undefined || from + action.t < end - 0.3) continue;
+        const earlier = action.t - (end - start - KEPT_QUIET);
+        action.t = Math.max(0, Math.round(earlier * 100) / 100);
+        changed = true;
+      }
+    }
+    if (!changed) return best;
+    next = JSON.stringify(script);
+  }
+  return timingOf(next).timeline ? next : best;
+}
+
+/**
+ * Brings a script closer to a length in seconds by changing how fast people talk. It never adds
+ * time with nothing happening. If there isn't enough story, the video is shorter.
+ */
+export function fit(text: string, target: number): string {
+  const { input, timeline } = timingOf(text);
+  if (!timeline) return text;
+  const { duration, speech, audio } = timeline;
+  const spoken = speech.reduce((sum, { start, end }) => sum + end - start, 0);
+  const isLong = duration > target * (1 + TOLERANCE / 2);
+  const isShort = duration < target * (1 - TOLERANCE / 2);
+  if (spoken === 0 || (!isLong && !isShort)) return text;
+
+  const wanted = (audio.pace * spoken) / Math.max(1, spoken + target - duration);
+  const limited = Math.min(FASTEST, Math.max(SLOWEST, wanted));
+  const pace = Math.round(limited * 100) / 100;
+  if (isLong ? pace <= audio.pace : pace >= audio.pace) return text;
+  const script = JSON.parse(JSON.stringify(input)) as Draft;
+  script.audio = { ...script.audio, pace };
   const fitted = JSON.stringify(script);
-  return compileText(fitted, {}, { timingOnly: true }).timeline ? fitted : text;
+  return timingOf(fitted).timeline ? fitted : text;
 }
 
 /**
@@ -93,6 +168,31 @@ export function applyCast(text: string, cast: readonly CastMember[]): string {
       const value = planned[key];
       if (value && EntitySchema.shape[key].safeParse(value).success) entity[key] = value;
     }
+  }
+  return JSON.stringify(script);
+}
+
+/** Young animals, in English, Hindi, and Hindi in English letters. */
+const YOUNG: Record<string, RegExp> = {
+  dog: /\b(pupp(y|ies)|pups?|pilla)\b|पिल्ल/iu,
+  cat: /\b(kittens?|kitty)\b|बिल्ली का बच्चा/iu,
+};
+
+/**
+ * Makes puppies and kittens small, if that's what the request asks for. Models often use a
+ * full-size animal, which can be as big as the child who's carrying it.
+ */
+export function shrinkYoung(text: string, prompt = ""): string {
+  let script: { entities?: unknown };
+  try {
+    script = JSON.parse(text) as typeof script;
+  } catch {
+    return text; // the usual checks explain what's wrong
+  }
+  if (!Array.isArray(script?.entities)) return text;
+  for (const entity of script.entities as (Record<string, unknown> | null)[]) {
+    const young = YOUNG[String(entity?.archetype)];
+    if (entity && young?.test(prompt) && entity.variant !== "large") entity.variant = "small";
   }
   return JSON.stringify(script);
 }
@@ -151,6 +251,15 @@ export function compare(timeline: Timeline, brief: Brief): string[] {
     );
   }
 
+  const quiet = isNew ? quietSpans(timeline, LONGEST_QUIET + 0.5) : [];
+  if (quiet.length > 0) {
+    const times = quiet.map(({ start, end }) => `${start.toFixed(1)}s to ${end.toFixed(1)}s`);
+    problems.push(
+      `Nothing happens at these times, so the video seems to stop: ${times.join(", ")}. Move the ` +
+        `next actions earlier, or add something that matters to the story. Don't use "wait".`,
+    );
+  }
+
   if (duration !== undefined) {
     const actual = timeline.duration;
     const { shots } = timeline;
@@ -160,9 +269,10 @@ export function compare(timeline: Timeline, brief: Brief): string[] {
     if (actual < duration * (1 - TOLERANCE)) {
       const short = duration - actual;
       problems.push(
-        `${about} Add ${short.toFixed(1)}s. Add story beats, reactions, pauses and use of ` +
-          `objects. If the request doesn't give the exact dialogue, you can also add up to ` +
-          `${words(short)} spoken words.`,
+        `${about} Add ${short.toFixed(1)}s of new story: things people do, use, try and react ` +
+          `to. Don't add pauses, waits, or longer shots, because empty time is removed. If the request doesn't give the exact dialogue, you can also add up to ` +
+          `${words(short)} spoken words. Each new line has to be something that only this person would ` +
+          `say, to get what they want. Don't explain, repeat or agree with what we already know.`,
       );
     } else if (actual > duration * (1 + TOLERANCE)) {
       const quoted = quotes(prompt).length > 0;

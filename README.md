@@ -45,10 +45,12 @@ choices made along the way.
 
 Known limits:
 
-- **AI stories vary.** In the latest test, all five ideas were planned and gave working scripts, after
-  two failed tries when Gemini was overloaded. Three were the right length. Only one had no warnings.
-  The others had staging problems, such as two people bumping into each other. Plans are checked
-  for missing objects, but a line can still mention something that isn't there, such as a poster.
+- **AI stories vary.** In the latest tests, on versions that were still changing, 60- and 120-second
+  ideas gave videos of 55 and 124 seconds. One try at the 120-second idea failed, before broken scripts
+  could be repaired. If there isn't enough story, the video is shorter, and the studio says why. Some
+  lines can still be bland, and a story can still mention something that isn't there.
+- **Not everyone always fits in tall videos.** If two people walk at once, too far apart to fit, it
+  shows one and then the other. The same goes for someone who walks in while somebody else talks.
 - **Gemini's free tier is small,** and its models are sometimes overloaded. If planning fails, the AI
   writes the script without a plan, and the dialogue is usually more basic.
 - There are no child voices, so children use women's voices by default.
@@ -80,6 +82,7 @@ into the Linux filesystem. `corepack enable pnpm` fixes this; open a new termina
 | `pnpm render examples/scripts/hello.json` | Renders to `out.mp4` (`--help` lists the options)        |
 | `pnpm render <script> --verify`           | Renders twice and checks that the frames and sound match |
 | `pnpm story "an idea"`                    | Writes a story with AI and makes the video (`--help`)    |
+| `pnpm json-guide`                         | Saves instructions for writing scenes with an AI chat    |
 | `pnpm test`                               | TypeScript unit tests                                    |
 | `pnpm test:api`                           | Go tests                                                 |
 | `pnpm test:render`                        | Renders real videos in headless Chromium                 |
@@ -125,8 +128,13 @@ run `pnpm render path/to/script.json`, whose frames can be checked with `--verif
 - **`shots`** play in order, and everything stays as the last shot left it. Leave out `duration`
   and a shot lasts as long as it needs to. A shot with speech always has room for it.
 - **A shot's `camera`** is `auto` if you leave it out, which edits the shot by itself: it shows who is
-  talking, how others react, and everyone when people move. `"transition": "fade"` fades a shot in,
-  and `"fade_out": true` fades it to black.
+  talking, and everyone when people move. `"transition": "fade"` fades a shot in, and `"fade_out":
+true` fades it to black.
+- **Most cameras cut to anyone who speaks or walks outside the picture,** and follow people as they
+  walk. If two people are too far apart to fit, it shows one and then the other. To stay on one
+  view, such as someone's reaction, add `"hold": true`. `static_at`, `pov` and `top_down` always stay.
+- **People turn partway toward the audience before they speak,** if they've walked or turned away from
+  it. They don't turn if they're busy, or if `face` gave them an exact `angle`.
 - **`audio`** sets how loud `effects`, `ambience` and `speech` are, from 0 to 1, and the `pace` of
   speech, from 0.8 to 1.25.
 
@@ -300,11 +308,18 @@ compares each new scene with the request:
 
 - **Dialogue in double quotes must be used word for word** in new scenes. Anything in quotes with at
   least three words counts.
-- **The length should be within 8%.** First, the checker makes people talk up to 20% faster, or makes
-  shots slightly longer. Otherwise, it asks the AI for changes. If your own dialogue doesn't fit,
-  the video is longer, because your words are never cut. The studio shows the actual length.
+- **Videos are never padded.** In new scenes, the checker removes set shot lengths, shortens long
+  waits and hugs, and closes most gaps of more than 2 seconds when nothing happens. Then it makes
+  people talk up to 20% faster or 7% slower, to get closer to the chosen length. If the video is
+  still more than 8% too short or too long, the AI is asked to add more story or cut some. Plans for
+  longer videos need more events and dialogue. If there still isn't enough story, **the video is
+  shorter, and the studio says why**. If your own dialogue doesn't fit, the video is longer, because
+  your words are never cut. The studio shows the actual length.
 
-After the last try, the AI's best scene is used, even if it still has warnings.
+After the last try, the AI's best scene is used, even if it still has warnings. If none of them work,
+code repairs the one that needs the fewest changes. It fixes or removes only the broken actions, and
+never removes dialogue. It doesn't use any Gemini requests, and tells you if it removed anything. If
+it would have to remove more than 30% of the actions, it doesn't repair the scene.
 
 The **Place** menu on the Create screen chooses where the video happens, and the checker makes sure
 that the AI uses it. With **Automatic**, the AI picks somewhere that suits the story. If nothing in
@@ -339,8 +354,20 @@ pnpm story "two roommates argue about the last slice of cake" --seconds 30 --for
 
 This writes the script, saves it next to the video, and makes the MP4. It needs Go and a
 `GEMINI_API_KEY` in `.env`. Add `--script-only` to skip the video, or `--help` for all the options.
-Writing scripts has been tested with real stories, but the whole command, from idea to MP4, hasn't
-been yet.
+Without a graphics card, a 20-second vertical video took about 4.5 minutes.
+
+### Writing scenes in an AI chat
+
+`pnpm json-guide` saves `out/gemini-json-guide.md`. It has every field, limit and allowed value, what
+people can do with each object, common mistakes, and an example. Most of it comes from the app's own
+code, so run it again after adding features.
+
+1. Give the whole file to an AI chat, such as Gemini, and fill in **My idea** at the end.
+2. Open the blank example in the studio, and replace its JSON with the reply.
+3. If there are errors, paste them back into the chat and ask for the whole scene again.
+
+This doesn't use the app's Gemini requests. Unlike **Create**, it doesn't plan the story, remove
+gaps, adjust the length or repair mistakes.
 
 ## Deploying
 

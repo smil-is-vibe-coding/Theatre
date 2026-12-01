@@ -55,8 +55,8 @@ interface Props {
   ai: Ai;
   idea: Idea;
   onChange(idea: Idea): void;
-  /** Called with the script's text. */
-  onCreated(text: string, idea: Idea): void;
+  /** Called with the script's text, and a note about its length if it's shorter than expected. */
+  onCreated(text: string, idea: Idea, note?: string): void;
 }
 
 /** Where a new video starts: one large box for describing it. */
@@ -100,7 +100,9 @@ export function Home({ ai, idea, onChange, onCreated }: Props) {
         place: place || undefined,
         duration: length ?? undefined,
       });
-      if (result) onCreated(`${JSON.stringify(result.script, null, 2)}\n`, idea);
+      if (result) {
+        onCreated(`${JSON.stringify(result.script, null, 2)}\n`, idea, result.note);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }

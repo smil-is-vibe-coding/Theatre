@@ -98,9 +98,11 @@ func TestBriefIsChecked(t *testing.T) {
 		return report, strings.Join(report.Warnings, "\n")
 	}
 
+	// People can talk a little slower, but shots never get a set length, which would add pauses.
 	if report, warnings := check(Brief{Duration: 29}); warnings != "" ||
-		report.Duration < 28 || report.Duration > 30 || report.Script == coffee {
-		t.Errorf("it should be stretched to 29s, got %.1fs: %s", report.Duration, warnings)
+		report.Duration < 26.2 || !strings.Contains(report.Script, `"pace":0.9`) ||
+		strings.Contains(report.Script, `"duration":5.`) {
+		t.Errorf("people should talk slower, got %.1fs: %s", report.Duration, warnings)
 	}
 	if _, warnings := check(Brief{Duration: 90}); !strings.Contains(warnings, "Add ") {
 		t.Errorf("it's too short, but got: %s", warnings)
@@ -286,5 +288,104 @@ func TestPlannedObjectsMustBeUsed(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(report.Warnings, " "), "add them and use them as it says: kite") {
 		t.Errorf("got the wrong warnings: %v", report.Warnings)
+	}
+}
+
+func TestEmptyTimeIsRemoved(t *testing.T) {
+	c := newCompiler(t)
+	script := `{"version":1,"meta":{"title":"T"},"entities":[{"id":"ana","archetype":"character",` +
+		`"place":{"type":"at","x":0,"z":0}}],"shots":[{"id":"s","duration":30,"actions":[` +
+		`{"actor":"ana","do":"say","text":"That drawer bites."},` +
+		`{"actor":"ana","do":"wait","duration":6},` +
+		`{"actor":"ana","do":"play","clip":"idle","times":2},` + // the same as waiting
+		`{"actor":"ana","t":15,"do":"emote","face":"sad"},` +
+		`{"actor":"ana","do":"say","text":"So does that one."}]}]}`
+	check := func(brief Brief) Report {
+		t.Helper()
+		report, err := c.Check(script, brief)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	report := check(Brief{IsNew: true, Duration: 30})
+	if !report.OK || report.Duration > 9 {
+		t.Errorf("got %.1fs, with errors %v", report.Duration, report.Errors)
+	}
+	warnings := strings.Join(report.Warnings, " ")
+	if strings.Contains(warnings, "Nothing happens") || !strings.Contains(warnings, "of new story") {
+		t.Errorf("it should only ask for more story, but got: %s", warnings)
+	}
+	for _, line := range []string{"That drawer bites.", "So does that one."} {
+		if !strings.Contains(report.Script, line) {
+			t.Errorf("%q was removed", line)
+		}
+	}
+	// Someone who changes their own scene keeps its pauses.
+	if report := check(Brief{}); report.Duration != 30 {
+		t.Errorf("a changed scene should keep its length, but got %.1fs", report.Duration)
+	}
+}
+
+func TestPuppiesAreSmall(t *testing.T) {
+	c := newCompiler(t)
+	script := `{"version":1,"meta":{"title":"T"},"entities":[{"id":"rex","archetype":"dog",` +
+		`"place":{"type":"at","x":0,"z":0}}],"shots":[{"id":"s","duration":2,"actions":[]}]}`
+	for prompt, small := range map[string]bool{
+		"a kid finds a lost puppy": true,
+		"एक बच्चे को पिल्ला मिलता है": true,
+		"a dog guards a shop":  false,
+		"a cat meets a kitten": false, // there's no cat in this scene
+	} {
+		report, err := c.Check(script, Brief{IsNew: true, Prompt: prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(report.Script, `"small"`) != small {
+			t.Errorf("%q: got %s", prompt, report.Script)
+		}
+	}
+}
+
+func TestRepairKeepsEverythingThatIsSaid(t *testing.T) {
+	c := newCompiler(t)
+	script := `{"version":1,"meta":{"title":"T"},"entities":[` +
+		`{"id":"ana","archetype":"character","place":{"type":"at","x":0,"z":0}},` +
+		`{"id":"bo","archetype":"character","place":{"type":"at","x":2,"z":0}},` +
+		`{"id":"sofa","archetype":"sofa","place":{"type":"at","x":0,"z":-3}}],` +
+		`"shots":[{"id":"s","transition":"sparkle","actions":[` +
+		`{"actor":"ana","do":"say","text":"Watch this.","item":"sofa"},` +
+		`{"actor":"ana","do":"pick_up","target":"sofa"},` + // too big
+		`{"actor":"ana","do":"give","item":"sofa","to":"bo"},` + // so this can't work either
+		`{"actor":"bo","t":1,"do":"walk_to","target":"ana"},` +
+		`{"actor":"bo","t":0.2,"do":"emote","face":"happy"},` + // in the wrong order
+		`{"actor":"bo","do":"emote","face":"surprised"},` +
+		`{"actor":"bo","do":"say","text":"I am still watching."},` +
+		`{"actor":"ana","do":"emote","face":"shy"},{"actor":"ana","do":"relax"}]}]}`
+	if report, err := c.Check(script, Brief{}); err != nil || report.OK {
+		t.Fatalf("it should be broken, but got %+v, %v", report, err)
+	}
+	report, err := c.Check(script, Brief{Repair: true})
+	if err != nil || !report.OK {
+		t.Fatalf("it wasn't repaired: %v, %v", report.Errors, err)
+	}
+	for _, want := range []string{"Watch this.", "I am still watching.", `"walk_to"`, `"shy"`} {
+		if !strings.Contains(report.Script, want) {
+			t.Errorf("%s was lost", want)
+		}
+	}
+	if strings.Contains(report.Script, `"pick_up"`) || report.Removed != 2 {
+		t.Errorf("removed %d: %s", report.Removed, report.Script)
+	}
+
+	// It can't fix mistakes outside the actions, or lines that nobody can say.
+	for name, change := range map[string][2]string{
+		"a missing object": {`"archetype":"sofa"`, `"archetype":"dragon"`},
+		"a missing person": {`"actor":"bo","do":"say"`, `"actor":"cy","do":"say"`},
+	} {
+		broken := strings.Replace(script, change[0], change[1], 1)
+		if report, err := c.Check(broken, Brief{Repair: true}); err != nil || report.OK {
+			t.Errorf("%s shouldn't be repaired, but got %s, %v", name, report.Script, err)
+		}
 	}
 }

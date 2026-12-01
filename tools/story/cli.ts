@@ -28,6 +28,7 @@ interface Result {
   duration: number;
   model: string;
   logline?: string;
+  note?: string;
 }
 
 function choose(name: string, value: string | undefined, options: readonly string[]): string[] {
@@ -85,6 +86,7 @@ async function main(): Promise<void> {
   await writeFile(script, `${JSON.stringify(result.script, null, 2)}\n`);
   console.log(`\n${result.script.meta.title} (${result.duration.toFixed(1)}s)`);
   if (result.logline) console.log(result.logline);
+  if (result.note) console.log(`\n${result.note}`);
   for (const warning of result.warnings) console.log(`warning: ${warning}`);
   console.log(`\nSaved the script to ${script}`);
   if (values["script-only"]) return;

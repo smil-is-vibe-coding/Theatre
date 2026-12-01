@@ -747,3 +747,18 @@ input[type="range"] {
   border-radius: 999px;
   font-size: 13px;
 }
+
+.length-note {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.length-note span {
+  flex: 1;
+}

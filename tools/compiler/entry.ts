@@ -8,7 +8,17 @@ import { formatIssue } from "@theatre/schema";
 import blossoms from "../../examples/scripts/cherry-blossoms.json";
 import coffee from "../../examples/scripts/free-coffee.json";
 import bottle from "../../examples/scripts/message-in-a-bottle.json";
-import { applyCast, compare, missingObjects, fit, hasUnwantedFire, type Brief } from "./brief";
+import {
+  applyCast,
+  compare,
+  missingObjects,
+  shrinkYoung,
+  tighten,
+  fit,
+  hasUnwantedFire,
+  type Brief,
+} from "./brief";
+import { repair } from "./repair";
 
 interface Report {
   /** Whether the script can be played. */
@@ -19,6 +29,8 @@ interface Report {
   duration: number;
   /** The script, which may have been made changed slightly to match the brief. */
   script: string;
+  /** How many broken actions were removed, if it was repaired. */
+  removed: number;
 }
 
 Object.assign(globalThis, {
@@ -26,8 +38,12 @@ Object.assign(globalThis, {
     /** Checks a script against a brief, which is JSON. */
     check(draft: string, briefJson: string): string {
       const brief = JSON.parse(briefJson) as Brief;
+      const repaired = brief.repair ? repair(draft) : undefined;
       const { pack } = brief;
-      const whole = brief.cast ? applyCast(draft, brief.cast) : draft;
+      const start = repaired?.text ?? draft;
+      const cast = brief.cast ? applyCast(start, brief.cast) : start;
+      // Someone who is changing their own scene may want its pauses.
+      const whole = brief.isNew ? tighten(shrinkYoung(cast, brief.prompt)) : cast;
       const text = brief.duration === undefined ? whole : fit(whole, brief.duration);
       const { input, timeline, issues } = compileText(text);
       const list = (severity: string) =>
@@ -63,6 +79,7 @@ Object.assign(globalThis, {
         warnings,
         duration: timeline?.duration ?? 0,
         script: text,
+        removed: repaired?.removed ?? 0,
       };
       return JSON.stringify(report);
     },

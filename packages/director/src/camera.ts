@@ -366,6 +366,16 @@ function findScenery(t: number, { actors, props, blocks, world }: CameraContext)
   return { shapes: [...columns, ...solids, ...posts], posts, heads };
 }
 
+/**
+ * Whether someone is in front of a face. It has to clear the top of their hair by enough to show
+ * all of the face, and not only its eyes.
+ */
+function isBetween({ body }: ActorTrack, [x, y, z]: Vec3, from: Vec3, face: Vec3): boolean {
+  const top = y + 0.28 * body.scale * body.head + 0.12;
+  const bounds = { min: [-0.2, 0, -0.2] as Vec3, max: [0.2, top, 0.2] as Vec3 };
+  return passesThrough({ x, z, yaw: 0, base: 0, bounds }, from, face);
+}
+
 /** How bad a view is. 0 is clear, and higher numbers hide more faces. */
 function blockage(
   { position }: Placement,
@@ -410,16 +420,7 @@ function blockage(
     const face: Vec3 = [0, 1, 2].map((i) => head[i]! + (position[i]! - head[i]!) * 0.06) as Vec3;
     if (shapes.some((shape) => passesThrough(shape, position, face))) bad += 3;
     for (const other of actors) {
-      if (other === person) continue;
-      const [x, y, z] = heads.get(other)!;
-      const body = {
-        x,
-        z,
-        yaw: 0,
-        base: 0,
-        bounds: { min: [-0.2, 0, -0.2] as Vec3, max: [0.2, y + 0.18, 0.2] as Vec3 },
-      };
-      if (passesThrough(body, position, face)) bad += 2;
+      if (other !== person && isBetween(other, heads.get(other)!, position, face)) bad += 2;
     }
   }
   return bad;
@@ -743,8 +744,25 @@ function filmGroup(
 
 // --- Shot types -----------------------------------------------------------------------------------
 
-/** Plans a shot. Most are one continuous cut, but `auto` can have several. */
+/**
+ * Plans a shot. Most are one continuous cut, but `auto` can have several. Any of them can also cut
+ * to people who speak or walk where they can't be seen.
+ */
 export function planCamera(camera: Camera, span: Span, context: CameraContext): CameraCut[] {
+  const cuts = planShot(camera, span, context);
+  // These are exact choices, so they stay as they are.
+  const exact = camera.hold || ["static_at", "pov", "top_down"].includes(camera.type);
+  return exact ? cuts : showEveryone(camera, cuts, span, context);
+}
+
+/** Films everyone, for a shot whose camera can show them all. */
+function planGroup(camera: Camera, span: Span, context: CameraContext): CameraCut[] {
+  return camera.type === "establishing"
+    ? filmGroup(span, camera.move, context, (view) => ({ ...view, height: 15, space: 1.65 }))
+    : filmGroup(span, camera.move, context);
+}
+
+function planShot(camera: Camera, span: Span, context: CameraContext): CameraCut[] {
   if (camera.type === "auto") return planAuto(camera, span, context);
   if (camera.type === "static_at") {
     const { look_at: target } = camera;
@@ -763,9 +781,8 @@ export function planCamera(camera: Camera, span: Span, context: CameraContext): 
   if (camera.type === "medium" || camera.type === "close_up") {
     return followConversation(camera, span, context);
   }
-  if (camera.type === "wide") return filmGroup(span, camera.move, context);
-  if (camera.type === "establishing") {
-    return filmGroup(span, camera.move, context, (view) => ({ ...view, height: 15, space: 1.65 }));
+  if (camera.type === "wide" || camera.type === "establishing") {
+    return planGroup(camera, span, context);
   }
   return [film(viewFor(camera, span, context), camera.move, span, context)];
 }
@@ -979,16 +996,284 @@ function pointOfView(actor: ActorTrack, span: Span, context: CameraContext): Cam
   return { ...span, people: [], keys };
 }
 
+// --- Showing whoever matters ----------------------------------------------------------------------
+
+/** How often to check who can be seen, in seconds. */
+const CHECK_STEP = 0.1;
+/** Walks shorter than this are only a step or two, in seconds. */
+const SHORT_WALK = 0.5;
+/** How long to watch someone arrive while someone else is talking, in seconds. */
+const ENTRANCE = 1.8;
+/** In shots of several people, each one should be at least this much of the picture's height. */
+const SMALLEST = 0.22;
+
+/**
+ * Anyone who is less of the picture's height than this can't be seen properly. Tall videos are
+ * mostly watched on phones, so people have to be bigger.
+ */
+const TOO_SMALL = { wide: 0.15, tall: 0.2 };
+
+/** Someone who has to be seen, with who else to show. */
+interface Need extends Span {
+  people: readonly ActorTrack[];
+  walking: boolean;
+}
+
+/** Several people together, from far enough away to see all of them. */
+const together = (people: readonly ActorTrack[]): View => ({
+  ...{ people, framing: "full", angle: 0, height: 4, space: 1.04, track: true },
+});
+
+/** Whether people can be in one picture, without being too small to see well. */
+function fitsTogether(
+  people: readonly ActorTrack[],
+  { start, end }: Span,
+  { resolution: [width, height], world }: CameraContext,
+): boolean {
+  const tan = Math.tan(rad(CAMERA_FOV / 2));
+  const tallest = 1.9 * Math.max(...people.map(({ body }) => body.scale));
+  const farthest = Math.min(tallest / (2 * tan * SMALLEST), MAX_DISTANCE[world.environment]);
+  const room = 2 * farthest * tan * (width / height) * 0.94 - 2 * BODY.full.side;
+  for (let t = start; t <= end; t += 0.3) {
+    const spots = people.map((actor) => positionAt(actor, t));
+    const xs = spots.map(({ x }) => x);
+    if (Math.max(...xs) - Math.min(...xs) > room) return false;
+  }
+  return true;
+}
+
+/** People closer together than this always overlap, such as in a hug, in meters. */
+const CLOSE_TOGETHER = 0.6;
+
+/** Whether someone's face can be seen in a cut at a moment. */
+function isShown(actor: ActorTrack, cut: CameraCut, t: number, context: CameraContext): boolean {
+  const { keys } = cut;
+  const next = keys.findIndex((key) => key.t >= t);
+  const b = keys[next < 0 ? keys.length - 1 : next]!;
+  const a = keys[Math.max(0, (next < 0 ? keys.length : next) - 1)]!;
+  const u = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0;
+  const mixed = (key: "position" | "target") =>
+    a[key].map((v, i) => lerp(v, b[key][i]!, u)) as Vec3;
+  const position = mixed("position");
+  const target = mixed("target");
+
+  const minus = (p: Vec3, q: Vec3) => p.map((v, i) => v - q[i]!) as Vec3;
+  const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const toward = minus(target, position);
+  const length = Math.hypot(...toward);
+  const ahead = toward.map((v) => v / length) as Vec3;
+  const flat = Math.hypot(ahead[0], ahead[2]) || 1;
+  const right: Vec3 = [-ahead[2] / flat, 0, ahead[0] / flat];
+  const up: Vec3 = [-ahead[1] * right[2], flat, ahead[1] * right[0]];
+  const head = headAt(actor, t);
+  const face = minus(head, position);
+  const depth = dot(face, ahead);
+  if (depth < 0.2) return false;
+  const near = head.map((v, i) => v + (position[i]! - v) * 0.06) as Vec3;
+  const hidden = context.actors.some((other) => {
+    if (other === actor) return false;
+    const place = headAt(other, t);
+    const apart = Math.hypot(place[0] - head[0], place[2] - head[2]);
+    return apart > CLOSE_TOGETHER && isBetween(other, place, position, near);
+  });
+  if (hidden) return false;
+  const tan = Math.tan(rad(CAMERA_FOV / 2));
+  const [width, height] = context.resolution;
+  // Someone can be in the picture, but too small to notice.
+  const least = height > width ? TOO_SMALL.tall : TOO_SMALL.wide;
+  if (1.7 / (2 * depth * tan) < least) return false;
+  // Leaves a little room at the edges, so that nobody is cut in half.
+  return (
+    Math.abs(dot(face, right) / depth) < tan * (width / height) * 0.9 &&
+    Math.abs(dot(face, up) / depth) < tan * 0.94
+  );
+}
+
+/** Lists everyone who should be seen as they speak or walk, in order of importance. */
+function findNeeds(span: Span, context: CameraContext): Need[] {
+  const { actors, speech } = context;
+  const inside = ({ start, end }: Span): Span => ({
+    start: Math.max(span.start, start),
+    end: Math.min(span.end, end),
+  });
+  const riding = (actor: ActorTrack, t: number) =>
+    actor.rides.some((ride) => t >= ride.start && t < ride.end);
+  // While a vehicle is moving, the camera follows all of it.
+  const isDriven = (actor: ActorTrack, line: Span) =>
+    actor.rides.some(({ drives }) => drives.some((drive) => isDuring(drive, line)));
+  const lines = speech.flatMap((line) => {
+    const actor = actors.find(({ id }) => id === line.actor);
+    if (!actor || !isDuring(line, span) || isDriven(actor, line)) return [];
+    return [{ ...inside({ start: line.start - 0.25, end: line.end }), actor }];
+  });
+  const walks = actors.flatMap((actor) =>
+    actor.moves
+      .filter((move) => move.end - move.start > SHORT_WALK && isDuring(move, span))
+      .filter((move) => !riding(actor, move.start))
+      // Keeps watching for a moment after they arrive.
+      .map((move) => ({ ...inside({ start: move.start - 0.1, end: move.end + 0.4 }), actor })),
+  );
+
+  const needs: Need[] = [];
+  const entrances: Need[] = [];
+  for (const { actor: speaker, ...line } of lines) {
+    const passing = walks.find((walk) => walk.actor !== speaker && isDuring(walk, line));
+    if (!passing) {
+      needs.push({ ...line, people: [speaker], walking: false });
+      continue;
+    }
+    const both = {
+      start: Math.max(line.start, passing.start),
+      end: Math.min(line.end, passing.end),
+    };
+    if (fitsTogether([speaker, passing.actor], both, context)) {
+      entrances.push({ ...both, people: [speaker, passing.actor], walking: true });
+    } else {
+      // They're too far apart, so this shows the start of the walk, and then whoever is talking.
+      const end = Math.min(both.end, passing.start + ENTRANCE);
+      if (end > both.start) {
+        entrances.push({ start: both.start, end, people: [passing.actor], walking: true });
+      }
+    }
+    needs.push({ ...line, people: [speaker], walking: false });
+  }
+  walks.forEach((walk, i) => {
+    for (const other of walks.slice(i + 1)) {
+      if (other.actor === walk.actor || !isDuring(walk, other)) continue;
+      const start = Math.max(walk.start, other.start);
+      const end = Math.min(walk.end, other.end);
+      const people = [walk.actor, other.actor];
+      if (fitsTogether(people, { start, end }, context)) {
+        needs.push({ start, end, people, walking: true });
+      } else if (end - start >= SHORTEST_CUT * 1.2) {
+        // They're too far apart, so this shows one of them, and then the other.
+        const middle = (start + end) / 2;
+        needs.push({ start, end: middle, people: [walk.actor], walking: true });
+        needs.push({ start: middle, end, people: [other.actor], walking: true });
+      }
+    }
+  });
+  for (const { actor, ...walk } of walks) needs.push({ ...walk, people: [actor], walking: true });
+  return [...entrances, ...needs];
+}
+
+/**
+ * Cuts to anyone who speaks or walks outside the picture. Otherwise, you'd only hear a voice or
+ * footsteps, which happens most in tall videos, because they're narrow.
+ */
+function showEveryone(
+  camera: Camera,
+  cuts: CameraCut[],
+  span: Span,
+  context: CameraContext,
+): CameraCut[] {
+  const needs = findNeeds(span, context);
+  if (needs.length === 0) return cuts;
+  const count = Math.max(1, Math.round((span.end - span.start) / CHECK_STEP));
+  const step = (span.end - span.start) / count;
+  const timeOf = (i: number) => span.start + i * step;
+
+  // The whole of a line or walk is shown in the same way, so one bad moment is enough to change it.
+  const covered = new Array<Need | undefined>(count).fill(undefined);
+  for (const need of needs) {
+    const steps = covered
+      .map((_, i) => i)
+      .filter((i) => timeOf(i + 0.5) >= need.start && timeOf(i + 0.5) < need.end);
+    const missed = steps.filter((i) => {
+      if (covered[i]) return false;
+      const t = timeOf(i + 0.5);
+      const cut = cuts.find(({ end }) => t < end) ?? cuts[cuts.length - 1]!;
+      // A close shot of one person isn't about anyone else who happens to be in it.
+      const about =
+        cut.people.length === 0 || need.people.some(({ id }) => cut.people.includes(id));
+      return !about || need.people.some((actor) => !isShown(actor, cut, t, context));
+    });
+    if (missed.length * step < 0.25) continue;
+    for (const i of steps) covered[i] ??= need;
+  }
+  if (covered.every((need) => need === undefined)) return cuts;
+
+  // Joins steps that show the same people.
+  const sameView = (a: Need | undefined, b: Need | undefined) =>
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.walking === b.walking &&
+      a.people.length === b.people.length &&
+      a.people.every((actor) => b.people.includes(actor)));
+  let parts: (Span & { need: Need | undefined })[] = [];
+  covered.forEach((need, i) => {
+    const last = parts[parts.length - 1];
+    if (last && sameView(last.need, need)) last.end = timeOf(i + 1);
+    else parts.push({ start: timeOf(i), end: timeOf(i + 1), need });
+  });
+  // Very short pieces would flash past. They join whichever neighbor shows someone who matters.
+  for (;;) {
+    const index = parts.findIndex(({ start, end }) => end - start < SHORTEST_CUT * 0.6);
+    if (index < 0 || parts.length === 1) break;
+    const short = parts[index]!;
+    const before = parts[index - 1];
+    const after = parts[index + 1];
+    const into = before?.need || !after ? before! : after;
+    into.start = Math.min(into.start, short.start);
+    into.end = Math.max(into.end, short.end);
+    if (short.need && !into.need) into.need = short.need;
+    parts = parts.filter((part) => part !== short);
+  }
+  parts[0]!.start = span.start;
+  parts[parts.length - 1]!.end = span.end;
+
+  return parts.flatMap(({ need, ...part }): CameraCut[] => {
+    if (!need) {
+      // The same cameras as before, but only for this part.
+      const group = ["auto", "wide", "establishing"].includes(camera.type);
+      return cuts
+        .filter((cut) => isDuring(cut, part))
+        .flatMap((cut) => {
+          const start = Math.max(cut.start, part.start);
+          const end = Math.min(cut.end, part.end);
+          const whole = start - cut.start < 0.05 && cut.end - end < 0.05;
+          // A group shot was far enough away to show everywhere that people walked, so now that
+          // some of that is shown in other ways, it can be closer.
+          if (group && !whole && cut.people.length > 1)
+            return planGroup(camera, { start, end }, context);
+          return [{ ...cut, start, end }];
+        });
+    }
+    if (need.people.length > 1) return [film(together(need.people), "none", part, context)];
+    const [actor] = need.people;
+    const pieces = need.walking ? cutOnArrival(actor!.id, part, context) : [part];
+    return pieces.map((piece) =>
+      film(
+        {
+          people: [actor!],
+          framing: need.walking ? "full" : "medium",
+          angle: flatteringAngle(actor!, piece, context),
+          height: need.walking ? 4 : 2,
+          space: need.walking ? 1.1 : 1,
+          track: true,
+          showFace: true,
+        },
+        "none",
+        piece,
+        context,
+      ),
+    );
+  });
+}
+
 // --- Automatic editing ----------------------------------------------------------------------------
 
 interface Beat extends Span {
-  view: "group" | "medium" | "close" | "reaction";
+  view: "group" | "medium" | "close" | "pair";
   actor?: ActorTrack;
+  /** For a pair, the person they're talking to. */
+  listener?: ActorTrack;
 }
 
 /**
  * Edits a shot like a film editor would. It shows the group, then whoever is talking. Long lines
- * also show someone listening. Whenever people move around, it goes back to the group.
+ * also show the speaker with someone who is listening. Whenever people move around, it goes back to the group.
  */
 function planAuto(
   camera: Extract<Camera, { type: "auto" }>,
@@ -1034,12 +1319,13 @@ function planAuto(
     if (isBusy(from, to)) {
       push({ start: from, end: to, view: "group" });
     } else if (to - from > LONG_LINE && actors.length > 1) {
-      // Shows the speaker, then someone's reaction, and ends on the speaker.
+      // Shows the speaker, then both of them, and ends on the speaker. They never leave the picture.
       const listener = pickListener(speaker, actors, line.start, context);
       const a = from + (to - from) * 0.46;
       const b = Math.min(a + 1.8, to - SHORTEST_CUT);
-      push({ start: from, end: a, view: "medium", actor: speaker });
-      push({ start: a, end: b, view: "reaction", actor: listener });
+      const together = fitsTogether([speaker, listener], { start: a, end: b }, context);
+      push({ start: from, end: together ? a : b, view: "medium", actor: speaker });
+      if (together) push({ start: a, end: b, view: "pair", actor: speaker, listener });
       push({ start: b, end: to, view: "close", actor: speaker });
     } else {
       const view = beats.some((beat) => beat.actor === speaker) ? "close" : "medium";
@@ -1060,6 +1346,9 @@ function planAuto(
       const move = camera.move === "none" ? "slow_push_in" : camera.move;
       return filmGroup(cut, isBusy(cut.start, cut.end) ? "none" : move, context);
     }
+    if (beat.listener) {
+      return film(together([beat.actor, beat.listener]), "none", cut, context);
+    }
     const framing = beat.view === "medium" ? "medium" : "close";
     const angle = flatteringAngle(beat.actor, cut, context);
     const view: View = {
@@ -1070,7 +1359,7 @@ function planAuto(
       track: true,
       showFace: true,
     };
-    return film(view, beat.view === "reaction" ? "none" : "slow_push_in", cut, context);
+    return film(view, "slow_push_in", cut, context);
   });
 }
 

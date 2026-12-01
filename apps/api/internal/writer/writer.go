@@ -3,12 +3,14 @@ package writer
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -20,6 +22,9 @@ import (
 
 //go:embed prompt.md
 var promptTemplate string
+
+// shortest is how much of the chosen length a video needs before we tell the user it's shorter.
+const shortest = 0.92
 
 // maxAttempts counts the first draft as well as each correction.
 const maxAttempts = 4
@@ -103,6 +108,8 @@ type Result struct {
 	Model    string  `json:"model"`
 	// Logline sums up the story, if it was planned first.
 	Logline string `json:"logline,omitempty"`
+	// Note tells the user why the video isn't as long as they asked for.
+	Note string `json:"note,omitempty"`
 }
 
 // Write writes a script, then checks it and asks for corrections. If some warnings remain after
@@ -120,7 +127,7 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 		wanted.Pack = &req.Pack
 	}
 	request := w.describeRequest(req)
-	waits := 0
+	waits, model := 0, ""
 	var story *Story
 	if w.storySystem != "" && needsPlan(req) {
 		story = w.plan(ctx, req, request, &waits)
@@ -135,7 +142,7 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 		brief += fmt.Sprintf("\n\nThis story has already been planned and edited:\n<story>\n%s\n"+
 			"</story>\n\nBring it to life. Follow its beats in order, with at least one shot for "+
 			"each. Use every line **word for word**, said by the right character, and don't add "+
-			"any. Show what characters want, hide and feel with faces, looks, poses, pauses and "+
+			"any, unless you're told that the video is too short. Show what characters want, hide and feel with faces, looks, poses, pauses and "+
 			"objects, not with extra words. Use its character ids, and copy each character's "+
 			"\"body\", \"outfit\", \"look\" and \"voice\". Include everything in \"objects\", and "+
 			"show people using what the beats mention. If part of a beat can't be shown, use "+
@@ -147,23 +154,32 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 	}
 
 	var best *Result
+	var drafts []string
 	input := brief
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		reply, err := w.ask(ctx, w.system, input, &waits)
 		if err != nil {
-			// A script with warnings is better than no script.
-			if best != nil && ctx.Err() == nil {
-				return *best, nil
+			// A script with warnings, or one that can be repaired, is better than no script.
+			if ctx.Err() == nil {
+				if best == nil {
+					best = w.repair(drafts, wanted)
+				}
+				if best != nil {
+					best.Model, best.Logline = cmp.Or(best.Model, model), logline
+					return *best, nil
+				}
 			}
 			return Result{}, err
 		}
 		draft := trimFence(reply.Text)
+		drafts = append(drafts, draft)
+		model = reply.Model
 		report, err := w.checker.Check(draft, wanted)
 		if err != nil {
 			report = compiler.Report{Errors: []string{err.Error()}}
 		}
 
-		if report.OK && (best == nil || len(report.Warnings) < len(best.Warnings)) {
+		if report.OK && isBetter(report, best, req.Duration) {
 			best = &Result{
 				Script:   json.RawMessage(report.Script),
 				Duration: report.Duration,
@@ -171,6 +187,7 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 				Attempts: attempt,
 				Model:    reply.Model,
 				Logline:  logline,
+				Note:     lengthNote(report.Duration, req.Duration),
 			}
 			if len(report.Warnings) == 0 {
 				return *best, nil
@@ -188,10 +205,63 @@ func (w *Writer) Write(ctx context.Context, req Request) (Result, error) {
 			brief, draft, strings.Join(problems, "\n- "),
 		)
 	}
+	if best == nil {
+		best = w.repair(drafts, wanted)
+	}
 	if best != nil {
+		best.Model, best.Logline = cmp.Or(best.Model, model), logline
 		return *best, nil
 	}
 	return Result{}, ErrInvalid
+}
+
+// repair makes a script that works from the best draft that it can fix. It's only for when the
+// model couldn't, and it returns nil if none of them can be fixed.
+func (w *Writer) repair(drafts []string, wanted compiler.Brief) *Result {
+	wanted.Repair = true
+	var best *Result
+	fewest := 0
+	for i, draft := range drafts {
+		report, err := w.checker.Check(draft, wanted)
+		if err != nil || !report.OK {
+			continue
+		}
+		// Later drafts have had more corrections, so they win ties.
+		if best != nil && (report.Removed > fewest ||
+			report.Removed == fewest && len(report.Warnings) > len(best.Warnings)) {
+			continue
+		}
+		fewest = report.Removed
+		best = &Result{
+			Script:   json.RawMessage(report.Script),
+			Duration: report.Duration,
+			Warnings: append([]string{}, report.Warnings...), // never null in JSON
+			Attempts: i + 1,
+			Note:     joinNotes(removedNote(report.Removed), lengthNote(report.Duration, wanted.Duration)),
+		}
+	}
+	if best != nil {
+		slog.Warn("Repaired a script that the AI couldn't fix", "removed", fewest)
+	}
+	return best
+}
+
+// removedNote tells the user that a repair took something out of their video.
+func removedNote(removed int) string {
+	switch removed {
+	case 0:
+		return ""
+	case 1:
+		return "The AI made a mistake in one action, so it was left out. All of the script's " +
+			"dialogue is still there."
+	default:
+		return fmt.Sprintf("The AI made mistakes in %d actions, so they were left out. All of the "+
+			"script's dialogue is still there.", removed)
+	}
+}
+
+func joinNotes(notes ...string) string {
+	return strings.Join(slices.DeleteFunc(notes, func(note string) bool { return note == "" }), " ")
 }
 
 // ask gets a reply from Gemini, and waits if it's busy. `waits` counts how often it has waited.
@@ -215,6 +285,26 @@ func (w *Writer) wait(ctx context.Context) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+// isBetter reports whether a script is better than the best one so far. If they have the same
+// number of warnings, it's the one that's closer to the length that the user chose.
+func isBetter(report compiler.Report, best *Result, seconds int) bool {
+	if best == nil || len(report.Warnings) != len(best.Warnings) {
+		return best == nil || len(report.Warnings) < len(best.Warnings)
+	}
+	away := func(duration float64) float64 { return math.Abs(duration - float64(seconds)) }
+	return seconds > 0 && away(report.Duration) < away(best.Duration)
+}
+
+// lengthNote explains why a video is shorter than the user asked for. It's empty if it isn't.
+func lengthNote(duration float64, seconds int) string {
+	if seconds == 0 || duration >= float64(seconds)*shortest {
+		return ""
+	}
+	return fmt.Sprintf("This video is about %.0f seconds, not %d, because there wasn't enough story "+
+		"to fill the time. It's shorter instead of having empty pauses. To make it longer, add "+
+		"more to your idea, such as another problem, character or twist.", duration, seconds)
 }
 
 // ideaCount is how many places to suggest when the user hasn't chosen one.

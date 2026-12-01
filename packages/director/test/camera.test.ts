@@ -250,7 +250,7 @@ describe("automatic editing", () => {
     expect(cuts.some((cut) => cut.people.length === 1)).toBe(true);
   });
 
-  it("shows a reaction during a long line, and comes back to the speaker", () => {
+  it("shows the speaker with a listener during a long line, and ends on the speaker", () => {
     const timeline = conversation([
       say(
         "b",
@@ -261,7 +261,7 @@ describe("automatic editing", () => {
     const shown = timeline.shots[0]!.cuts.map((cut) => cut.people.join());
     expect(shown[0]).toBe("a,b,c"); // a video starts with everyone
     expect(shown[1]).toBe("b");
-    expect(["a", "c"]).toContain(shown[2]);
+    expect(["b,a", "b,c"]).toContain(shown[2]); // the speaker never leaves the picture
     expect(shown[3]).toBe("b");
   });
 
@@ -278,24 +278,36 @@ describe("automatic editing", () => {
     for (const cut of cuts) expect(cut.end - cut.start).toBeGreaterThan(0.85);
   });
 
-  it("cuts to whoever answers, unless the subject only listens", () => {
+  it("cuts to whoever speaks, unless it's told to hold", () => {
     const people = (camera: object, lines: object[]) =>
       compile(camera, lines).shots[0]!.cuts.map((cut) => cut.people);
     const camera = { type: "medium", subject: "a" };
     const ask = { actor: "a", do: "say", text: "Have you seen my old red bicycle anywhere?" };
     const answer = { actor: "b", do: "say", text: "It's behind the house, next to the gate." };
     expect(people(camera, [ask, answer])).toEqual([["a"], ["b"]]);
-    expect(people(camera, [answer])).toEqual([["a"]]);
+    expect(people(camera, [answer]).flat()).toContain("b");
+    expect(people({ ...camera, hold: true }, [answer])).toEqual([["a"]]);
   });
 
-  it("shows the whole group while people move around", () => {
-    const timeline = compile(
-      { type: "auto" },
-      [{ t: 0, actor: "a", do: "walk_to", target: "far" }],
-      { spots: [{ id: "far", relation: at(-3, 1) }] },
-    );
-    for (const cut of timeline.shots[0]!.cuts) expect(cut.people).toEqual(["a", "b"]);
-    for (const t of [0.5, 1.5, 3]) expectVisible(timeline, "a", t);
+  it("shows the group while people move around, or follows them if they'd be tiny", () => {
+    for (const [resolution, people] of [
+      [
+        [1920, 1080],
+        ["a", "b"],
+      ],
+      [[1080, 1920], ["a"]],
+    ]) {
+      const timeline = compile(
+        { type: "auto" },
+        [{ t: 0, actor: "a", do: "walk_to", target: "far" }],
+        {
+          meta: { title: "Test", resolution },
+          spots: [{ id: "far", relation: at(-3, 1) }],
+        },
+      );
+      expect(timeline.shots[0]!.cuts[0]!.people).toEqual(people);
+      for (const t of [0.5, 1.5, 3]) expectVisible(timeline, "a", t);
+    }
   });
 });
 

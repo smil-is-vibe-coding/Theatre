@@ -38,6 +38,7 @@ export {
   type Quad,
 } from "./voxels";
 export { KITE_TIME, kiteAt, type KiteState } from "./kite";
+export { quietSpans } from "./quiet";
 export { MOTION_STEP, type Rotation } from "./physics";
 export { ACTION_GROUPS, listObjects, USES, type GuideObject, type Use } from "./guide";
 export {
